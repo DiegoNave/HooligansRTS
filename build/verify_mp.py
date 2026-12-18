@@ -351,6 +351,13 @@ check('function drawPubFloatLabel' in app_js
       and 'data-layout' in app_js and 'id="optLayout"' in index_html
       and 'body[data-layout="vertical"]' in style_css,
       'texto flutuante+seta no hover do bar e popup com DOM estável')
+# popup vertical em tela cheia no smartphone; horizontal segue 510px
+check('body[data-layout="vertical"] #pubPopup,body[data-layout="vertical"] #weaponPopup{\n  position:fixed;inset:0;padding:0' in style_css
+      and 'body[data-layout="vertical"] .pubPopupCard{width:100vw;height:100dvh' in style_css
+      and 'width:56px;height:56px;margin-left:auto' in style_css
+      and 'min-height:52px;padding:10px 14px;font-size:16px' in style_css
+      and 'width:min(510px,100%)' in style_css,
+      'popup vertical em tela cheia com × grande; horizontal de 510px')
 check(all(x in index_html for x in
           ('id="weaponPopup"', 'id="weaponPopupBody"',
            'id="btnWeaponPopupClose"', 'id="btnWeaponPopupClose2"'))

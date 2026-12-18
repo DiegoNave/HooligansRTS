@@ -39,8 +39,10 @@ O que já funciona:
   o bar capturado, flutua um texto: “Clique para abrir” com seta para a
   porta no pub da sua torcida e o nome da torcida dona no pub rival
   (neutro sem texto; sem hover nada aparece). Dois modelos de layout —
-  horizontal (desktop/paisagem) e vertical (smartphone 9:16 em pé, HUD
-  compacto com toque ≥40px) — com troca automática pela proporção ou
+  horizontal (desktop/paisagem, popups centrais de 510px) e vertical
+  (smartphone 9:16 em pé, HUD compacto com toque ≥40px; popups do pub e
+  da loja de armas em tela cheia, × grande fixo no canto superior
+  direito, fontes maiores e botões ≥52px) — com troca automática pela proporção ou
   forçada em Opções (persistido). A página
   ocupa a tela inteira (sem rolagem) e o canvas redimensiona com a
   janela, com o HUD sempre visível — inclusive em 1920×1080.

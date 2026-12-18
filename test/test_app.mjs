@@ -977,10 +977,25 @@ document.getElementById("optDebugger").dispatch("change");
   app.menuOptions.layout = "auto"; app.applyLayout(1280, 720);
   ok(styleCss.includes('body[data-layout="vertical"] #bottomBar.hudBar') &&
      styleCss.includes('body[data-layout="vertical"] .hudButtons button{min-height:42px') &&
-     styleCss.includes('body[data-layout="vertical"] #pubPopupBody button,body[data-layout="vertical"] #weaponPopupBody button{min-height:44px') &&
      styleCss.includes('body[data-layout="vertical"] #debugPanel{width:100%;max-height:44%') &&
      indexHtml.includes('id="optLayout"'),
-    "CSS vertical 9:16: HUD compacto, toque ≥40px, popup/depurador cabem");
+    "CSS vertical 9:16: HUD compacto, toque ≥40px, depurador cabe");
+  // popup vertical (390×844/412×915): tela cheia sem margem, × grande
+  // fixo no canto superior direito, fontes/alvos maiores, corpo rolando
+  ok(app.applyLayout(390, 844) === "vertical" &&
+     app.applyLayout(412, 915) === "vertical" &&
+     styleCss.includes('body[data-layout="vertical"] #pubPopup,body[data-layout="vertical"] #weaponPopup{\n  position:fixed;inset:0;padding:0') &&
+     styleCss.includes('body[data-layout="vertical"] .pubPopupCard{width:100vw;height:100dvh;max-height:100dvh') &&
+     styleCss.includes('body[data-layout="vertical"] #btnPubPopupClose,body[data-layout="vertical"] #btnWeaponPopupClose{\n  width:56px;height:56px;margin-left:auto;font-size:34px}') &&
+     styleCss.includes('flex:1;padding:16px 14px;font-size:16px') &&
+     styleCss.includes('min-height:52px;padding:10px 14px;font-size:16px') &&
+     styleCss.includes('body[data-layout="vertical"] #btnPubPopupClose2,body[data-layout="vertical"] #btnWeaponPopupClose2{\n  min-height:52px'),
+    "popup vertical ocupa a tela inteira, × 56px no topo direito, alvos ≥52px");
+  ok(app.applyLayout(1920, 1080) === "horizontal" &&
+     app.applyLayout(1366, 768) === "horizontal" &&
+     styleCss.includes("width:min(510px,100%)") &&
+     styleCss.includes("#pubPopup,#weaponPopup{position:absolute;inset:0"),
+    "popup horizontal segue central de 510px em 1920×1080/1366×768");
   app.resizeCanvas(960, 540, 1); // volta ao tamanho dos testes seguintes
   // radial: clique direito abre na hora; clicar no botão executa.
   // Menu de contexto do navegador suprimido em toda a área do jogo

@@ -447,14 +447,29 @@ body[data-layout="vertical"] #btnHudToggle{min-height:36px;padding:2px 16px}
 body[data-layout="vertical"] #stageWrap{flex-direction:column;gap:4px}
 body[data-layout="vertical"] #debugPanel{width:100%;max-height:44%;flex:none}
 body[data-layout="vertical"] .debugTools button{min-height:42px}
-body[data-layout="vertical"] #pubPopup,#weaponPopup{padding:6px}
-body[data-layout="vertical"] .pubPopupCard{width:100%;max-height:100%}
-body[data-layout="vertical"] #pubPopupBody,body[data-layout="vertical"] #weaponPopupBody{padding:7px}
-body[data-layout="vertical"] #pubPopupBody .pubPanel{grid-template-columns:1fr}
-body[data-layout="vertical"] #pubPopupBody .pubVisual{min-height:76px}
-body[data-layout="vertical"] #pubPopupBody button,body[data-layout="vertical"] #weaponPopupBody button{min-height:44px}
-body[data-layout="vertical"] #btnPubPopupClose,body[data-layout="vertical"] #btnWeaponPopupClose{width:40px;height:40px}
-body[data-layout="vertical"] #btnPubPopupClose2,#btnWeaponPopupClose2{min-height:44px;padding:7px 30px}
+/* popups do pub/loja de armas no smartphone: tela cheia de verdade,
+   para leitura confortável; cabeçalho com × grande fixo no canto
+   superior direito e rodapé com Fechar sempre alcançável, enquanto
+   só o corpo rola por dentro */
+body[data-layout="vertical"] #pubPopup,body[data-layout="vertical"] #weaponPopup{
+  position:fixed;inset:0;padding:0;background:#050607}
+body[data-layout="vertical"] .pubPopupCard{width:100vw;height:100dvh;max-height:100dvh;
+  border:0;border-radius:0;box-shadow:none}
+body[data-layout="vertical"] .pubPopupHead{flex:none;padding:calc(10px + env(safe-area-inset-top)) 12px 10px}
+body[data-layout="vertical"] .pubPopupHead h2{font-size:20px}
+body[data-layout="vertical"] #pubPopupBody,body[data-layout="vertical"] #weaponPopupBody{
+  flex:1;padding:16px 14px;font-size:16px;line-height:1.45}
+body[data-layout="vertical"] #pubPopupBody .pubPanel{grid-template-columns:1fr;gap:14px}
+body[data-layout="vertical"] #pubPopupBody .pubFacts{font-size:16px;line-height:1.6}
+body[data-layout="vertical"] #pubPopupBody .pubVisual{min-height:150px}
+body[data-layout="vertical"] #pubPopupBody button,body[data-layout="vertical"] #weaponPopupBody button{
+  min-height:52px;padding:10px 14px;font-size:16px}
+body[data-layout="vertical"] #btnPubPopupClose,body[data-layout="vertical"] #btnWeaponPopupClose{
+  width:56px;height:56px;margin-left:auto;font-size:34px}
+body[data-layout="vertical"] .pubPopupFoot{flex:none;padding:10px 14px calc(12px + env(safe-area-inset-bottom));
+  border-top:2px solid #2c3644;background:#050607}
+body[data-layout="vertical"] #btnPubPopupClose2,body[data-layout="vertical"] #btnWeaponPopupClose2{
+  min-height:52px;padding:10px 38px;font-size:16px}
 
 .weaponRow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin:5px 0}
 .weaponFeedback{min-height:16px;color:#ffd76a;font-weight:700;margin:4px 0}
