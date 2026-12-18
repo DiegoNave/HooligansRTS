@@ -1,7 +1,12 @@
 :root{--bg:#15171b;--panel:#1f2228;--panel2:#262a31;--line:#3a3f48;--ink:#e4e6ea;--dim:#9aa1ad;--accent:#e8892b;--good:#58b368;--bad:#d9534f}
 *{box-sizing:border-box}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Trebuchet MS","Segoe UI",system-ui,sans-serif}
-main{max-width:1240px;margin:0 auto;padding:16px 12px 40px}
+html,body{height:100%;margin:0;background:var(--bg);color:var(--ink);font:14px/1.5 "Trebuchet MS","Segoe UI",system-ui,sans-serif}
+/* tela inteira: a página nunca rola — quem rola é o painel do menu,
+   o chat e o depurador, por dentro. O HUD fica sempre dentro da janela. */
+body{overflow:hidden}
+main{height:100dvh;display:flex;flex-direction:column}
+#lobby[hidden],#game[hidden]{display:none!important}
+main{max-width:none;margin:0;padding:10px}
 h1{font-size:19px;margin:0 0 2px}
 h2{font-size:16px;margin:0 0 10px}
 h3{font-size:14px;margin:16px 0 8px}
@@ -51,7 +56,7 @@ button[aria-pressed="true"]{border-color:var(--accent);color:var(--accent)}
 .chip.dead{opacity:.45;text-decoration:line-through}
 .chip .n{font-weight:700}
 #stage{position:relative;border:1px solid var(--line);background:#000}
-canvas{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
+#cv{position:absolute;inset:0;display:block;width:100%;height:100%;cursor:crosshair;touch-action:none}
 #overlay{position:absolute;inset:0;background:rgba(10,10,12,.72);display:flex;flex-direction:column;gap:8px;align-items:center;justify-content:center;text-align:center;padding:20px}
 #overlay[hidden]{display:none}
 #overlay h2{font-size:28px;margin:0}
@@ -87,9 +92,9 @@ canvas{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
 }
 
 /* depurador F2 ao lado do canvas */
-#stageWrap{display:flex;gap:10px;align-items:flex-start}
-#stageWrap #stage{flex:1;min-width:0}
-#debugPanel{width:228px;flex:none;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px}
+#stageWrap{display:flex;gap:10px;align-items:stretch;flex:1;min-height:0}
+#stageWrap #stage{flex:1;min-width:0;min-height:0}
+#debugPanel{width:228px;flex:none;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:10px}
 #debugPanel[hidden]{display:none}
 #debugPanel h3{margin:0 0 6px}
 #debugPanel .hint{font-size:12px;margin:6px 0}
@@ -102,7 +107,7 @@ canvas{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
 #debugWarning{font-size:13px}
 @media(max-width:900px){
   #stageWrap{flex-direction:column}
-  #debugPanel{width:100%}
+  #debugPanel{width:100%;max-height:42%;flex:none}
 }
 
 /* ================= menu no layout original =================
@@ -111,8 +116,10 @@ canvas{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
 .srOnly{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
 #lobby.menuShell{
   position:relative;overflow:hidden;background:#8f1218;
-  border:3px solid #111;border-radius:8px;padding:18px 22px 26px;
+  border:3px solid #111;border-radius:8px;padding:14px 22px 18px;
   box-shadow:0 18px 50px rgba(0,0,0,.45);color:#161618;
+  width:min(1240px,100%);margin:0 auto;flex:1;min-height:0;
+  display:flex;flex-direction:column;
 }
 /* Imagens do menu vão por <img> no index.html (src="data/menu/..."), nunca
    só por background-image do CSS: no empacotamento o CSS pode ser servido/
@@ -121,11 +128,11 @@ canvas{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
    empacotador reescreve para assets/data/menu/... */
 .menuBg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top;pointer-events:none}
 .menuHeader,.menuLayout,.dataMissingNotice{position:relative;z-index:1}
-.menuHeader{text-align:center;margin-bottom:8px}
-.menuTitleImg{width:min(620px,92%);height:auto;display:block;margin:0 auto}
+.menuHeader{text-align:center;margin-bottom:8px;flex:none}
+.menuTitleImg{width:min(540px,92%);max-height:15dvh;object-fit:contain;height:auto;display:block;margin:0 auto}
 .menuHeader .sub{color:#fff;text-shadow:0 1px 3px #000;margin:6px auto 0;max-width:760px;font-weight:700}
-.menuLayout{display:grid;grid-template-columns:minmax(250px,360px) minmax(0,1fr);gap:22px;align-items:start}
-.menuNav{display:grid;gap:14px;padding-top:54px}
+.menuLayout{display:grid;grid-template-columns:minmax(250px,360px) minmax(0,1fr);gap:22px;align-items:stretch;flex:1;min-height:0}
+.menuNav{display:grid;gap:14px;align-content:center;min-height:0}
 .menuBtn{
   position:relative;width:100%;aspect-ratio:526/108;min-height:54px;
   display:flex;align-items:center;text-align:left;
@@ -144,7 +151,7 @@ canvas{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
 img[data-fallback-hide][hidden],.panelArt[hidden],.menuTitleImg[hidden]{display:none!important}
 .menuTitleFallback{margin:0;color:#111;font-size:clamp(42px,7vw,76px);line-height:.95;font-weight:900;letter-spacing:.02em;text-shadow:0 2px 0 rgba(255,255,255,.35)}
 .menuTitleFallback span{display:block;width:fit-content;margin:4px auto 0;padding:2px 14px;background:#b5121b;color:#fff;font-size:clamp(16px,2.6vw,28px);letter-spacing:.32em}
-.dataMissingNotice{max-width:860px;margin:14px auto 4px;background:rgba(248,245,238,.96);border:3px solid #111;box-shadow:inset 0 0 0 3px #b5121b,0 10px 28px rgba(0,0,0,.4);border-radius:8px;padding:16px 20px;color:#1b1b1e;text-align:left}
+.dataMissingNotice{flex:none;max-height:36dvh;overflow:auto;max-width:860px;margin:14px auto 4px;background:rgba(248,245,238,.96);border:3px solid #111;box-shadow:inset 0 0 0 3px #b5121b,0 10px 28px rgba(0,0,0,.4);border-radius:8px;padding:16px 20px;color:#1b1b1e;text-align:left}
 .dataMissingNotice[hidden]{display:none}
 .dataMissingNotice h2{margin:0 0 8px;color:#8f1218;text-transform:uppercase;letter-spacing:.04em}
 .dataMissingNotice ol{margin:8px 0;padding-left:22px;display:grid;gap:5px}
@@ -154,7 +161,7 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
 .menuBtn:hover{filter:brightness(1.06) drop-shadow(0 4px 5px rgba(0,0,0,.45))}
 .menuBtn:focus-visible{outline:4px solid #fff;outline-offset:3px}
 .shieldWrap{
-  position:relative;width:min(740px,100%);height:min(790px,calc(100vh - 150px));min-height:620px;margin:0 auto;
+  position:relative;width:min(740px,100%);height:100%;min-height:0;margin:0 auto;
   background:rgba(248,245,238,.92);border-radius:18px;
   filter:drop-shadow(0 14px 18px rgba(0,0,0,.4));
 }
@@ -202,15 +209,18 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
   .menuLayout{grid-template-columns:1fr;gap:14px}
   .menuNav{grid-template-columns:1fr 1fr;gap:9px;padding-top:4px}
   .menuBtn[data-menu-panel="sobre"]{grid-column:1/-1}
-  .shieldWrap{height:min(760px,calc(100vh - 120px));min-height:600px}
+  .shieldWrap{height:100%;min-height:0}
   .panelScroll{padding:26px 34px 104px}
 }
 @media(max-width:560px){
-  main{padding:8px 6px 28px}
+  main{padding:6px}
+  #lobby.menuShell{padding:10px 8px 12px}
+  .menuLayout{grid-template-rows:auto minmax(0,1fr)}
+  .menuBtn{min-height:46px}
   .menuHeader .sub{font-size:13px}
   .menuNav{grid-template-columns:1fr}
   .menuBtn[data-menu-panel="sobre"]{grid-column:auto}
-  .shieldWrap{min-height:560px;height:calc(100vh - 90px)}
+  .shieldWrap{min-height:0;height:100%}
   .panelScroll{padding:22px 24px 92px}
   .panelScroll .card{padding:12px}
   .idPreview{gap:8px}
@@ -221,8 +231,10 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
    Molduras metálicas azul-acinzentadas, faixa laranja no topo de cada
    painel, infobox preta e contadores verdes digitais — desenhado em CSS
    a partir dos prints; retratos/ícones são os originais em data/hud/. */
-#game{position:relative}
-#scoreboard{margin-bottom:6px}
+#game{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+#game .help{display:none} /* controles já estão em Sobre; aqui roubariam o HUD */
+#scoreboard{margin-bottom:6px;flex:none;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding-bottom:2px}
+#scoreboard .chip{flex:none}
 #stage{overflow:hidden}
 #leaderBar{position:absolute;left:0;top:0;z-index:5;display:flex;align-items:flex-start;gap:0}
 #leaderPortraits{display:flex;gap:2px}
@@ -258,15 +270,15 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
 #radialHint{position:absolute;left:50%;bottom:-34px;transform:translateX(-50%);
   width:240px;margin:0;text-align:center;color:#fff;font-size:12px;font-weight:700;
   text-shadow:0 1px 3px #000}
-#btnHudToggle{display:block;margin:6px 0 0 auto;padding:2px 10px;font-size:12px;
+#btnHudToggle{display:block;flex:none;align-self:flex-end;margin:6px 0 0 auto;padding:2px 10px;font-size:12px;
   background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;border:2px solid #465364;
   border-radius:3px 3px 0 0;font-weight:900}
 #bottomBar.hudBar{display:grid;grid-template-columns:196px minmax(0,1fr) minmax(250px,360px);
   gap:4px;align-items:stretch;background:#465364;border:3px solid #2c3644;
-  border-top:none;padding:4px}
+  border-top:none;padding:4px;flex:none;height:clamp(154px,21dvh,190px)}
 #bottomBar.hudBar[hidden]{display:none}
 .hudPanel{position:relative;background:#050607;border:2px solid #8b98a8;
-  box-shadow:inset 0 0 0 1px #1c242e;padding:18px 7px 7px;min-height:132px}
+  box-shadow:inset 0 0 0 1px #1c242e;padding:18px 7px 7px;min-height:0;overflow:hidden}
 .hudPanel::before{content:"";position:absolute;left:0;right:0;top:0;height:11px;
   background:linear-gradient(#ffb25e,#e8892b 55%,#b45f12);
   border-bottom:2px solid #2c3644}
@@ -277,7 +289,7 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
 #minimap{width:176px;max-width:100%;height:auto;background:#111;border:1px solid #465364;
   cursor:pointer;touch-action:none}
 .hudInfo{display:flex;flex-direction:column;gap:5px;overflow:hidden}
-#unitPortraits{display:flex;flex-wrap:wrap;gap:3px;min-height:42px}
+#unitPortraits{display:flex;flex-wrap:wrap;gap:3px;min-height:42px;max-height:92px;overflow:auto}
 .unitBtn{position:relative;width:42px;height:42px;padding:0;overflow:hidden;background:#000;
   border:2px solid #465364;border-radius:2px}
 .unitBtn img{width:100%;height:100%;object-fit:cover;object-position:top center;
@@ -287,7 +299,7 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
   text-shadow:0 1px 2px #000}
 .unitBtn[aria-pressed="true"]{border-color:#ffb25e}
 #selInfo{margin:0;color:#e4e6ea;font-size:13px;min-width:0}
-#recruitBox{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start}
+#recruitBox{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start;overflow:auto;min-height:0}
 #recruitBox .status{color:#cfd6df}
 #recruitBox button{background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
   border:2px solid #2c3644;border-radius:3px;font-weight:700;padding:4px 9px}
@@ -304,32 +316,36 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
   display:flex;align-items:flex-end}
 .pubVisual span{width:100%;background:rgba(0,0,0,.72);color:#fff;text-align:center;
   font-weight:900;font-size:12px;padding:3px}
-.hudRight{display:grid;grid-template-columns:minmax(0,1fr) 104px;gap:7px}
+.hudRight{display:grid;grid-template-columns:minmax(0,1fr) 152px;gap:7px}
 #chatBox{margin:0;min-width:0;display:flex;flex-direction:column}
-#chatLog{flex:1;max-height:104px;overflow:auto;font-size:12.5px;color:#cfd6df;
+#chatLog{flex:1;min-height:0;overflow:auto;font-size:12.5px;color:#cfd6df;
   display:grid;gap:2px;align-content:start}
 #chatLog b{color:#ffb25e}
 #chatInput{width:100%;margin-top:5px;background:#000;color:#fff;border-color:#8b98a8}
-.hudCounters{display:flex;flex-direction:column;gap:5px}
+.hudCounters{display:grid;grid-template-columns:1fr 1fr;gap:5px;align-content:start}
 .ledBox{background:#000;border:2px solid #465364;text-align:center;padding:2px}
 .ledBox span{display:block;color:#39ff5a;font:700 24px/1 Consolas,monospace;
   letter-spacing:3px;text-shadow:0 0 7px rgba(57,255,90,.75)}
 .ledBox small{display:block;background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
   font-weight:900;letter-spacing:1px;margin-top:2px}
-.hudButtons{display:grid;gap:4px}
+.hudButtons{display:grid;grid-template-columns:1fr 1fr;gap:4px;grid-column:1/-1}
 .hudButtons button{background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
-  border:2px solid #2c3644;border-radius:3px;font-weight:700;padding:3px 6px}
+  border:2px solid #2c3644;border-radius:3px;font-weight:700;padding:3px 4px;font-size:12.5px;line-height:1.25}
 .hudButtons button[aria-pressed="true"]{background:linear-gradient(#ffb25e,#e8892b);
   border-color:#ffb25e;color:#101216;box-shadow:inset 0 0 0 1px #7a3d05}
+@media(max-height:820px){
+  #bottomBar.hudBar{height:154px}
+  #minimap{width:132px}
+}
 @media(max-width:900px){
-  #bottomBar.hudBar{grid-template-columns:150px minmax(0,1fr)}
-  .hudRight{grid-column:1/-1;min-height:104px}
+  #bottomBar.hudBar{grid-template-columns:150px minmax(0,1fr);height:clamp(238px,38dvh,320px)}
+  .hudRight{grid-column:1/-1;min-height:0}
   #minimap{width:132px}
   .pubPanel{grid-template-columns:minmax(0,1fr) 110px}
 }
 @media(max-width:560px){
   #bottomBar.hudBar{grid-template-columns:118px minmax(0,1fr);gap:3px;padding:3px}
-  .hudPanel{padding:15px 5px 5px;min-height:104px}
+  .hudPanel{padding:15px 5px 5px;min-height:0}
   #minimap{width:104px}
   .hudMoney{font-size:12px}
   .unitBtn{width:34px;height:34px}
@@ -337,7 +353,7 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
   #selInfo{font-size:12px}
   .pubPanel{grid-template-columns:1fr}
   .pubVisual{min-height:64px}
-  .hudRight{grid-template-columns:minmax(0,1fr) 88px}
+  .hudRight{grid-template-columns:minmax(0,1fr) 132px}
   .ledBox span{font-size:19px}
   .leaderBtn{width:38px;height:38px}
   #btnLeaderHandle{height:38px}

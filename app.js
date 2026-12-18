@@ -27,7 +27,11 @@ const EMBLEMS = HAS_DATA ? MP_EMBLEMS : Array.from({ length: 22 }, (_, i) => ({
 }));
 const SPR = HAS_DATA ? MP_SPRITES : { frames: [], anims: {} };
 const sfx = new AUDIO.SfxPlayer({ sounds: HAS_DATA ? MP_SFX : {} }); // só SFX pontuais, sem música
-const W = 960, H = 540;
+/* Vista do mapa em pixels CSS (= pixels do mundo, sprites 1:1): muda com
+   o tamanho da janela — a página ocupa a tela inteira e o canvas fica com
+   o espaço que sobra acima do HUD. O backing store multiplica pelo
+   devicePixelRatio para não borrar em tela retina. */
+let W = 960, H = 540, viewDpr = 1;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
 let mode = "solo";                 // solo | host | client
@@ -919,6 +923,31 @@ const game = {
   radial: null, pendingRight: null, touchHold: null,
   hudSig: "", leaderSig: "",
 };
+/* Recalcula a vista a partir do espaço real do palco (janela menos
+   placar/HUD/depurador). Sem argumentos lê o layout; com argumentos é o
+   caminho dos testes. Mantém o centro da câmera, a seleção e o estado. */
+function resizeCanvas(stageW, stageH, dpr) {
+  const stage = $("stage");
+  const w = Math.round(stageW !== undefined ? stageW
+    : (stage && stage.clientWidth) || 0);
+  const h = Math.round(stageH !== undefined ? stageH
+    : (stage && stage.clientHeight) || 0);
+  if (!(w >= 200) || !(h >= 160)) return null; // palco ainda sem layout
+  const ratio = clamp(dpr !== undefined ? dpr
+    : (typeof window !== "undefined" && window.devicePixelRatio) || 1, 1, 2);
+  const centerX = game.cam.x + W / 2, centerY = game.cam.y + H / 2;
+  W = w; H = h; viewDpr = ratio;
+  cv.width = Math.round(W * viewDpr);
+  cv.height = Math.round(H * viewDpr);
+  if (game.map) {
+    game.cam.x = clamp(centerX - W / 2, 0,
+      Math.max(0, game.map.map_px[0] - W));
+    game.cam.y = clamp(centerY - H / 2, 0,
+      Math.max(0, game.map.map_px[1] - H));
+  }
+  return { width: W, height: H, dpr: viewDpr,
+           backingWidth: cv.width, backingHeight: cv.height };
+}
 function shirtOf(ownerId) {
   const p = game.players.find(x => x.id === ownerId);
   return p ? p.shirt : null;
@@ -948,6 +977,7 @@ function enterGame(map, players, debugLines) {
     : storedDebugLines(map.id), false);
   if (menuOptions.debugger) toggleDebugger(true);
   $("lobby").hidden = true; $("game").hidden = false; $("overlay").hidden = true;
+  resizeCanvas(); // vista = palco real (tela menos placar/HUD), antes do spawn
   $("chatLog").innerHTML = "";
   $("chatInput").value = ""; $("chatInput").hidden = true;
   const slot = Math.max(0, players.findIndex(p => p.id === myId));
@@ -1104,6 +1134,7 @@ function toggleDebugger(force) {
     cv.focus();
   }
   updateDebugPanel();
+  resizeCanvas(); // paleta ao lado encolhe o palco, nunca empurra o HUD
   return game.debugOpen;
 }
 function setDebugTool(tool) {
@@ -1360,6 +1391,7 @@ function toggleHud(force) {
   $("btnHudToggle").setAttribute("aria-pressed",
     game.hudCollapsed ? "false" : "true");
   $("btnHudToggle").textContent = game.hudCollapsed ? "HUD ▸" : "HUD ▾";
+  resizeCanvas(); // recolher devolve a área ao canvas; mostrar tira de volta
   return game.hudCollapsed;
 }
 function renderLeaderPortraits(units) {
@@ -1811,10 +1843,17 @@ function draw() {
   const map = game.map;
   if (!map) return;
   const cam = game.cam;
+  ctx.setTransform(viewDpr, 0, 0, viewDpr, 0, 0);
+  ctx.imageSmoothingEnabled = false; // sprites 1:1, sem borrar no DPR
   ctx.fillStyle = "#101216"; ctx.fillRect(0, 0, W, H);
   const bg = mapImg(map);
-  if (bg.complete && bg.naturalWidth)
-    ctx.drawImage(bg, cam.x, cam.y, W, H, 0, 0, W, H);
+  if (bg.complete && bg.naturalWidth) {
+    // recorte preso ao mapa: vista maior que o mapa não estica o fundo
+    const sw = Math.min(W, map.map_px[0] - cam.x);
+    const sh = Math.min(H, map.map_px[1] - cam.y);
+    if (sw > 0 && sh > 0)
+      ctx.drawImage(bg, cam.x, cam.y, sw, sh, 0, 0, sw, sh);
+  }
   // overlay de conferência (tecla C ou depurador F2 aberto): quadrados
   // vermelhos = células bloqueadas da máscara final (original ± linhas)
   const walkRows = game.debugWalk || map.walk;
@@ -2114,9 +2153,11 @@ function drawMinimap(units) {
   const mini = $("minimap");
   if (!mini || !map) return;
   const mw = 176, mh = Math.max(48, Math.round(mw * map.map_px[1] / map.map_px[0]));
-  if (mini.width !== mw) mini.width = mw;
-  if (mini.height !== mh) mini.height = mh;
+  const bw = Math.round(mw * viewDpr), bh = Math.round(mh * viewDpr);
+  if (mini.width !== bw) mini.width = bw;
+  if (mini.height !== bh) mini.height = bh;
   const mctx = mini.getContext("2d");
+  mctx.setTransform(viewDpr, 0, 0, viewDpr, 0, 0);
   const prev = mapImg(map, true);
   mctx.fillStyle = "#101216"; mctx.fillRect(0, 0, mw, mh);
   if (prev.complete && prev.naturalWidth) mctx.drawImage(prev, 0, 0, mw, mh);
@@ -2179,11 +2220,24 @@ function loop(ts) {
   draw();
 }
 requestAnimationFrame(loop);
+/* janela mudou de tamanho/rotação: vista acompanha na hora, sem perder
+   câmera (centro mantido), seleção nem estado da partida */
+if (typeof window !== "undefined" && window.addEventListener) {
+  window.addEventListener("resize", () => { if (game.on) resizeCanvas(); });
+  window.addEventListener("orientationchange",
+    () => { if (game.on) resizeCanvas(); });
+}
+if (typeof ResizeObserver !== "undefined") {
+  const stageEl = $("stage");
+  if (stageEl) new ResizeObserver(() => { if (game.on) resizeCanvas(); })
+    .observe(stageEl);
+}
 
 /* entrada */
 function canvasPos(e) {
   const r = cv.getBoundingClientRect();
-  return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+  return { x: (e.clientX - r.left) / Math.max(1, r.width) * W,
+           y: (e.clientY - r.top) / Math.max(1, r.height) * H };
 }
 cv.addEventListener("contextmenu", e => e.preventDefault());
 cv.addEventListener("mousemove", e => {

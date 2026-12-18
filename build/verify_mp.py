@@ -326,6 +326,15 @@ check(atlas_raw == open(os.path.join(ROOT, 'data/sprites.png'), 'rb').read()
       'atlas embutido em sprites.js e recolorização blindada (file://)')
 check('id="btnDebugger"' in index_html and 'btnDebugger' in app_js,
       'botão visível do depurador no HUD (editar colisões jogando)')
+# tela inteira: página em 100dvh sem rolagem, HUD sempre dentro da janela
+# (1920x1080 inclusive) e vista do canvas acompanhando o palco/DPR
+check('main{height:100dvh' in style_css and 'body{overflow:hidden}' in style_css
+      and 'height:clamp(154px,21dvh,190px)' in style_css
+      and '#game .help{display:none}' in style_css
+      and 'min-height:620px' not in style_css
+      and 'function resizeCanvas' in app_js and 'devicePixelRatio' in app_js
+      and 'ResizeObserver' in app_js,
+      'layout fullscreen 100dvh com HUD na janela e resize do canvas/DPR')
 for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'police'):
     check(kind in sprites['anims'] and 'S4' in sprites['anims'][kind],
           f'animações de {kind}')

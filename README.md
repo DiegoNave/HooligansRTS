@@ -32,7 +32,9 @@ O que já funciona:
   grupo inicial de 6 hardcore por líder, cor da torcida na camisa dos
   hooligans e emblema da torcida.
 - HUD dentro do jogo no estilo do original: líderes, minimapa + dinheiro,
-  infobox com retratos, painel do pub, chat, FRAGS e #UNITS.
+  infobox com retratos, painel do pub, chat, FRAGS e #UNITS. A página
+  ocupa a tela inteira (sem rolagem) e o canvas redimensiona com a
+  janela, com o HUD sempre visível — inclusive em 1920×1080.
 - Pubs capturáveis com renda e recrutamento; lojas saqueáveis (o grupo entra
   e desaparece dentro); menu radial ao segurar o botão direito na loja
   (jogar tijolo, assaltar, quebrar sem assaltar); torre de tijolos.

@@ -181,7 +181,8 @@ const code = ["data/maps.js", "data/sprites.js", "data/shirts.js",
   " get menuPanel() { return menuPanel; }, get menuOptions() { return menuOptions; }," +
   " get myShirt() { return myShirt; }, setMenuPanel, profile," +
   " updateHud, toggleHud, renderRecruit, openShopRadial, closeShopRadial," +
-  " chooseRadial, brickRadialState, renderNetMode, setNetMode };";
+  " chooseRadial, brickRadialState, renderNetMode, setNetMode, resizeCanvas, canvasPos," +
+  " get view() { return { W, H, viewDpr }; } };";
 eval(code);
 const app = globalThis.__app;
 
@@ -351,7 +352,7 @@ ok(app.game.snap && app.game.snap.tick >= 190, "host simulou e gerou snapshots (
   (app.game.snap ? app.game.snap.tick : 0) + " ticks)");
 const units = app.viewUnits();
 ok(units.length >= 18, "render tem as unidades interpoladas (" + units.length + ")");
-// Regressão 18 dez 2026 (print no zip jogável, Small Brawl,
+// Regressão 18 dez 2026 (print do Diego no zip jogável, Small Brawl,
 // câmera ~29,194): prédios do centro/inferior sumiam e sobrava a pegada
 // preta do fundo. Causa: em file://, recolorir a camisa lia pixels do
 // atlas local (getImageData) e o SecurityError abortava o draw() no meio
@@ -747,7 +748,7 @@ document.getElementById("optDebugger").dispatch("change");
     "Ctrl+Shift+D abre o depurador sem clicar em botões");
   keydown({ key: "D", ctrlKey: true, shiftKey: true });
   ok(!app.game.debugOpen, "Ctrl+Shift+D fecha o depurador");
-  // botão visível do depurador no HUD (editar jogando)
+  // botão visível do depurador no HUD (pedido do Diego: editar jogando)
   ok(indexHtml.includes('id="btnDebugger"') &&
      indexHtml.includes("🛠 Depurador"),
     "HUD tem botão visível do depurador junto de Parar/SFX/Voltar");
@@ -762,6 +763,44 @@ document.getElementById("optDebugger").dispatch("change");
      document.getElementById("debugPanel").hidden === true &&
      document.getElementById("btnDebugger").getAttribute("aria-pressed") === "false",
     "botão Depurador fecha a paleta e desmarca o estado");
+  // tela inteira: página em 100dvh sem rolagem, HUD sempre na janela
+  ok(styleCss.includes("main{height:100dvh") &&
+     styleCss.includes("body{overflow:hidden}") &&
+     styleCss.includes("#game{position:relative;flex:1;min-height:0") &&
+     styleCss.includes("height:clamp(154px,21dvh,190px)") &&
+     styleCss.includes("#game .help{display:none}") &&
+     styleCss.includes(".shieldWrap{") &&
+     !styleCss.includes("min-height:620px"),
+    "CSS fullscreen: 100dvh, sem rolagem da página, HUD fixo e escudo flexível");
+  // resize mantém centro da câmera/seleção e escala o backing pelo DPR.
+  // Palco = janela − padding − placar − botão HUD − barra inferior.
+  app.game.sel = new Set(mine.map(u => u.id));
+  app.game.cam.x = 500; app.game.cam.y = 300;
+  const centerBefore = { x: app.game.cam.x + app.view.W / 2,
+                         y: app.game.cam.y + app.view.H / 2 };
+  const v1080 = app.resizeCanvas(1900, 798, 2); // janela 1920×1080
+  ok(v1080.width === 1900 && v1080.height === 798 &&
+     v1080.backingWidth === 3800 && v1080.backingHeight === 1596 &&
+     Math.abs(app.game.cam.x + app.view.W / 2 - centerBefore.x) < 1 &&
+     Math.abs(app.game.cam.y + app.view.H / 2 - centerBefore.y) < 1 &&
+     app.game.sel.size === 6,
+    "1920×1080: vista preenche o palco, DPR 2 no backing, câmera/seleção mantidas");
+  const cvRect = document.getElementById("cv").getBoundingClientRect;
+  document.getElementById("cv").getBoundingClientRect =
+    () => ({ left: 10, top: 20, width: 1900, height: 798 });
+  const pos1080 = app.canvasPos({ clientX: 960, clientY: 419 });
+  ok(Math.abs(pos1080.x - 950) < 1 && Math.abs(pos1080.y - 399) < 1,
+    "clique no centro da tela 1920×1080 cai no centro da vista");
+  document.getElementById("cv").getBoundingClientRect = cvRect;
+  const v768 = app.resizeCanvas(1346, 522, 1); // janela 1366×768
+  ok(v768.width === 1346 && v768.height === 522 &&
+     v768.backingWidth === 1346 && app.game.sel.size === 6,
+    "1366×768: vista acompanha a janela menor sem perder a seleção");
+  const vMobile = app.resizeCanvas(378, 440, 2); // celular 390×844
+  ok(vMobile.width === 378 && vMobile.height === 440 &&
+     vMobile.backingWidth === 756 && app.game.cam.x >= 0,
+    "mobile: vista estreita com DPR, câmera presa ao mapa");
+  app.resizeCanvas(960, 540, 1); // volta ao tamanho dos testes seguintes
   // radial: segurar direito na loja abre os 3 botões; soltar no meio assalta
   const shopProp = app.game.map.props.find(p2 => p2.t === "shop" && p2.access);
   const shopIdx = app.game.map.props.filter(p2 => p2.t === "shop").indexOf(shopProp);
