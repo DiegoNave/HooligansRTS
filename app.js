@@ -87,6 +87,15 @@ const atlasImg = new Image();
 if (HAS_DATA) atlasImg.src = SPR.img || "data/sprites.png";
 const shirtImgs = SHIRTS.map(s => { const im = new Image(); if (s.img) im.src = s.img; return im; });
 const emblemImgs = EMBLEMS.map(e => { const im = new Image(); if (e.img) im.src = e.img; return im; });
+/* Emoticon DRUNK original: drunkicn0002-0010 do Hooligans.x13 (manual,
+   seção EMOTICONS: "DRUNK: displayed when drunk"). Não existe animação
+   corporal de bêbado/cambaleando nos conjuntos U0xx (ações
+   S/W/R/F/P/K/D/H/U/C), então o indicador é esse ícone, sem inventar sprite. */
+const drunkImgs = [2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => {
+  const im = new Image();
+  if (HAS_DATA) im.src = "data/hud/drunk-" + n + ".png";
+  return im;
+});
 const shirtPixels = new Array(24).fill(null);
 let recolorUnavailable = false; // leitura de pixels bloqueada (file://)
 function getShirtPixels(i) {
@@ -184,13 +193,55 @@ function commandVoice(cmd) {
   const type = { move: "move", capture: "enter", attack: "fight",
     loot: "loot", thrashShop: "fight", brickShop: "brick",
     stop: "select", leaveShop: "move", turret: "brick",
-    enterWeapon: "enter", leaveWeapon: "move" }[cmd.t];
+    enterWeapon: "enter", leaveWeapon: "move",
+    enterPub: "enter", leavePub: "move" }[cmd.t];
   if (type) voiceFor(first.kind, type, first.x, first.y);
 }
 function selectVoice(units) {
   const first = units.find(u => u.owner === myId && !u.dead);
   if (first) voiceFor(first.kind, "select", first.x, first.y);
 }
+
+/* Caixas suspensas do menu (mapa/camisa/emblema): clicar abre a lista
+   sobre o painel, selecionar fecha — nenhum painel precisa de rolagem. */
+const PICK_LISTS = ["shirtGrid", "emblemGrid", "mapGrid"];
+const PICK_BUTTONS = { shirtGrid: "shirtPick", emblemGrid: "emblemPick",
+                       mapGrid: "mapPick" };
+function closePicks(exceptId) {
+  for (const id of PICK_LISTS) {
+    if (id === exceptId) continue;
+    const list = $(id);
+    if (list) list.hidden = true;
+    const btn = $(PICK_BUTTONS[id]);
+    if (btn) btn.setAttribute("aria-expanded", "false");
+  }
+}
+function togglePick(listId) {
+  const list = $(listId);
+  if (!list) return false;
+  const open = !!list.hidden;
+  closePicks(open ? listId : null);
+  list.hidden = !open;
+  const btn = $(PICK_BUTTONS[listId]);
+  if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+  return open;
+}
+for (const id of PICK_LISTS) {
+  const btn = $(PICK_BUTTONS[id]);
+  if (btn) btn.onclick = () => { togglePick(id); sfx.uiClick(); };
+}
+/* Torcida compacta: clicar na prévia da camisa/emblema abre o mesmo
+   seletor suspenso do botão ao lado (fácil de ajustar após o print). */
+if ($("btnShirtPreview"))
+  $("btnShirtPreview").onclick = () => { togglePick("shirtGrid"); sfx.uiClick(); };
+if ($("btnEmblemPreview"))
+  $("btnEmblemPreview").onclick = () => { togglePick("emblemGrid"); sfx.uiClick(); };
+if (typeof document !== "undefined" && document.addEventListener)
+  document.addEventListener("click", e => {
+    const t = e && e.target;
+    const wrap = t && t.closest && t.closest(".pickWrap");
+    if (!wrap) closePicks();
+  });
 
 /* ---------------- lobby: perfil, camisas e emblemas ---------------- */
 function profile() {
@@ -214,11 +265,13 @@ function buildShirtGrid() {
     b.title = s.name;
     const im = document.createElement("img"); im.src = s.img; im.alt = s.name;
     b.appendChild(im);
-    b.onclick = () => { myShirt = s.id; buildShirtGrid(); syncProfile(); sfx.uiClick(); };
+    b.onclick = () => { myShirt = s.id; buildShirtGrid(); closePicks(); syncProfile(); sfx.uiClick(); };
     grid.appendChild(b);
   });
-  $("shirtName").textContent = "Camisa escolhida: " + SHIRTS[myShirt].name +
-    " (mnshirt" + String(myShirt).padStart(2, "0") + ".bmp do original)";
+  $("shirtName").textContent = SHIRTS[myShirt].name +
+    " (mnshirt" + String(myShirt).padStart(2, "0") + ")";
+  const shirtPickImg = $("shirtPickImg");
+  if (shirtPickImg) { shirtPickImg.hidden = false; shirtPickImg.src = SHIRTS[myShirt].img; }
   if (typeof updateProfilePreview === "function") updateProfilePreview();
 }
 function buildEmblemGrid() {
@@ -237,11 +290,13 @@ function buildEmblemGrid() {
     b.title = e.name + " (" + e.file + ")";
     const im = document.createElement("img"); im.src = e.img; im.alt = e.name;
     b.appendChild(im);
-    b.onclick = () => { myEmblem = e.id; buildEmblemGrid(); syncProfile(); sfx.uiClick(); };
+    b.onclick = () => { myEmblem = e.id; buildEmblemGrid(); closePicks(); syncProfile(); sfx.uiClick(); };
     grid.appendChild(b);
   });
-  $("emblemName").textContent = "Emblema escolhido: " + EMBLEMS[myEmblem].name +
-    " (" + EMBLEMS[myEmblem].file + " do original)";
+  $("emblemName").textContent = EMBLEMS[myEmblem].name +
+    " (" + EMBLEMS[myEmblem].file + ")";
+  const emblemPickImg = $("emblemPickImg");
+  if (emblemPickImg) { emblemPickImg.hidden = false; emblemPickImg.src = EMBLEMS[myEmblem].img; }
   if (typeof updateProfilePreview === "function") updateProfilePreview();
 }
 function syncProfile() {
@@ -284,6 +339,8 @@ function setMenuPanel(panel) {
   document.querySelectorAll("[data-menu-section]").forEach(section => {
     section.hidden = section.dataset.menuSection !== menuPanel;
   });
+  closePicks();
+  if (typeof closeStoryWindow === "function") closeStoryWindow();
   return menuPanel;
 }
 document.querySelectorAll("[data-menu-panel]").forEach(b => {
@@ -316,12 +373,9 @@ function renderNetMode() {
     ? "Internet: ligação direta com STUN, código maior."
     : "LAN: mesma rede local, sem STUN.";
   $("netModeHint").textContent = netMode === "internet"
-    ? "Ao gerar o código, o STUN descobre o seu endereço público e ele " +
-      "vai dentro do código que você envia ao outro jogador. Nenhum dado " +
-      "do jogo passa por servidor. NAT fechado/CGNAT pode impedir; " +
-      "TURN seria o plano B (ainda não implementado)."
-    : "Na LAN o código só leva endereços da rede local. Para jogar com " +
-      "alguém de outra rede, os dois selecionam Internet (STUN).";
+    ? "Internet: STUN põe seu endereço público no código. " +
+      "NAT fechado/CGNAT pode bloquear (sem TURN ainda)."
+    : "LAN: só endereços locais. Outra rede: os dois em Internet (STUN).";
   return netMode;
 }
 function setNetMode(netMode) {
@@ -405,6 +459,25 @@ const STORY_PHASES = [
   "Fase 11",
 ];
 let storySelected = 0;
+function closeStoryWindow() {
+  const win = $("storyWindow");
+  if (win) win.hidden = true;
+  const btn = $("btnStoryPick");
+  if (btn) btn.setAttribute("aria-expanded", "false");
+}
+function toggleStoryWindow() {
+  const win = $("storyWindow");
+  if (!win) return false;
+  const open = !!win.hidden;
+  win.hidden = !open;
+  const btn = $("btnStoryPick");
+  if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
+  return open;
+}
+if ($("btnStoryPick"))
+  $("btnStoryPick").onclick = () => { toggleStoryWindow(); sfx.uiClick(); };
+if ($("btnStoryClose"))
+  $("btnStoryClose").onclick = () => { closeStoryWindow(); sfx.uiClick(); };
 function renderStory() {
   const list = $("storyList");
   list.innerHTML = "";
@@ -421,10 +494,17 @@ function renderStory() {
     state.className = "state";
     state.textContent = i === 0 ? "existe no single-player" : "em breve · bloqueada";
     b.append(label, state);
-    b.onclick = () => { storySelected = i; renderStory(); sfx.uiClick(); };
+    b.onclick = () => {
+      storySelected = i; renderStory(); closeStoryWindow(); sfx.uiClick();
+    };
     li.appendChild(b);
     list.appendChild(li);
   });
+  const selectedLabel = $("storySelectedLabel");
+  if (selectedLabel)
+    selectedLabel.textContent = (storySelected + 1) + ". " +
+      STORY_PHASES[storySelected] +
+      (storySelected === 10 ? " (sem título no arquivo)" : "");
   const n = storySelected + 1;
   $("storyBriefing").textContent = storySelected === 0
     ? "Fase 1 — Going Dutch: é a fase que já existe jogável hoje, na página " +
@@ -452,8 +532,12 @@ function applyLayout(winW, winH) {
                menuOptions.layout === "vertical"
     ? menuOptions.layout
     : (h > w || w <= 560 ? "vertical" : "horizontal");
+  const prevMode = typeof document !== "undefined" && document.body &&
+    document.body.dataset ? document.body.dataset.layout : null;
   if (typeof document !== "undefined" && document.body && document.body.dataset)
     document.body.dataset.layout = mode;
+  if (prevMode && prevMode !== mode && HAS_DATA &&
+      typeof buildMapGrid === "function") buildMapGrid();
   return mode;
 }
 applyLayout();
@@ -504,31 +588,62 @@ $("optDebugger").addEventListener("change", () => {
 });
 
 /* ---------------- lobby: mapas e config (anfitrião) ---------------- */
+function mapMetaText(m) {
+  const pubs = m.props.filter(p => p.t === "pub" && p.access !== false).length;
+  const shops = m.props.filter(p => p.t === "shop" && p.access !== false).length;
+  const weapons = m.props.filter(p => p.t === "weapon" && p.access !== false).length;
+  return m.map_px[0] + "×" + m.map_px[1] + " · " + pubs + " pubs · " +
+    shops + " lojas · 🔫 " + weapons + " armas · " +
+    playableBricks(m).length + " pilhas 🧱";
+}
 function buildMapGrid() {
   const grid = $("mapGrid");
   grid.innerHTML = "";
+  /* vertical (smartphone): lista só com os nomes dos mapas, sem
+     miniaturas — mais leve no Android; horizontal mostra o desenho
+     ao lado do texto. */
+  const namesOnly = typeof document !== "undefined" && document.body &&
+    document.body.dataset && document.body.dataset.layout === "vertical";
   if (!HAS_DATA) {
     grid.textContent = "Mapas indisponíveis: gere os dados com build/build_mp.py e recarregue.";
+    $("mapPickName").textContent = "Mapas indisponíveis (dados não gerados)";
     return;
   }
+  const selected = MAPS.find(m => host && host.config.mapId === m.id) || MAPS[0];
   for (const m of MAPS) {
-    const pubs = m.props.filter(p => p.t === "pub" && p.access !== false).length;
-    const shops = m.props.filter(p => p.t === "shop" && p.access !== false).length;
-    const weapons = m.props.filter(p => p.t === "weapon" && p.access !== false).length;
     const b = document.createElement("button");
     b.type = "button"; b.className = "mapCard";
-    b.setAttribute("aria-checked", host && host.config.mapId === m.id ? "true" : "false");
+    b.setAttribute("role", "option");
+    b.setAttribute("aria-checked", selected && m.id === selected.id ? "true" : "false");
     b.innerHTML = "";
-    const im = document.createElement("img"); im.src = "data/" + m.prev; im.alt = m.title;
     const meta = document.createElement("div"); meta.className = "meta";
-    meta.innerHTML = "<b></b>" + m.map_px[0] + "×" + m.map_px[1] + " · " + pubs +
-      " pubs · " + shops + " lojas · 🔫 " + weapons + " armas · " +
-      playableBricks(m).length + " pilhas 🧱";
+    meta.innerHTML = "<b></b>" + (namesOnly ? "" : mapMetaText(m));
     meta.querySelector("b").textContent =
       m.id.toUpperCase() + " — " + m.title;
-    b.append(im, meta);
-    b.onclick = () => { if (host) { host.setConfig({ mapId: m.id }); buildMapGrid(); } };
+    if (namesOnly) b.append(meta);
+    else {
+      const im = document.createElement("img");
+      im.src = "data/" + m.prev; im.alt = m.title;
+      b.append(im, meta);
+    }
+    b.onclick = () => {
+      if (host) host.setConfig({ mapId: m.id });
+      buildMapGrid(); closePicks(); sfx.uiClick();
+    };
     grid.appendChild(b);
+  }
+  if (selected) {
+    $("mapPickName").textContent =
+      selected.id.toUpperCase() + " — " + selected.title;
+    const pickImg = $("mapPickImg"), previewImg = $("mapPreviewImg");
+    if (namesOnly) {
+      if (pickImg) pickImg.hidden = true;
+      if (previewImg) previewImg.hidden = true;
+    } else {
+      if (pickImg) { pickImg.hidden = false; pickImg.src = "data/" + selected.prev; }
+      if (previewImg) { previewImg.hidden = false; previewImg.src = "data/" + selected.prev; }
+    }
+    $("mapMeta").textContent = mapMetaText(selected);
   }
 }
 function syncConfig() {
@@ -684,6 +799,80 @@ function webRtcProblem() {
     "por http://localhost ou por uma página https — não por " +
     "http://IP-da-LAN. Enquanto isso, o modo Jogar sozinho (CPU) funciona.";
 }
+/* Convite simples (Diego, 18 dez 2026): criar gera e já copia;
+   botões chamativos Copiar/Colar; o código longo fica escondido atrás
+   de detalhe opcional, só para conferir/colar manualmente. */
+const CODE_DETAILS = { offerCode: "offerDetails", answerCode: "answerDetails",
+                       joinOffer: "joinOfferDetails",
+                       joinAnswer: "joinAnswerDetails" };
+function setCodeDetailsOpen(textareaId, open) {
+  const details = $(CODE_DETAILS[textareaId]);
+  if (details) details.open = !!open;
+}
+async function copyCodeValue(text, btn, textareaId, auto) {
+  const value = String(text || "").trim();
+  if (!value) return false;
+  let copied = false;
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard &&
+        navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    }
+  } catch (e) { copied = false; }
+  if (!copied && !auto && textareaId) {
+    // fallback manual: abre o detalhe, seleciona e usa execCommand
+    setCodeDetailsOpen(textareaId, true);
+    const el = $(textareaId);
+    if (el && el.select) el.select();
+    try { copied = !!(document.execCommand && document.execCommand("copy")); }
+    catch (e) { copied = false; }
+  }
+  if (copied && btn) {
+    btn.textContent = "Copiado!";
+    setTimeout(() => { btn.textContent = btn.dataset.label; }, 1600);
+  }
+  return copied;
+}
+async function copyText(id, btn) {
+  const el = $(id);
+  if (!el || !String(el.value || "").trim()) {
+    setCodeDetailsOpen(id, true);
+    if (el && el.focus) el.focus();
+    if (btn) {
+      btn.textContent = "Sem código ainda";
+      setTimeout(() => { btn.textContent = btn.dataset.label; }, 1600);
+    }
+    return false;
+  }
+  return copyCodeValue(el.value, btn, id, false);
+}
+async function pasteCode(targetId, statusId, okMsg, focusId) {
+  let text = "";
+  try {
+    if (typeof navigator !== "undefined" && navigator.clipboard &&
+        navigator.clipboard.readText)
+      text = await navigator.clipboard.readText();
+  } catch (e) { text = ""; }
+  text = String(text || "").trim();
+  if (text) {
+    $(targetId).value = text;
+    setCodeDetailsOpen(targetId, false);
+    if (statusId) $(statusId).textContent = okMsg;
+    flowMsg(okMsg);
+    const focusEl = focusId && $(focusId);
+    if (focusEl && focusEl.focus) focusEl.focus();
+    return true;
+  }
+  setCodeDetailsOpen(targetId, true);
+  const msg = "Não consegui ler a área de transferência: cole o código " +
+    "manualmente no campo que abri abaixo.";
+  if (statusId) $(statusId).textContent = msg;
+  flowMsg(msg, true);
+  const el = $(targetId);
+  if (el && el.focus) el.focus();
+  return false;
+}
 async function generateInvite() {
   if (!HAS_DATA) { applyDataState(); return; }
   if (inviteGenerating) return;
@@ -723,7 +912,7 @@ async function generateInvite() {
         if (!p) peer.close();
         renderHostLobby();
         if (p) flowMsg(p.name + " entrou na sala. Quando todos estiverem " +
-          "prontos, clique em Começar partida (abaixo dos jogadores).");
+          "prontos, feche o convite e clique em Começar partida.");
       } else if (pp.joined) host.handle(clientId, msg);
     };
     peer.onclose = () => {
@@ -743,11 +932,17 @@ async function generateInvite() {
       }
     };
     $("offerCode").value = peer.offerCode;
+    setCodeDetailsOpen("offerCode", false);
+    setCodeDetailsOpen("answerCode", false);
     lastInviteMode = netMode;
+    const copied = await copyCodeValue(peer.offerCode, $("btnCopyOffer"),
+                                       "offerCode", true);
     const done = (peer.warning ? "⚠ " + peer.warning + " " : "") +
       "Convite pronto (" + (netMode === "internet" ? "Internet/STUN" : "LAN") +
-      "): copie o código abaixo e envie ao outro jogador. Depois cole a " +
-      "resposta dele e clique em Conectar.";
+      ")" + (copied
+        ? " e já copiado: envie ao outro jogador."
+        : ": clique em Copiar convite e envie ao outro jogador.") +
+      " Depois clique em Colar resposta e Conectar.";
     $("inviteStatus").textContent = done;
     flowMsg(done, !!peer.warning);
     scrollToEl($("inviteBox"));
@@ -764,6 +959,16 @@ async function generateInvite() {
   }
 }
 $("btnInvite").onclick = () => generateInvite();
+$("btnInviteClose").onclick = () => {
+  $("inviteBox").hidden = true;
+  flowMsg("Sala pronta abaixo: jogadores, pronto e Começar partida. " +
+    "O botão Convite reabre Copiar convite/Colar resposta quando precisar.");
+  sfx.uiClick();
+};
+$("btnShowInvite").onclick = () => {
+  $("inviteBox").hidden = false;
+  sfx.uiClick();
+};
 $("btnConnect").onclick = async () => {
   const pp = pendingPeers.find(x => !x.joined && !x.answered);
   if (!pp) {
@@ -787,17 +992,16 @@ $("btnConnect").onclick = async () => {
     $("connectStatus").textContent = "⚠ " + msg; flowMsg(msg, true);
   }
 };
-async function copyText(id, btn) {
-  const el = $(id);
-  el.select();
-  try { await navigator.clipboard.writeText(el.value); btn.textContent = "Copiado!"; }
-  catch (e) { document.execCommand("copy"); btn.textContent = "Copiado!"; }
-  setTimeout(() => { btn.textContent = btn.dataset.label; }, 1600);
-}
-$("btnCopyOffer").dataset.label = "Copiar convite";
-$("btnCopyOffer").onclick = e => copyText("offerCode", e.target);
-$("btnCopyAnswer").dataset.label = "Copiar resposta";
-$("btnCopyAnswer").onclick = e => copyText("joinAnswer", e.target);
+$("btnCopyOffer").dataset.label = "📋 Copiar convite";
+$("btnCopyOffer").onclick = e => copyText("offerCode", e.currentTarget || e.target);
+if ($("btnPasteAnswer"))
+  $("btnPasteAnswer").onclick = () => pasteCode("answerCode", "connectStatus",
+    "Resposta colada: clique em Conectar.", "btnConnect");
+if ($("btnPasteInvite"))
+  $("btnPasteInvite").onclick = () => pasteCode("joinOffer", "joinStatus",
+    "Convite colado: clique em Gerar código de resposta.", "btnJoin");
+$("btnCopyAnswer").dataset.label = "📋 Copiar resposta";
+$("btnCopyAnswer").onclick = e => copyText("joinAnswer", e.currentTarget || e.target);
 
 /* ---------------- sessão cliente ---------------- */
 $("btnJoin").onclick = async () => {
@@ -808,10 +1012,12 @@ $("btnJoin").onclick = async () => {
     flowMsg(problem, true); scrollToEl($("clientPanel")); return;
   }
   if (!$("joinOffer").value.trim()) {
-    const msg = "Cole primeiro o código de convite que o anfitrião enviou, " +
-      "aí clique em Gerar código de resposta.";
+    const msg = "Clique primeiro em Colar convite (ou cole manualmente " +
+      "no detalhe), aí clique em Gerar código de resposta.";
     $("joinStatus").textContent = msg; flowMsg(msg, true);
-    $("joinOffer").focus && $("joinOffer").focus(); return;
+    if ($("btnPasteInvite") && $("btnPasteInvite").focus)
+      $("btnPasteInvite").focus();
+    return;
   }
   const netMode = renderNetMode();
   $("joinStatus").textContent = netMode === "internet"
@@ -871,10 +1077,15 @@ $("btnJoin").onclick = async () => {
             : "Confirme que estão na mesma rede e tente de novo com um convite novo.");
     };
     $("joinAnswer").value = clientPeer.answerCode;
+    setCodeDetailsOpen("joinAnswer", false);
+    const copied = await copyCodeValue(clientPeer.answerCode,
+                                       $("btnCopyAnswer"), "joinAnswer", true);
     $("joinStatus").textContent = (clientPeer.warning
       ? "⚠ " + clientPeer.warning + " " : "") +
       "Resposta gerada (" + (netMode === "internet" ? "Internet/STUN" : "LAN") +
-      "). Devolva o código ao anfitrião e aguarde ele conectar.";
+      ")" + (copied
+        ? " e já copiada: devolva ao anfitrião e aguarde ele conectar."
+        : ": clique em Copiar resposta, devolva ao anfitrião e aguarde.");
     flowMsg($("joinStatus").textContent, !!clientPeer.warning);
     scrollToEl($("clientPanel"));
   } catch (e) {
@@ -901,6 +1112,8 @@ function setMode(m, fromClick) {
   $("hostPanel").hidden = m === "client";
   $("clientPanel").hidden = m !== "client";
   $("inviteBox").hidden = m !== "host";
+  $("btnShowInvite").hidden = m !== "host";
+  closePicks();
   if (m !== "client") {
     if (HAS_DATA) {
       ensureHost();
@@ -920,23 +1133,24 @@ function setMode(m, fromClick) {
       lastInviteMode === netMode &&
       pendingPeers.some(x => !x.joined && !x.answered);
     if (hasUsableInvite) {
-      flowMsg("Partida criada e convite já gerado abaixo: copie e envie ao " +
-        "outro jogador, depois cole a resposta dele e clique em Conectar.");
+      flowMsg("Partida criada e convite já gerado: clique em Copiar " +
+        "convite e envie ao outro jogador; depois Colar resposta e Conectar.");
       scrollToEl($("inviteBox"));
     } else {
       generateInvite(); // gera sozinho, rola até o convite e instrui
     }
   } else if (m === "solo") {
-    flowMsg("Modo solo pronto: escolha o mapa acima (se quiser trocar) e " +
-      "clique em Começar partida, aqui embaixo.");
+    flowMsg("Modo solo pronto: escolha o mapa na caixa suspensa (se quiser " +
+      "trocar) e clique em Começar partida.");
     scrollToEl($("startRow"));
     $("btnStart").focus && $("btnStart").focus();
   } else if (m === "client") {
-    flowMsg("Para entrar: cole abaixo o código de convite do anfitrião e " +
-      "clique em Gerar código de resposta. Devolva a resposta a ele e " +
-      "aguarde conectar; depois marque Estou pronto.");
+    flowMsg("Para entrar: clique em Colar convite e depois em Gerar " +
+      "código de resposta. A resposta é copiada para devolver ao " +
+      "anfitrião; aguarde conectar e marque Estou pronto.");
     scrollToEl($("clientPanel"));
-    $("joinOffer").focus && $("joinOffer").focus();
+    if ($("btnPasteInvite") && $("btnPasteInvite").focus)
+      $("btnPasteInvite").focus();
   }
 }
 
@@ -1629,20 +1843,36 @@ function renderPubPanel(box, snap, idx, visualW) {
     : owner ? "dominado"
     : capturing && Number(pub[2]) > 0 ? "sendo dominado"
     : "livre";
-  const nearMine = prop ? viewUnits().filter(u =>
+  const allUnits = viewUnits();
+  const insideMine = allUnits.filter(u =>
+    u.owner === myId && !u.dead && u.insidePub === idx);
+  const selectedOutside = allUnits.filter(u =>
+    game.sel.has(u.id) && u.owner === myId && !u.dead &&
+    u.insideShop === null && u.insideWeapon === null &&
+    u.insideLootWeapon === null && u.insidePub === null);
+  const pubMoney = pub && pub[4] !== undefined ? Number(pub[4]) || 0 : 0;
+  const supporterBeer = pub && pub[5] !== undefined ? Number(pub[5]) || 0 : 0;
+  const insideCount = pub && pub[6] !== undefined ? Number(pub[6]) || 0
+    : insideMine.length;
+  const capacity = pub && pub[7] ? Number(pub[7]) : SIM.PUB_CAPACITY;
+  const beerAmount = box._beerAmount || (pub && pub[8]) || SIM.BEER_DEFAULT;
+  const nearMine = prop ? allUnits.filter(u =>
     u.owner === myId && !u.dead && u.insideShop === null &&
-    u.insideWeapon === null &&
+    u.insideWeapon === null && u.insidePub === null &&
     SIM.dist2(u.x, u.y, prop.door[0], prop.door[1]) <= SIM.PUB_RADIUS) : [];
+  const factsHtml = () =>
+    "Renda: <b>€300/min</b> para o dono<br>Estado: <b>" + state + "</b>" +
+    (capturing && Number(pub[2]) > 0
+      ? " · captura " + Math.round(Number(pub[2]) * 100) + "%" : "") +
+    "<br>Seu caixa: <b>€" + cash + "</b> · Caixa do pub: <b>€" + pubMoney + "</b>" +
+    "<br>Dentro do pub: <b>" + insideCount + "/" + capacity + "</b>" +
+    " · Na porta: <b>" + nearMine.length + "</b>" +
+    "<br>SupporterBeer: <b>" + supporterBeer + "/100</b> para o próximo supporter";
   let html = '<div class="pubPanel"><div>' +
     "<h3>PUB</h3>" +
     '<div class="pubName"></div>' +
     '<div class="pubIcon" aria-hidden="true">🍺</div>' +
-    '<div class="pubFacts">Renda: <b>€300/min</b> para o dono<br>' +
-    "Estado: <b>" + state + "</b>" +
-    (capturing && Number(pub[2]) > 0
-      ? " · captura " + Math.round(Number(pub[2]) * 100) + "%" : "") +
-    "<br>Seu caixa: <b>€" + cash + "</b>" +
-    "<br>Suas unidades na porta: <b>" + nearMine.length + "</b></div>" +
+    '<div class="pubFacts">' + factsHtml() + "</div>" +
     '<div class="row"><button data-select-all-pub="1">SELECIONAR TODOS</button></div>' +
     '<div class="pubFeedback" role="status"></div>';
   if (!pub || pub[3] === 0) {
@@ -1657,7 +1887,31 @@ function renderPubPanel(box, snap, idx, visualW) {
     if (disputed)
       html += '<span class="status">⚠ Rival na porta disputando este pub — ' +
         "defenda ou ele muda de dono.</span>";
-    html += '<span class="status">Recrutar neste pub:</span><div class="row">' +
+    const insideList = insideMine.length
+      ? insideMine.map(u => SIM.TYPES[u.kind].name +
+          " 🍺" + Math.round((u.beer || 0) * 100) + "%").join(", ")
+      : "ninguém dentro — direito no pub manda a seleção entrar";
+    html += '<div class="pubInside"><b>Dentro (' + insideMine.length + "/" +
+      capacity + '):</b> <span class="pubInsideList"></span></div>' +
+      '<div class="row pubActions">' +
+      '<button data-enter-pub="1"' + (selectedOutside.length ? "" : " disabled") +
+      ">Entrar com a seleção (" + selectedOutside.length + ")</button>" +
+      '<button data-leave-pub="1"' + (insideMine.length ? "" : " disabled") +
+      ">Sair do pub</button>" +
+      '<button data-select-pub-inside="1"' + (insideMine.length ? "" : " disabled") +
+      ">Selecionar quem está dentro</button></div>" +
+      '<div class="beerRound"><label>Rodada de cerveja ' +
+      '<input type="range" data-beer-slider="1" min="' + SIM.BEER_STEP +
+      '" max="' + SIM.BEER_MAX + '" step="' + SIM.BEER_STEP +
+      '" value="' + beerAmount + '"> ' +
+      '<b data-beer-amount="1">€' + beerAmount + "</b></label>" +
+      '<button data-give-beer="1" class="primary">🔔 Pagar rodada</button></div>' +
+      '<p class="hint beerHint">Slider em euros (padrão €50, passo €50): ' +
+      "1/4 vai ao caixa do pub, cada €100 acumulados gera 1 supporter e " +
+      "quem está dentro ganha Beer sem curar vida. Resistência do Beer " +
+      "é palpite (até −35% de dano); capacidade " + capacity +
+      " também é palpite.</p>" +
+      '<span class="status">Recrutar neste pub:</span><div class="row recruitGrid">' +
       Object.entries(SIM.TYPES)
         .filter(([k]) => k !== "police")
         .map(([k, t]) => '<button data-recruit="' + k + '"' +
@@ -1670,17 +1924,16 @@ function renderPubPanel(box, snap, idx, visualW) {
      o innerHTML trocava os botões entre o mousedown e o mouseup e o
      clique nunca completava (botões mortos). Com a mesma estrutura,
      só textos/disabled mudam — os botões são os mesmos elementos. */
-  const sig = [idx, pub && pub[0], pub && pub[3], disputed, state].join("|");
+  const sig = [idx, pub && pub[0], pub && pub[3], disputed, state,
+    insideMine.map(u => u.id + ":" + Math.round((u.beer || 0) * 100)).join(","),
+    selectedOutside.length, supporterBeer, pubMoney].join("|");
   box._nearMine = nearMine;
+  box._insideMine = insideMine;
+  box._selectedOutside = selectedOutside;
   box.dataset.cash = cash;
   if (box._pubSig === sig && box.querySelector("[data-select-all-pub]")) {
     const facts = box.querySelector(".pubFacts");
-    if (facts) facts.innerHTML =
-      "Renda: <b>€300/min</b> para o dono<br>Estado: <b>" + state + "</b>" +
-      (capturing && Number(pub[2]) > 0
-        ? " · captura " + Math.round(Number(pub[2]) * 100) + "%" : "") +
-      "<br>Seu caixa: <b>€" + cash + "</b>" +
-      "<br>Suas unidades na porta: <b>" + nearMine.length + "</b>";
+    if (facts) facts.innerHTML = factsHtml();
     const nameEl = box.querySelector(".pubName");
     if (nameEl) nameEl.textContent = owner
       ? "“" + owner.team + "”"
@@ -1726,6 +1979,50 @@ function renderPubPanel(box, snap, idx, visualW) {
     selectVoice(chosen);
     feedback(chosen.length + " unidade(s) selecionada(s).");
     if (game.snap) updateHud(game.snap);
+  };
+  const insideListEl = box.querySelector(".pubInsideList");
+  if (insideListEl) insideListEl.textContent = insideMine.length
+    ? insideMine.map(u => SIM.TYPES[u.kind].name +
+        " 🍺" + Math.round((u.beer || 0) * 100) + "%").join(", ")
+    : "ninguém dentro — direito no pub manda a seleção entrar";
+  const enterPub = box.querySelector("[data-enter-pub]");
+  if (enterPub) enterPub.onclick = () => {
+    sfx.uiClick();
+    const ids = (box._selectedOutside || []).map(u => u.id);
+    const r = sendCommand({ t: "enterPub", units: ids, pub: idx });
+    feedback(r && r.ok === false ? r.error
+      : "Entrando no pub…" + (r && r.rejected
+          ? " (" + r.rejected + " ficou/foram fora: pub cheio)" : ""));
+  };
+  const leavePub = box.querySelector("[data-leave-pub]");
+  if (leavePub) leavePub.onclick = () => {
+    sfx.uiClick();
+    const ids = (box._insideMine || []).map(u => u.id);
+    const r = sendCommand({ t: "leavePub", units: ids, pub: idx });
+    feedback(r && r.ok === false ? r.error : "Saindo do pub…");
+  };
+  const selectInside = box.querySelector("[data-select-pub-inside]");
+  if (selectInside) selectInside.onclick = () => {
+    const inside = box._insideMine || [];
+    game.sel = new Set(inside.map(u => u.id));
+    updateSelInfo(viewUnits()); selectVoice(inside);
+    feedback(inside.length + " unidade(s) de dentro selecionada(s).");
+    if (game.snap) updateHud(game.snap);
+  };
+  const beerSlider = box.querySelector("[data-beer-slider]");
+  const beerAmountEl = box.querySelector("[data-beer-amount]");
+  if (beerSlider) beerSlider.oninput = () => {
+    box._beerAmount = Number(beerSlider.value) || SIM.BEER_DEFAULT;
+    if (beerAmountEl) beerAmountEl.textContent = "€" + box._beerAmount;
+  };
+  const giveBeer = box.querySelector("[data-give-beer]");
+  if (giveBeer) giveBeer.onclick = () => {
+    sfx.uiClick();
+    const amount = box._beerAmount ||
+      (beerSlider ? Number(beerSlider.value) : SIM.BEER_DEFAULT);
+    const r = sendCommand({ t: "giveBeer", pub: idx, amount });
+    feedback(r && r.ok === false ? "Não deu para pagar a rodada: " + r.error
+      : "Rodada de €" + amount + " paga! 🍺");
   };
   box.querySelectorAll("[data-recruit]").forEach(b => b.onclick = () => {
     sfx.uiClick();
@@ -2040,13 +2337,15 @@ function viewUnits() {
     const ammo = Math.max(0, Number(u[14]) || 0);
     const insideWeapon = u[15] === undefined || u[15] < 0 ? null : u[15];
     const insideLootWeapon = u[16] === undefined || u[16] < 0 ? null : u[16];
+    const insidePub = u[17] === undefined || u[17] < 0 ? null : u[17];
+    const beer = Math.max(0, Math.min(1, Number(u[18]) || 0));
     const inside = insideShop !== null || insideWeapon !== null ||
-      insideLootWeapon !== null;
+      insideLootWeapon !== null || insidePub !== null;
     return { id: u[0], owner: u[1], kind: u[2],
              x: inside ? u[3] : x, y: inside ? u[4] : y,
              hp: u[5], state: u[6], dir: u[7], fr: u[8], run: !!u[9], group: u[10],
-             dead: u[6] === "dead", insideShop, insideWeapon, insideLootWeapon, turret,
-             weapon, ammo };
+             dead: u[6] === "dead", insideShop, insideWeapon, insideLootWeapon,
+             insidePub, beer, turret, weapon, ammo };
   });
 }
 function viewProjectiles() {
@@ -2191,6 +2490,17 @@ function drawPubFloatLabel(idx, p, pub, now) {
 
 /* render */
 const MINI = { w: 168, h: 0 };
+/* Barra de vida do prédio atacado (Hp 1.0 original = 100 aqui):
+   aparece quando a loja/loja de armas já tomou dano, até quebrar. */
+function drawBuildingHpBar(cx, topY, hp, maxHp) {
+  const frac = Math.max(0, Math.min(1, hp / (maxHp || 100)));
+  ctx.fillStyle = "rgba(0,0,0,.68)";
+  ctx.fillRect(cx - 29, topY - 5, 58, 8);
+  ctx.fillStyle = frac > 0.5 ? "#58b368" : frac > 0.25 ? "#ffb25e" : "#ff3838";
+  ctx.fillRect(cx - 27, topY - 3, 54 * frac, 4);
+  ctx.strokeStyle = "rgba(255,255,255,.75)"; ctx.lineWidth = 1;
+  ctx.strokeRect(cx - 29, topY - 5, 58, 8);
+}
 function draw() {
   const map = game.map;
   if (!map) return;
@@ -2297,7 +2607,7 @@ function draw() {
       weapon: p.t === "weapon" ? weaponIdx : -1 });
   }
   for (const u of units) {
-    if (u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null) continue;
+    if (u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null || u.insidePub !== null) continue;
     items.push({ y: u.y, unit: u });
   }
   items.sort((a, b) => a.y - b.y);
@@ -2337,6 +2647,9 @@ function draw() {
       }
       if (it.shop >= 0 && snap) {
         const shop = snap.shops[it.shop];
+        if (shop && shop[0] < 100)
+          drawBuildingHpBar((p.bb[0] + p.bb[2]) / 2 - cam.x,
+            p.bb[1] - cam.y - 8, shop[0], 100);
         if (shop && shop[3] && shop[4] > 0) {
           const bx = (p.base[0] + p.base[2]) / 2 - cam.x;
           const by = p.bb[1] - cam.y - 18;
@@ -2356,6 +2669,9 @@ function draw() {
       if (it.weapon >= 0 && p.access !== false) {
         const dx = p.door[0] - cam.x, dy = p.door[1] - cam.y;
         const ws = snap && snap.weaponShops ? snap.weaponShops[it.weapon] : null;
+        if (ws && Number(ws[3]) < 100)
+          drawBuildingHpBar((p.bb[0] + p.bb[2]) / 2 - cam.x,
+            p.bb[1] - cam.y - 8, Number(ws[3]) || 0, 100);
         const inside = ws ? Number(ws[1]) || 0 : 0;
         const lootInside = ws ? Number(ws[8]) || 0 : 0;
         ctx.font = "13px sans-serif"; ctx.textAlign = "center";
@@ -2431,6 +2747,35 @@ function draw() {
           ctx.beginPath();
           ctx.arc(sx - 8 + i * 8, sy - 42, 2.6, 0, Math.PI * 2);
           ctx.fill();
+        }
+      }
+      if (!u.dead && (u.beer || 0) >= 0.5) {
+        // Bêbado: emoticon DRUNK ORIGINAL (drunkicn0002-0010, fumacinha
+        // amarelo/branco) em 3 frames alternando, ícone de ~15px sobre a
+        // cabeça — decisão de Diego; sem animação corporal nos U0xx.
+        const frames = [1, 4, 7]; // drunk-3, drunk-6, drunk-9
+        const step = Math.floor(performance.now() / 280 + u.id) % 3;
+        const img = drunkImgs[frames[step]];
+        const bob = Math.sin(performance.now() / 320 + u.id) * 1.5;
+        if (img && img.complete && img.naturalWidth) {
+          const w = 15;
+          const h = Math.min(20, w * img.naturalHeight / img.naturalWidth);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(img, sx + 6 - w / 2, sy - 50 + bob, w, h);
+          ctx.imageSmoothingEnabled = true;
+        } else {
+          // fallback desenhado: fumacinha amarelo/branco em 3 frames
+          ctx.save();
+          for (let i = 0; i < 3; i++) {
+            const yy = sy - 44 - i * 4 + bob - step;
+            ctx.fillStyle = i % 2 ? "rgba(255,255,240,.85)"
+              : "rgba(255,214,64,.8)";
+            ctx.beginPath();
+            ctx.arc(sx + 6 + (i - 1) * 2 + step - 1, yy, 3.2 - i * .6,
+              0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
         }
       }
       if (!u.dead && u.hp < 100) {
@@ -2560,7 +2905,7 @@ function drawMinimap(units) {
                   prop.door[1] / map.map_px[1] * mh - 2, 4, 4);
   }
   for (const u of units) {
-    if (u.dead || u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null) continue;
+    if (u.dead || u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null || u.insidePub !== null) continue;
     mctx.fillStyle = u.owner === "police" ? "#6ea8ff" : u.owner === "shopowner" ? "#ff3838" : SHIRTS[shirtOf(u.owner)].primary;
     mctx.fillRect(u.x / map.map_px[0] * mw - 1.5,
                   u.y / map.map_px[1] * mh - 1.5, 3, 3);
@@ -2723,7 +3068,7 @@ function brickRadialState(shopIdx, unitIds, weapon) {
   const prop = propByIndex(weapon ? "weapon" : "shop", shopIdx);
   const selected = viewUnits().filter(u =>
     unitIds.includes(u.id) && u.owner === myId && !u.dead &&
-    u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null);
+    u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null && u.insidePub === null);
   const bricks = playableBricks(game.map);
   const nearPile = selected.some(u => bricks.some(b =>
     SIM.dist2(u.x, u.y, b.x, b.y) <= SIM.BRICK_PILE_NEAR || u.turret !== null));
@@ -2879,7 +3224,7 @@ cv.addEventListener("mousedown", e => {
       return;
     }
     if (!sel.length) { feed("Selecione unidades primeiro (botão esquerdo)."); return; }
-    const enemy = units.filter(u => !u.dead && u.owner !== myId && u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null)
+    const enemy = units.filter(u => !u.dead && u.owner !== myId && u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null && u.insidePub === null)
       .sort((a, b) => Math.hypot(a.x - wx, (a.y - wy) * 2) - Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
     if (enemy && Math.hypot(enemy.x - wx, (enemy.y - wy) * 2) < 26) {
       sendCommand({ t: "attack", units: sel, target: enemy.id, run });
@@ -2911,12 +3256,26 @@ cv.addEventListener("mousedown", e => {
         // quebrada/dono defendendo: radial de saque na hora
         openShopRadial(weapon, sel, run, p.x, p.y, true);
       } else {
-        // intacta: direito manda entrar para comprar
-        sendCommand({ t: "enterWeapon", units: sel, shop: weapon, run });
+        // intacta: direito simples entra para comprar (nunca assalta
+        // sozinho); segurar o direito abre o radial com assaltar.
+        game.pendingRight = { weapon, units: sel, x: p.x, y: p.y,
+          opened: false,
+          timer: setTimeout(() => {
+            if (!game.pendingRight) return;
+            game.pendingRight.opened = true;
+            openShopRadial(weapon, sel, false, p.x, p.y, true);
+          }, 350) };
       }
       return;
     }
-    if (pub !== null) { sendCommand({ t: "capture", units: sel, pub, run }); game.selPub = pub; game.selShop = game.selWeapon = null; return; }
+    if (pub !== null) {
+      const snapPub = game.snap && game.snap.pubs ? game.snap.pubs[pub] : null;
+      if (snapPub && snapPub[0] === myId)
+        sendCommand({ t: "enterPub", units: sel, pub, run });
+      else
+        sendCommand({ t: "capture", units: sel, pub, run });
+      game.selPub = pub; game.selShop = game.selWeapon = null; return;
+    }
     if (shop !== null) {
       game.selShop = shop; game.selPub = game.selWeapon = null;
       if (e.ctrlKey) {
@@ -2932,14 +3291,26 @@ cv.addEventListener("mousedown", e => {
   }
 });
 cv.addEventListener("mouseup", e => {
-  if (e.button === 2) return; // radial executa no clique do botão
+  if (e.button === 2) {
+    // soltou rápido na loja de armas intacta: entra para comprar;
+    // se segurou, o radial já abriu e fica para clicar no botão
+    const pending = game.pendingRight;
+    game.pendingRight = null;
+    if (pending) {
+      if (pending.timer) clearTimeout(pending.timer);
+      if (!pending.opened && !game.radial)
+        sendCommand({ t: "enterWeapon", units: pending.units,
+                      shop: pending.weapon, run: false });
+    }
+    return;
+  }
   if (game.debugOpen && game.debugTool !== "home" && debugCanEdit()) {
     game.drag = null; return;
   }
   if (e.button !== 0 || !game.drag) return;
   const d = game.drag; game.drag = null;
   const allMine = viewUnits().filter(u => u.owner === myId && !u.dead);
-  const units = allMine.filter(u => u.insideShop === null && u.insideWeapon === null); // arrastar só pega quem está fora
+  const units = allMine.filter(u => u.insideShop === null && u.insideWeapon === null && u.insidePub === null); // arrastar só pega quem está fora
   if (d.moved) {
     const x0 = Math.min(d.x0, d.x1) + game.cam.x, x1 = Math.max(d.x0, d.x1) + game.cam.x;
     const y0 = Math.min(d.y0, d.y1) + game.cam.y, y1 = Math.max(d.y0, d.y1) + game.cam.y;
@@ -3066,6 +3437,7 @@ function updateSelInfo(units) {
   const sel = units.filter(u => game.sel.has(u.id));
   const inside = sel.filter(u => u.insideShop !== null || u.insideLootWeapon !== null).length;
   const insideW = sel.filter(u => u.insideWeapon !== null).length;
+  const insideP = sel.filter(u => u.insidePub !== null).length;
   const inTurret = sel.filter(u => u.turret !== null).length;
   const label = u => {
     const t = SIM.TYPES[u.kind], w = SIM.WEAPONS[u.kind];
@@ -3079,9 +3451,10 @@ function updateSelInfo(units) {
     ? sel.length + " selecionado(s): " + sel.map(label).join(", ") +
       (inside ? " (" + inside + " dentro de loja saqueando)" : "") +
       (insideW ? " (" + insideW + " dentro da loja de armas)" : "") +
+      (insideP ? " (" + insideP + " 🍺 dentro do pub)" : "") +
       (inTurret ? " (" + inTurret + " 🧱 em torre de tijolos)" : "") +
       " — botão direito para mover/atacar/dominar/saquear/comprar arma 🔫/torre no entulho" +
-      (inside || insideW ? "; mover/X faz quem está dentro sair" : "") +
+      (inside || insideW || insideP ? "; mover/X faz quem está dentro sair" : "") +
       (inTurret ? "; direito fora da área ou X sai da torre" : "") + "."
     : "Selecione suas unidades com o botão esquerdo.";
 }

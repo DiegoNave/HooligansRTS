@@ -149,13 +149,19 @@ globalThis.Image = class { constructor() { this.complete = true; this.naturalWid
 globalThis.RTCPeerConnection = class {
   constructor() { this.iceGatheringState = "complete"; this.localDescription = null; }
   createDataChannel() { return { readyState: "connecting", send() {}, close() {} }; }
-  async createOffer() { return { type: "offer", sdp: "v=0\r\na=candidate:1 1 udp 1 192.168.0.2 5000 typ host\r\n" }; }
-  async createAnswer() { return { type: "answer", sdp: "v=0\r\na=candidate:1 1 udp 1 192.168.0.3 5000 typ host\r\n" }; }
+  async createOffer() { return { type: "offer", sdp: "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:1 1 udp 1 192.168.0.2 5000 typ host\r\n" }; }
+  async createAnswer() { return { type: "answer", sdp: "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:1 1 udp 1 192.168.0.3 5000 typ host\r\n" }; }
   async setLocalDescription(d) { this.localDescription = d; }
   async setRemoteDescription() {}
   addEventListener() {}
   close() {}
 };
+let clipboardText = "";
+Object.defineProperty(globalThis, "navigator", { configurable: true,
+  value: { clipboard: {
+    writeText: async t => { clipboardText = String(t); },
+    readText: async () => clipboardText,
+  } } });
 let rafCb = null;
 globalThis.requestAnimationFrame = cb => { rafCb = cb; };
 // valores iniciais do formulário
@@ -246,7 +252,19 @@ ok(document.getElementById("profilePlayerPreview").textContent === "Restaurado" 
    document.getElementById("profileTeamPreview").textContent === "Torcida Salva" &&
    document.getElementById("profileShirtPreview").src &&
    document.getElementById("profileEmblemPreview").src,
-  "prévia grande da Torcida mostra jogador, time, camisa e emblema");
+  "prévia compacta da Torcida mostra jogador, time, camisa e emblema");
+ok(indexHtml.includes('id="btnShirtPreview"') &&
+   indexHtml.includes('id="btnEmblemPreview"') &&
+   styleCss.includes(".idPreviewCompact #profileEmblemPreview{width:50px") &&
+   styleCss.includes(".idPreviewCompact strong{font-size:14px"),
+  "Torcida: emblema/nome menores e prévia clicável abre o seletor suspenso");
+document.getElementById("btnShirtPreview").click();
+ok(document.getElementById("shirtGrid").hidden === false,
+  "clicar na camisa da Torcida abre o seletor suspenso de camisas");
+document.getElementById("btnEmblemPreview").click();
+ok(document.getElementById("emblemGrid").hidden === false &&
+   document.getElementById("shirtGrid").hidden === true,
+  "clicar no emblema da Torcida abre o seletor suspenso de emblemas");
 document.getElementById("inName").value = "Jogador Teste";
 document.getElementById("inTeam").value = "Minha torcida";
 document.getElementById("shirtGrid").children[0].click();
@@ -261,6 +279,14 @@ ok(savedProfile.name === "Jogador Teste" && savedProfile.team === "Minha torcida
 
 // História: 11 fases originais, só a 1 existente no single-player
 menuButtons.find(b => b.dataset.menuPanel === "historia").click();
+ok(document.getElementById("storyWindow").hidden === true &&
+   indexHtml.includes('id="btnStoryPick"') &&
+   indexHtml.includes("Ver missões"),
+  "História: painel mostra só a missão escolhida e o botão Ver missões");
+document.getElementById("btnStoryPick").click();
+ok(document.getElementById("storyWindow").hidden === false &&
+   document.getElementById("btnStoryPick").getAttribute("aria-expanded") === "true",
+  "História: botão abre a janela suspensa com todas as missões");
 const storyButtons = document.getElementById("storyList").children
   .map(li => li.children[0]);
 ok(storyButtons.length === 11 &&
@@ -274,6 +300,9 @@ ok(storyButtons[0].children[1].textContent.includes("single-player") &&
    document.getElementById("btnStoryRumble").disabled === true,
   "só a fase 1 marcada como existente; 2–11 em breve/bloqueadas e RUMBLE off");
 storyButtons[1].click();
+ok(document.getElementById("storyWindow").hidden === true &&
+   document.getElementById("storySelectedLabel").textContent.includes("France"),
+  "História: selecionar missão fecha a janela suspensa e atualiza o botão");
 ok(document.getElementById("storyBriefing").textContent.includes("France") &&
    document.getElementById("storyBriefing").textContent.includes("bloqueada"),
   "selecionar fase bloqueada mostra briefing honesto, sem fingir que joga");
@@ -292,6 +321,20 @@ ok(document.getElementById("offerCode").value.startsWith("HMP1.") &&
    /Convite pronto/.test(document.getElementById("modeFlow").textContent) &&
    document.getElementById("inviteBox").scrolled === true,
   "Criar partida gera o convite sozinho, rola até ele e instrui o próximo passo");
+ok(clipboardText === document.getElementById("offerCode").value &&
+   /já copiado/.test(document.getElementById("modeFlow").textContent) &&
+   !document.getElementById("offerDetails").open &&
+   indexHtml.includes('id="btnCopyOffer" class="primary inviteBig">📋 Copiar convite') &&
+   indexHtml.includes('id="btnPasteAnswer" class="inviteBig">📥 Colar resposta') &&
+   indexHtml.includes("Ver código do convite (opcional)"),
+  "convite gerado já é copiado; código longo escondido em detalhe opcional");
+clipboardText = "HMP1.resposta-de-teste";
+document.getElementById("btnPasteAnswer").click();
+await new Promise(r => setTimeout(r, 10));
+ok(document.getElementById("answerCode").value === "HMP1.resposta-de-teste" &&
+   !document.getElementById("answerDetails").open &&
+   /Resposta colada/.test(document.getElementById("modeFlow").textContent),
+  "Colar resposta lê a área de transferência sem mostrar o código longo");
 ok(/Esperando jogadores|Tudo pronto/.test(document.getElementById("startHint").textContent),
   "Começar partida explica o motivo quando ainda espera jogadores");
 // sem WebRTC: erro vira aviso claro, nunca silêncio
@@ -307,9 +350,25 @@ globalThis.RTCPeerConnection = savedRtc;
 tabButtons.find(b => b.dataset.mode === "client").click();
 ok(document.getElementById("clientPanel").hidden === false &&
    document.getElementById("hostPanel").hidden === true &&
-   /cole abaixo o código de convite/.test(document.getElementById("modeFlow").textContent) &&
-   document.getElementById("clientPanel").scrolled === true,
-  "Briga MP: entrar LAN mostra painel do cliente com instrução e rolagem");
+   /Colar convite/.test(document.getElementById("modeFlow").textContent) &&
+   document.getElementById("clientPanel").scrolled === true &&
+   indexHtml.includes('id="btnPasteInvite" class="primary inviteBig">📥 Colar convite') &&
+   indexHtml.includes('id="btnCopyAnswer" class="primary inviteBig">📋 Copiar resposta'),
+  "Briga MP: entrar mostra Colar convite/Copiar resposta chamativos");
+clipboardText = document.getElementById("offerCode").value;
+document.getElementById("btnPasteInvite").click();
+await new Promise(r => setTimeout(r, 10));
+ok(document.getElementById("joinOffer").value.startsWith("HMP1.") &&
+   !document.getElementById("joinOfferDetails").open &&
+   /Convite colado/.test(document.getElementById("modeFlow").textContent),
+  "Colar convite preenche o convite sem expor o código longo");
+document.getElementById("btnJoin").click();
+await new Promise(r => setTimeout(r, 10));
+ok(document.getElementById("joinAnswer").value.startsWith("HMP1.") &&
+   clipboardText === document.getElementById("joinAnswer").value &&
+   !document.getElementById("joinAnswerDetails").open &&
+   /já copiada/.test(document.getElementById("joinStatus").textContent),
+  "gerar resposta já copia a resposta; código fica em detalhe opcional");
 tabButtons.find(b => b.dataset.mode === "solo").click();
 ok(document.getElementById("hostPanel").hidden === false &&
    document.getElementById("inviteBox").hidden === true && app.host.canStart() &&
@@ -353,7 +412,7 @@ ok(app.game.snap && app.game.snap.tick >= 190, "host simulou e gerou snapshots (
   (app.game.snap ? app.game.snap.tick : 0) + " ticks)");
 const units = app.viewUnits();
 ok(units.length >= 18, "render tem as unidades interpoladas (" + units.length + ")");
-// Regressão 18 dez 2026 (print do usuário no zip jogável, Small Brawl,
+// Regressão 18 dez 2026 (print do Jogador Teste no zip jogável, Small Brawl,
 // câmera ~29,194): prédios do centro/inferior sumiam e sobrava a pegada
 // preta do fundo. Causa: em file://, recolorir a camisa lia pixels do
 // atlas local (getImageData) e o SecurityError abortava o draw() no meio
@@ -500,6 +559,11 @@ ok(app.viewUnits().every(u => u.insideShop === null || Number.isInteger(u.inside
     clientY: (wprop.base[1] + wprop.base[3]) / 2 - app.game.cam.y,
   });
   ok(app.game.selWeapon === 0, "direito na loja de armas abre o painel dela");
+  document.getElementById("cv").dispatch("mouseup", {
+    button: 2,
+    clientX: (wprop.base[0] + wprop.base[2]) / 2 - app.game.cam.x,
+    clientY: (wprop.base[1] + wprop.base[3]) / 2 - app.game.cam.y,
+  });
   for (let i = 0; i < 160 && rat.insideWeapon === null; i++) {
     ts += 50; const cb = rafCb; rafCb = null; cb(ts);
   }
@@ -745,9 +809,10 @@ document.getElementById("optDebugger").dispatch("change");
      netModeButtons.find(b => b.dataset.netMode === "internet")
        .getAttribute("aria-pressed") === "true" &&
      /endereço público/.test(document.getElementById("netModeHint").textContent) &&
-     /Nenhum dado do jogo passa por servidor/.test(
-       document.getElementById("netModeHint").textContent),
-    "seletor Internet (STUN) persiste e avisa privacidade/NAT");
+     /NAT fechado\/CGNAT pode bloquear/.test(
+       document.getElementById("netModeHint").textContent) &&
+     document.getElementById("netModeHint").textContent.length < 140,
+    "seletor Internet (STUN) persiste com aviso curto de NAT");
   netModeButtons.find(b => b.dataset.netMode === "lan").click();
   ok(app.menuOptions.netMode === "lan",
     "seletor volta para LAN (sem STUN)");
@@ -827,6 +892,41 @@ document.getElementById("optDebugger").dispatch("change");
      styleCss.includes("#pubPopup,#weaponPopup{position:absolute;inset:0") &&
      styleCss.includes("place-items:center"),
     "popup do pub centralizado sobre o mapa com × e botão Fechar");
+  ok(popupBody.innerHTML.includes("Dentro (0/12)") &&
+     popupBody.innerHTML.includes("data-enter-pub") &&
+     popupBody.innerHTML.includes("data-leave-pub") &&
+     popupBody.innerHTML.includes("data-beer-slider") &&
+     popupBody.innerHTML.includes("Pagar rodada") &&
+     popupBody.innerHTML.includes("palpite"),
+    "popup do pub lista quem está dentro, entrar/sair e rodada com slider");
+  app.game.sel = new Set(mine.map(u => u.id));
+  app.pushSnap(app.host.tick(0.05));
+  popupBody.querySelector("[data-enter-pub]").click();
+  for (let i = 0; i < 20; i++) app.pushSnap(app.host.tick(0.05));
+  ok(mine.every(u => u.insidePub === pubIdx),
+    "Entrar com a seleção manda o grupo para dentro do pub");
+  const cashRound = app.host.game.players[0].cash;
+  popupBody.querySelector("[data-give-beer]").click();
+  app.pushSnap(app.host.tick(0.05));
+  ok(Math.abs(app.host.game.players[0].cash - (cashRound - 50)) < 1 &&
+     app.host.game.pubs[pubIdx].supporterBeer === 50 &&
+     mine.every(u => (u.beer || 0) > 0),
+    "Pagar rodada padrão €50 debita, acumula SupporterBeer e embriaga quem está dentro");
+  popupBody.querySelector("[data-leave-pub]").click();
+  app.pushSnap(app.host.tick(0.05));
+  ok(mine.every(u => u.insidePub === null),
+    "Sair do pub traz o grupo de volta à porta");
+  mine[0].beer = 1;
+  app.pushSnap(app.host.tick(0.05));
+  app.game.cam.x = Math.max(0, mine[0].x - 480);
+  app.game.cam.y = Math.max(0, mine[0].y - 270);
+  drawCalls.length = 0;
+  app.draw();
+  ok(drawCalls.some(c => c.k === "drawImage" && c.args[0] &&
+       /drunk-[369]\.png/.test(String(c.args[0]._src || c.args[0].src || "")) &&
+       c.args[3] === 15),
+    "Beer alto mostra fumacinha DRUNK original em 3 frames, ícone de 15px");
+  mine[0].beer = 0;
   // recrutar dentro do popup debita e atualiza ao vivo, sem fechar
   const cashBefore = app.host.game.players[0].cash;
   const unitsBefore = app.host.game.units.filter(u => u.owner === "p1").length;
@@ -897,7 +997,7 @@ document.getElementById("optDebugger").dispatch("change");
     "Ctrl+Shift+D abre o depurador sem clicar em botões");
   keydown({ key: "D", ctrlKey: true, shiftKey: true });
   ok(!app.game.debugOpen, "Ctrl+Shift+D fecha o depurador");
-  // botão visível do depurador no HUD (pedido do Diego: editar jogando)
+  // botão visível do depurador no HUD (pedido do Jogador Teste: editar jogando)
   ok(indexHtml.includes('id="btnDebugger"') &&
      indexHtml.includes("🛠 Depurador"),
     "HUD tem botão visível do depurador junto de Parar/SFX/Voltar");
@@ -993,9 +1093,67 @@ document.getElementById("optDebugger").dispatch("change");
     "popup vertical ocupa a tela inteira, × 56px no topo direito, alvos ≥52px");
   ok(app.applyLayout(1920, 1080) === "horizontal" &&
      app.applyLayout(1366, 768) === "horizontal" &&
-     styleCss.includes("width:min(510px,100%)") &&
-     styleCss.includes("#pubPopup,#weaponPopup{position:absolute;inset:0"),
-    "popup horizontal segue central de 510px em 1920×1080/1366×768");
+     styleCss.includes("width:min(620px,100%)") &&
+     styleCss.includes("#pubPopup,#weaponPopup{position:absolute;inset:0") &&
+     styleCss.includes("#pubPopupBody .pubVisual{display:none}") &&
+     styleCss.includes("#pubPopupBody,#weaponPopupBody{overflow:hidden}") &&
+     styleCss.includes("#pubPopupBody .recruitGrid{display:grid;grid-template-columns:repeat(4,1fr)"),
+    "popup horizontal inteiro sem corte em 1920×1080/1366×768, sem imagem lateral");
+  // layouts sem rolagem: painéis do menu encaixam em 16:9 e no vertical
+  // 9:16; mapa/camisa/emblema viram caixas suspensas sobre o painel
+  ok(styleCss.includes(".panelScroll{overflow:hidden;padding:24px 52px 62px;") &&
+     !/\.panelScroll\{[^}]*overflow:auto/.test(styleCss) &&
+     styleCss.includes(".brigaGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)") &&
+     styleCss.includes(".torcidaGrid{display:grid") &&
+     styleCss.includes(".storyList{grid-template-columns:1fr 1fr") &&
+     styleCss.includes(".optionsGrid{display:grid") &&
+     indexHtml.includes('id="mapPick"') && indexHtml.includes('id="shirtPick"') &&
+     indexHtml.includes('id="emblemPick"') &&
+     styleCss.includes(".storyWindow{position:absolute") &&
+     styleCss.includes(".inviteActions .inviteBig{flex:1;min-height:54px") &&
+     styleCss.includes(".codeDetails textarea{width:100%;height:44px") &&
+     styleCss.includes("#startRow{flex:none;margin-top:auto") &&
+     styleCss.includes("#btnStart{min-height:48px") &&
+     styleCss.includes("#inviteBox{bottom:64px}") &&
+     styleCss.includes(".storyWindow{inset:auto 12px 12px 12px;top:138px;border:2px outset") &&
+     indexHtml.includes("Como funciona o P2P (sem servidor)") &&
+     !indexHtml.includes("P2P sem servidor: abra pelo arquivo local ou") &&
+     styleCss.includes(".noteDetails p{position:absolute"),
+    "painéis sem rolagem em 1920×1080/1366×768: grades, suspensas, convite simples e nota em detalhe");
+  const mapListEl = document.getElementById("mapGrid");
+  document.getElementById("mapPick").click();
+  ok(mapListEl.hidden === false && mapListEl.children.length === 7 &&
+     mapListEl.children.every(c => c.children.some(x => x.tagName === "IMG")) &&
+     document.getElementById("mapPickName").textContent.includes("—"),
+    "caixa suspensa de mapas abre com miniatura ao lado do nome (horizontal)");
+  mapListEl.children.find(c => c.getAttribute("aria-checked") === "true").click();
+  ok(mapListEl.hidden === true &&
+     document.getElementById("mapMeta").textContent.includes("pubs"),
+    "selecionar mapa fecha a caixa e mostra prévia/dados compactos");
+  document.getElementById("shirtPick").click();
+  const shirtListEl = document.getElementById("shirtGrid");
+  ok(shirtListEl.hidden === false && shirtListEl.children.length === 24,
+    "caixa suspensa de camisas abre com as 24 originais");
+  shirtListEl.children[0].click();
+  ok(shirtListEl.hidden === true, "selecionar camisa fecha a caixa suspensa");
+  document.getElementById("emblemPick").click();
+  ok(document.getElementById("emblemGrid").hidden === false &&
+     document.getElementById("emblemGrid").children.length === 22,
+    "caixa suspensa de emblemas abre com os 22 originais");
+  document.getElementById("emblemGrid").children[0].click();
+  ok(app.applyLayout(390, 844) === "vertical" &&
+     mapListEl.children.length === 7 &&
+     mapListEl.children.every(c => !c.children.some(x => x.tagName === "IMG")) &&
+     styleCss.includes('body[data-layout="vertical"] .menuNav{grid-template-columns:repeat(3,1fr)') &&
+     styleCss.includes('body[data-layout="vertical"] .menuHeader .sub{display:none}') &&
+     styleCss.includes('body[data-layout="vertical"] .mapPreview{display:none}'),
+    "vertical 390×844: menu simplificado e mapas só pelos nomes, sem miniaturas");
+  ok(app.applyLayout(412, 915) === "vertical" &&
+     mapListEl.children.every(c => !c.children.some(x => x.tagName === "IMG")),
+    "vertical 412×915: mapas só pelos nomes");
+  app.applyLayout(1920, 1080);
+  ok(mapListEl.children.every(c => c.children.some(x => x.tagName === "IMG")),
+    "voltar ao horizontal restaura as miniaturas dos mapas");
   app.resizeCanvas(960, 540, 1); // volta ao tamanho dos testes seguintes
   // radial: clique direito abre na hora; clicar no botão executa.
   // Menu de contexto do navegador suprimido em toda a área do jogo
@@ -1029,8 +1187,8 @@ document.getElementById("optDebugger").dispatch("change");
     "radial só com os desenhos, sem textos visíveis; aria-label preservado");
   ok(styleCss.includes("width:119px;height:119px") &&
      styleCss.includes(".radialBtn{position:absolute;width:43px") &&
-     styleCss.includes("width:min(510px,100%)"),
-    "radial mais 10% menor (119/43px) e popups 510px");
+     styleCss.includes("width:min(620px,100%)"),
+    "radial mais 10% menor (119/43px) e popup largo o bastante sem corte");
   const ctxPrevented = elx => {
     let prevented = false;
     elx.dispatch("contextmenu", { preventDefault() { prevented = true; },
@@ -1096,12 +1254,76 @@ document.getElementById("optDebugger").dispatch("change");
   brickBtn.click();
   ok(mine.some(u => u.order && u.order.t === "brickShop"),
     "botão tijolo manda jogar tijolo na loja");
+// loja de armas intacta: direito simples entra para comprar (nunca
+// assalta sozinho); segurar o direito abre o radial; € assalta e o
+// dono defende. Ctrl+direito continua assaltando direto.
+{
+  const wProp = app.game.map.props.find(p2 => p2.t === "weapon" && p2.access !== false);
+  const wIdx = app.game.map.props.filter(p2 => p2.t === "weapon").indexOf(wProp);
+  const ws = app.host.game.weaponShops[wIdx];
+  ws.hp = ws.maxHp; ws.broken = false; ws.ownerAlert = false;
+  ws.loot = ws.totalLoot; ws.occupant = null;
+  mine.forEach((u, i) => { u.dead = false; u.hp = 100;
+    u.x = ws.x + i * 8 - 20; u.y = ws.y + 26; u.path = [];
+    u.order = null; u.insideShop = null; u.insideWeapon = null;
+    u.insideLootWeapon = null; u.turret = null; });
+  app.game.sel = new Set(mine.map(u => u.id));
+  app.game.cam.x = Math.max(0, wProp.door[0] - 480);
+  app.game.cam.y = Math.max(0, wProp.door[1] - 270);
+  app.pushSnap(app.host.tick(0.05));
+  const wx = wProp.door[0] - app.game.cam.x;
+  const wy = wProp.door[1] - app.game.cam.y;
+  mouse(2, wx, wy);
+  ok(!app.game.radial && mine.every(u => !u.order),
+    "direito simples na loja de armas não assalta nem abre radial de imediato");
+  cvEl.dispatch("mouseup", { button: 2, clientX: wx, clientY: wy });
+  ok(mine.every(u => u.order && u.order.t === "weapon") &&
+     ws.hp === ws.maxHp && !ws.ownerAlert,
+    "soltar o direito entra para comprar, sem dano nem dono acionado");
+  mine.forEach(u => { u.order = null; });
+  mouse(2, wx, wy);
+  await new Promise(r => setTimeout(r, 420));
+  ok(!!app.game.radial && app.game.radial.weapon === true,
+    "segurar o direito na loja de armas abre o radial de assaltar");
+  cvEl.dispatch("mouseup", { button: 2, clientX: wx, clientY: wy });
+  radialButtons.find(b => b.dataset.radial === "loot").click();
+  ok(mine.every(u => u.order && u.order.t === "loot" && u.order.weapon),
+    "escolher € no radial manda assaltar a loja de armas");
+  for (let t = 0; t < 30 && !ws.ownerAlert; t += 0.05)
+    app.pushSnap(app.host.tick(0.05));
+  ok(ws.ownerAlert && ws.hp < ws.maxHp,
+    "assalto aciona o dono e a vida da loja diminui");
+  app.draw();
+  ok(drawCalls.some(c => c.k === "fillRect"),
+    "barra de vida do prédio desenhada ao ser atacado");
+  mine.forEach(u => { u.order = null; u.dead = false; u.hp = 100;
+    u.insideWeapon = null; u.insideLootWeapon = null; });
+  ws.hp = ws.maxHp; ws.broken = false; ws.ownerAlert = false;
+  ws.occupant = null;
+  app.host.game.units.filter(u => u.owner !== "p1")
+    .forEach(u => { u.x = 60; u.y = 60; u.order = null;
+      if (u.owner === "shopowner") { u.dead = true; u.hp = 0; } });
+  app.pushSnap(app.host.tick(0.05));
+  mine.forEach((u, i) => { u.x = ws.x + i * 8 - 20; u.y = ws.y + 26;
+    u.dead = false; u.hp = 100;
+    u.order = null; u.insideWeapon = null; u.insideLootWeapon = null; });
+  app.game.sel = new Set(mine.map(u => u.id));
+  cvEl.dispatch("mousedown", { button: 2, clientX: wx, clientY: wy,
+    ctrlKey: true, shiftKey: false });
+  ok(!app.game.radial &&
+     mine.every(u => u.order && u.order.t === "loot" && u.order.weapon),
+    "Ctrl+direito na loja de armas assalta direto, sem radial");
+  mine.forEach(u => { u.order = null; });
+}
+
   // pilha de tijolos: direito mostra só o botão do tijolo (sem texto);
   // clicar posiciona em torre; Esc/clique fora cancela; sem seleção,
   // o botão aparece desabilitado/esmaecido
   const pile = app.game.map.bricks.find(b => b.playable !== false);
   const pileIdx = app.game.map.bricks.indexOf(pile);
-  mine.forEach(u => { u.order = null; u.turret = null; });
+  mine.forEach(u => { u.order = null; u.turret = null; u.dead = false;
+    u.hp = 100; u.insideShop = null; u.insideWeapon = null;
+    u.insideLootWeapon = null; });
   app.game.sel = new Set(mine.map(u => u.id));
   app.game.cam.x = Math.max(0, pile.x - 480);
   app.game.cam.y = Math.max(0, pile.y - 270);

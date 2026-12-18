@@ -277,16 +277,20 @@ check('id="dataMissingNotice"' in index_html and
 # HUD dentro do jogo + radial da loja: retratos e ícones originais.
 hud = manifest.get('hud') or {}
 check(all(src in main_pack for src in hud.get('sources', [])) and
-      len(hud.get('sources', [])) == 14,
+      len(hud.get('sources', [])) == 23,
       'fontes do HUD existem no Hooligans.x13 original '
       '(ifup01/02/03/05/07/09/10/12 + brck/loot/att e versões claras)')
 hud_files = []
 collect_menu_files(hud.get('files', {}))
 # collect_menu_files acumula em menu_files; separa os de HUD pelo caminho
 hud_files = [rel for rel in menu_files if rel.startswith('data/hud/')]
-check(len(hud_files) == 16 and
-      all(os.path.getsize(os.path.join(ROOT, rel)) > 500 for rel in hud_files),
-      f'16 assets de HUD gerados em data/hud/ ({len(hud_files)} no manifest)')
+check(len(hud_files) == 25 and
+      all(os.path.getsize(os.path.join(ROOT, rel)) > 60 for rel in hud_files),
+      f'25 assets de HUD gerados em data/hud/ ({len(hud_files)} no manifest)')
+check(all(os.path.exists(os.path.join(ROOT, 'data/hud', f'drunk-{n}.png'))
+          for n in range(2, 11)) and
+      hud.get('drunk') == [str(n) for n in range(2, 11)],
+      'emoticon DRUNK original drunkicn0002-0010 gerado em data/hud/')
 check(all(Image.open(os.path.join(ROOT, 'data/hud', f'portrait-{kind}.png')).size == (42, 42)
           for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch',
                        'supporter', 'police', 'owner')) and
@@ -380,12 +384,24 @@ check(all(x in index_html for x in
       and '.radialBtn{position:absolute;width:43px;height:43px' in style_css
       and 'width:min(510px,100%)' in style_css
       and 'Ctrl+direito' in index_html
-      and 'segurar o direito' not in index_html
+      and 'segurar o direito' in index_html  # loja de armas: segurar abre radial
       and 'draggable="false"' in index_html
       and '-webkit-user-drag:none' in style_css
       and '$("game").addEventListener("contextmenu"' in app_js
       and '$("radialMenu").addEventListener("contextmenu"' in app_js,
       'menus menores (radial -10%), radial no clique direito, contextmenu suprimido')
+# layouts sem rolagem: painéis encaixam em 16:9 e no vertical 9:16,
+# mapa/camisa/emblema em caixas suspensas (vertical: mapas só nomes)
+check('.panelScroll{overflow:hidden;padding:24px 52px 62px;' in style_css
+      and 'overflow:auto;padding:34px' not in style_css
+      and all(x in index_html for x in
+              ('id="mapPick"', 'id="shirtPick"', 'id="emblemPick"',
+               'id="btnInviteClose"', 'id="btnShowInvite"'))
+      and 'function togglePick' in app_js and 'namesOnly' in app_js
+      and '.brigaGrid{display:grid' in style_css
+      and 'body[data-layout="vertical"] .menuNav{grid-template-columns:repeat(3,1fr)' in style_css
+      and 'body[data-layout="vertical"] .mapPreview{display:none}' in style_css,
+      'menu sem rolagem 16:9/vertical, caixas suspensas, mapas só nomes no smartphone')
 sim_js = open(os.path.join(ROOT, 'sim.js')).read()
 check('shopowner' in sim_js and 'OWNER_SHOT_DMG = 100' in sim_js
       and 'PROTECT_RADIUS' in sim_js and 'mnshirt00' in app_js

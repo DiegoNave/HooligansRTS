@@ -26,7 +26,7 @@ pelo GitHub Pages a partir de `main:/docs`.
 O que já funciona:
 
 - Menu no layout do original, com 5 funções: **Torcida** (nick, time, camisa
-  e emblema), **História** (lista das 11 missões; ainda não jogável aqui),
+  e emblema), **História** (botão Ver missões desce dropdown anos 2000 com as 11 missões; ainda não jogável aqui),
   **Briga MP**, **Opções** (som) e **Sobre**.
 - **Last Man Standing** nos 7 mapas multiplayer originais, 2–4 jogadores,
   grupo inicial de 6 hardcore por líder, cor da torcida na camisa dos
@@ -38,21 +38,38 @@ O que já funciona:
   neutro/inimigo mostra a informação no infobox. Passando o mouse sobre
   o bar capturado, flutua um texto: “Clique para abrir” com seta para a
   porta no pub da sua torcida e o nome da torcida dona no pub rival
-  (neutro sem texto; sem hover nada aparece). Dois modelos de layout —
-  horizontal (desktop/paisagem, popups centrais de 510px) e vertical
-  (smartphone 9:16 em pé, HUD compacto com toque ≥40px; popups do pub e
+  (neutro sem texto; sem hover nada aparece). Dois modelos de layout,
+  **sem rolagem nos painéis do menu** — horizontal (desktop/paisagem
+  16:9: todas as janelas encaixam na tela, mapa/camisa/emblema em
+  caixas suspensas com miniatura ao lado do nome, Torcida compacta com
+  prévia clicável, convite simples Copiar/Colar com código em detalhe
+  opcional, Começar partida sempre visível, avisos curtos e popups
+  centrais de 620px inteiros sem imagem lateral) e vertical (smartphone
+  9:16 em pé: menu inicial simplificado,
+  mapas só pelos nomes na caixa suspensa, sem miniaturas; HUD compacto
+  com toque ≥40px; popups do pub e
   da loja de armas em tela cheia, × grande fixo no canto superior
   direito, fontes maiores e botões ≥52px) — com troca automática pela proporção ou
   forçada em Opções (persistido). A página
   ocupa a tela inteira (sem rolagem) e o canvas redimensiona com a
   janela, com o HUD sempre visível — inclusive em 1920×1080.
-- Pubs capturáveis com renda e recrutamento; lojas saqueáveis (o grupo entra
+- Pubs capturáveis com renda, recrutamento e **interior**: entrar e
+  desaparecer dentro (capacidade 12, palpite declarado), lista de quem
+  está dentro, sair/selecionar e **rodada de cerveja** decifrada do
+  Logix (slider €50/passo €50, 1/4 ao caixa do pub, 1 supporter a cada
+  €100 acumulados, Beer sem curar vida; resistência até −35% é palpite
+  rotulado). Embriagado mostra o emoticon DRUNK original
+  (`drunkicn0002-0010`, fumacinha amarelo/branco); lojas saqueáveis (o grupo entra
   e desaparece dentro); menus menores (radial mais 10% menor); menu
   radial só com os desenhos originais, sem textos sobre o mapa, no
   clique com o botão direito na loja (jogar tijolo, assaltar, quebrar
   sem assaltar) e Ctrl+direito assaltando direto, com o menu de
   contexto do navegador suprimido em toda a área do jogo; torre de
-  tijolos (direito na pilha mostra só o botão do tijolo). NPC atacado
+  tijolos (direito na pilha mostra só o botão do tijolo). Na loja de
+  armas intacta, direito simples entra para comprar e segurar o botão
+  direito abre o radial de assaltar; ela tem vida de prédio (Hp
+  original 1.0, armour 0.9 → ~100 golpes, barra de vida ao ser
+  atacada) e caixa maior pelo risco (€900 palpite × €300 da loja comum). NPC atacado
   revida e
   aliados próximos protegem o colega (polícia e dono de loja inclusive;
   jogador humano nunca é controlado pela IA).
@@ -66,10 +83,12 @@ O que já funciona:
 - Colisões do mapa (prédios, muros, grades, containers e rio bloqueiam) e
   depurador com ferramenta de linha de colisão (botão **🛠 Depurador** no
   HUD, **F2** ou **Ctrl+Shift+D**), para editar colisões jogando.
-- SFX originais pontuais, sem música de fundo. Polícia neutra opcional e CPU
+- SFX originais pontuais, sem música de fundo; pan posicional suave
+  (máx ±0,6) para não jogar o som num ouvido só no fone. Polícia neutra opcional e CPU
   para jogar sozinho ou preencher a sala.
-- Rede P2P: **LAN** ou **internet direta com STUN público**, sempre com
-  código manual de convite/resposta e anfitrião autoritativo. Sem servidor
+- Rede P2P: **LAN** ou **internet direta com STUN público**, convite
+  gerado e já copiado, botões **Copiar convite/Colar convite** e código
+  longo só em detalhe opcional; anfitrião autoritativo. Sem servidor
   de sinalização e sem TURN por enquanto — NAT fechado/CGNAT pode impedir a
   ligação direta pela internet.
 

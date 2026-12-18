@@ -6,7 +6,7 @@
    vozes hsNN por tipo de unidade, efeitos uNNN de golpe/morte e sons de
    loja/pub/UI. Testável em Node com AudioContext mock (test/test_mp.mjs). */
 (function (root) {
-  // falas hsNN por tipo de unidade
+  // falas hsNN (mesmo mapa do engine_v3; rat=01 é o que faltava lá)
   const VOICE_CODE = {
     supporter: "00", rat: "01", raver: "02", police: "05",
     biker: "07", bulch: "09", leader: "10", hool: "12",
@@ -100,6 +100,15 @@
                 at(["mnbtclick2", "mnbtclick3"], 0.7, "ui", 0.06)];
       case "pub":
         return [at("bell", 0.85, "pub")];
+      case "enterPub":
+        return [at("spb1", 0.7, "door"),
+                at(voiceIds(ev.kind, "enter"), 0.85, "voice", 0.08)];
+      case "exitPub":
+        return [at("spb1", 0.6, "door")];
+      case "giveBeer":
+        return [at("bell", 0.9, "pub")];
+      case "beerSupporter":
+        return [at(voiceIds("supporter", "select"), 0.8, "voice", 0.05)];
       case "recruit":
         return [
           at("bell", 0.8, "pub"),
@@ -120,6 +129,14 @@
     pub: 400, ui: 120, select: 300, gun: 220, explosive: 500,
     explosion: 350 };
   const MAX_ACTIVE = 14;
+  /* Pan suave: nunca jogar a fonte mono num ouvido só. No fone, pan ±1
+     some com o outro lado (relato do Diego); ±0,6 mantém direção sem
+     perder o som no outro ouvido, e o centro sai igual nos dois. */
+  const MAX_PAN = 0.6;
+  const clampPan = pan => {
+    const v = Number(pan);
+    return Number.isFinite(v) ? Math.max(-MAX_PAN, Math.min(MAX_PAN, v)) : 0;
+  };
 
   function b64ToBuf(b64) {
     const bin = atob(b64);
@@ -232,9 +249,9 @@
       const gain = this.ctx.createGain();
       gain.gain.value = Math.max(0, Math.min(1, opts.vol === undefined ? 1 : opts.vol));
       src.connect(gain);
-      if (this.ctx.createStereoPanner && opts.pan) {
+      if (this.ctx.createStereoPanner && opts.pan !== undefined) {
         const pan = this.ctx.createStereoPanner();
-        pan.pan.value = Math.max(-1, Math.min(1, opts.pan));
+        pan.pan.value = clampPan(opts.pan);
         gain.connect(pan);
         pan.connect(this.master);
       } else {
@@ -264,7 +281,7 @@
         const att = Math.max(0, 1 - d / 950);
         if (att < 0.03) return false;
         vol *= att;
-        pan = dx / 520;
+        pan = clampPan(dx / 900);
       }
       return this.playCandidates(ids, Object.assign(opts, { vol, pan }));
     }
@@ -291,7 +308,8 @@
     }
   }
 
-  const api = { VOICE_CODE, EFFECT_CODE, BANNED, voiceIds, effectId, eventSounds, SfxPlayer };
+  const api = { VOICE_CODE, EFFECT_CODE, BANNED, MAX_PAN, clampPan,
+    voiceIds, effectId, eventSounds, SfxPlayer };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.HMP_AUDIO = api;
 })(typeof window !== "undefined" ? window : globalThis);

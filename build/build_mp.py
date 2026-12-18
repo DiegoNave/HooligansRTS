@@ -683,12 +683,28 @@ def build_hud(pack):
         bg = Image.new('RGBA', (58, 58), (242, 150, 30, 255))
         bg.alpha_composite(im)
         check.paste(bg, (i * 64 + 3, 88), bg)
+    # emoticon DRUNK original (manual EMOTICONS): drunkicn0002-0010,
+    # magenta = transparente; sem animação corporal de bêbado nos U0xx
+    drunk = {}
+    for n in range(2, 11):
+        src = f'drunkicn{n:04d}.bmp'
+        im = bmp(src)
+        px = im.load()
+        for y in range(im.height):
+            for x in range(im.width):
+                r, g, b, _a = px[x, y]
+                if r > 200 and g < 80 and b > 200:
+                    px[x, y] = (0, 0, 0, 0)
+        drunk[str(n)] = save(im, f'drunk-{n}.png')
+    files['drunk'] = drunk
     files['check'] = save(check, 'hud-check.png')
-    log(f"hud: {len(portraits)} retratos ifup* e {len(icons)} ícones "
-        f"brck/loot/att em data/hud/")
+    log(f"hud: {len(portraits)} retratos ifup*, {len(icons)} ícones "
+        f"brck/loot/att e {len(drunk)} emoticons drunkicn em data/hud/")
     return dict(files=files, sources=sorted(set(
-        list(portraits.values()) + list(icons.values()))),
-        portraits=sorted(portraits), icons=sorted(icons))
+        list(portraits.values()) + list(icons.values()) +
+        [f'drunkicn{int(n):04d}.bmp' for n in drunk])),
+        portraits=sorted(portraits), icons=sorted(icons),
+        drunk=sorted(drunk, key=int))
 
 
 def main():

@@ -185,13 +185,87 @@ ok(SIM.TYPES.rat.atk === 2.5 && SIM.TYPES.supporter.atk === 3 && SIM.TYPES.suppo
    SIM.TYPES.police.atk === 5 && SIM.TYPES.police.def === 30,
    "ataque/defesa decifrados (rat 2.5, supporter 3/0, polícia 5/30)");
 
+/* ---------- pub por dentro: entrar, limite, rodada, Beer ---------- */
+{
+  const minePub = st.units.filter(u => u.owner === "p1" && !u.dead);
+  minePub.forEach((u, i) => { u.x = pub.x + i * 10 - 20; u.y = pub.y + 6;
+    u.path = []; u.order = null; });
+  let rr = SIM.applyCommand(st, "p2",
+    { t: "enterPub", units: [st.units.find(u => u.owner === "p2").id], pub: pub.idx });
+  ok(!rr.ok, "não entra em pub alheio");
+  rr = SIM.applyCommand(st, "p1",
+    { t: "enterPub", units: minePub.map(u => u.id), pub: pub.idx });
+  step(st, 2);
+  ok(rr.ok && minePub.every(u => u.insidePub === pub.idx && u.state === "inside"),
+    "entrar no pub próprio: desaparecem dentro (inside)");
+  const extras = [];
+  for (let i = 0; i < 6; i++) {
+    const u = st.addUnit("p1", "supporter", pub.x + i * 8 - 16, pub.y + 8, 0);
+    extras.push(u);
+  }
+  rr = SIM.applyCommand(st, "p1",
+    { t: "enterPub", units: extras.map(u => u.id), pub: pub.idx });
+  step(st, 2);
+  const insideNow = st.units.filter(u => u.insidePub === pub.idx);
+  ok(rr.ok && rr.accepted === SIM.PUB_CAPACITY - minePub.length &&
+     rr.rejected === 1 && insideNow.length === SIM.PUB_CAPACITY,
+    "limite do pub respeitado (" + SIM.PUB_CAPACITY + ", palpite declarado)");
+  const leader = minePub.find(u => u.kind === "leader");
+  const bulch = minePub.find(u => u.kind === "bulch");
+  leader.hp = 50;
+  const cashBeer = st.players[0].cash, moneyBeer = pub.money;
+  const unitsBeer = st.units.filter(u => u.owner === "p1").length;
+  rr = SIM.applyCommand(st, "p1", { t: "giveBeer", pub: pub.idx, amount: 75 });
+  ok(!rr.ok && st.players[0].cash === cashBeer,
+    "rodada fora do passo de €50 é recusada sem debitar");
+  rr = SIM.applyCommand(st, "p1", { t: "giveBeer", pub: pub.idx, amount: 100 });
+  ok(rr.ok && Math.abs(st.players[0].cash - (cashBeer - 100)) < 0.01 &&
+     pub.money === moneyBeer + 25 && pub.supporterBeer === 0 &&
+     rr.supporters === 1 &&
+     st.units.filter(u => u.owner === "p1").length === unitsBeer + 1,
+    "rodada €100 debita, 1/4 ao caixa do pub e gera 1 supporter");
+  ok(leader.beer > bulch.beer && bulch.beer > 0 && leader.hp === 50,
+    "Beer proporcional ao fator da classe, sem curar vida");
+  rr = SIM.applyCommand(st, "p1", { t: "giveBeer", pub: pub.idx, amount: 50 });
+  ok(rr.ok && pub.supporterBeer === 50 && rr.supporters === 0,
+    "SupporterBeer guarda o resto (€50/100)");
+  const snapPub = SIM.snapshot(st);
+  ok(snapPub.pubs[pub.idx][6] === SIM.PUB_CAPACITY &&
+     snapPub.units.find(u => u[0] === leader.id)[17] === pub.idx &&
+     snapPub.units.find(u => u[0] === leader.id)[18] > 0,
+    "snapshot traz dentro/capacidade e Beer da unidade");
+  rr = SIM.applyCommand(st, "p1",
+    { t: "leavePub", units: insideNow.map(u => u.id), pub: pub.idx });
+  ok(rr.ok && insideNow.every(u => u.insidePub === null && u.state !== "inside"),
+    "sair do pub: todos aparecem na porta");
+  ok(SIM.beerDamageMult({ beer: 0 }) === 1 &&
+     Math.abs(SIM.beerDamageMult({ beer: 1 }) - 0.65) < 1e-9,
+    "resistência do Beer: palpite teto −35% de dano com Beer=1");
+  const duel = beer => {
+    const g = SIM.createGame(map, { leaders: 1, cash: 0, police: false }, [
+      { id: "p1", name: "A", team: "A", shirt: 0 },
+      { id: "p2", name: "B", team: "B", shirt: 8 }]);
+    const atk = g.units.find(u => u.owner === "p1" && u.kind === "bulch");
+    const def = g.units.find(u => u.owner === "p2" && u.kind === "rat");
+    atk.x = 1000; atk.y = 500; def.x = 1012; def.y = 502;
+    def.beer = beer;
+    g.units.filter(u => u !== atk && u !== def)
+      .forEach(u => { u.x = 200; u.y = 200; u.order = null; });
+    SIM.applyCommand(g, "p1", { t: "attack", units: [atk.id], target: def.id });
+    step(g, 0.2);
+    return 100 - def.hp;
+  };
+  ok(Math.abs(duel(0) - 10) < 0.01 && Math.abs(duel(1) - 6.5) < 0.01,
+    "embriagado aguenta mais: golpe de 10 vira 6,5 com Beer=1 (palpite)");
+}
+
 /* ---------- loja: quebrar e saquear ---------- */
 const shop = st.shops[0];
 const looters = st.units.filter(u => u.owner === "p1" && !u.dead).slice(0, 3);
 looters.forEach((u, i) => { u.x = shop.x + i * 12 - 12; u.y = shop.y + 4; u.path = []; u.order = null; });
 const cash1 = st.players[0].cash;
 SIM.applyCommand(st, "p1", { t: "loot", units: looters.map(u => u.id), shop: shop.idx });
-step(st, 6);
+step(st, 12); // 25 golpes (armour 0.6) com 3 saqueadores
 ok(shop.broken, "loja quebrada a golpes");
 ok(looters.every(u => u.insideShop === shop.idx && u.state === "inside"),
   "após quebrar, saqueadores entram e desaparecem (inside)");
@@ -770,9 +844,10 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
   const slowPeer = await NET.createHostPeer({ mode: "internet",
     RTCPeerConnection: MockPC, iceTimeoutMs: 20 });
   ok(slowPeer.ice.timedOut && !slowPeer.ice.hasSrflx &&
-     /srflx/.test(slowPeer.warning) && /CGNAT/.test(slowPeer.warning) &&
-     /TURN/.test(slowPeer.warning) && slowPeer.offerCode.startsWith("HMP1."),
-    "timeout sem srflx gera código com aviso NAT/CGNAT e plano B TURN");
+     /Sem endereço público/.test(slowPeer.warning) &&
+     /CGNAT/.test(slowPeer.warning) && /sem TURN/.test(slowPeer.warning) &&
+     slowPeer.warning.length < 110 && slowPeer.offerCode.startsWith("HMP1."),
+    "timeout sem srflx gera código com aviso curto NAT/CGNAT/sem TURN");
 }
 
 /* ---------- sessão host/cliente com canais mock ---------- */
@@ -1434,6 +1509,10 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   ok(idsOf({ t: "brickHit", kind: "rat", victimKind: "bulch", x: 0, y: 0 })
       .some(id => /^brick[1-4]$/.test(id)),
     "impacto do tijolo usa som de tijolo");
+  ok(idsOf({ t: "giveBeer", x: 0, y: 0 }).includes("bell") &&
+     idsOf({ t: "enterPub", kind: "hool", x: 0, y: 0 })
+       .includes("hs12enter0"),
+    "rodada toca sino e entrar no pub usa voz enter");
   ok(idsOf({ t: "pub", x: 0, y: 0 }).includes("bell") &&
      idsOf({ t: "recruit", kind: "supporter", x: 0, y: 0 }).includes("bell"),
     "pub/recrutamento usa sino");
@@ -1444,11 +1523,14 @@ const flush = () => new Promise(res => setTimeout(res, 5));
      AUDIO.voiceIds("police", "die").includes("hs05die0"),
     "códigos de voz por tipo (supporter 00, rat 01, polícia 05)");
 
-  const sources = [];
+  const sources = [], pans = [];
   class FakeAudioContext {
     constructor() { this.currentTime = 0; this.destination = {}; this.state = "running"; }
     createGain() { return { gain: { value: 0 }, connect() {} }; }
-    createStereoPanner() { return { pan: { value: 0 }, connect() {} }; }
+    createStereoPanner() {
+      const node = { pan: { value: 0 }, connect() {} };
+      pans.push(node); return node;
+    }
     createBufferSource() {
       const src = { buffer: null, loop: true, connect() {},
         start(when) { this.startedAt = when; sources.push(this); } };
@@ -1479,6 +1561,21 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   now += 5000;
   player.voice("rat", "move", 500, 300, { x: 500, y: 300 });
   ok(sources.length > n1, "voz de mover do Rat toca após o throttle");
+  ok(pans.length > 0 && pans.every(n => Math.abs(n.pan.value) <= 0.6) &&
+     pans.some(n => n.pan.value === 0) &&
+     AUDIO.MAX_PAN === 0.6 && AUDIO.clampPan(5) === 0.6 &&
+     AUDIO.clampPan(-5) === -0.6 && AUDIO.clampPan(0) === 0,
+    "pan limitado a ±0,6 e som no centro sai nos dois lados (pan 0)");
+  now += 5000;
+  player.playAt(["bell"], 1400, 300, { x: 500, y: 300 },
+    { vol: 0.8, cat: "pub" });
+  now += 5000;
+  player.playAt(["spd1"], -400, 300, { x: 500, y: 300 },
+    { vol: 0.8, cat: "shop" });
+  ok(pans.some(n => n.pan.value === 0.6) &&
+     pans.some(n => n.pan.value === -0.6) &&
+     pans.every(n => Math.abs(n.pan.value) <= 0.6),
+    "fonte nas bordas da tela não vai para um ouvido só (máx ±0,6)");
   player.setMuted(true);
   ok(store.getItem("hooligans_mp_sfx_muted") === "1", "preferência de mudo salva");
   const n2 = sources.length;
@@ -1514,6 +1611,12 @@ const flush = () => new Promise(res => setTimeout(res, 5));
       u.path = []; u.order = null; });
     g.units.filter(u => u.owner === "p2").forEach(u => {
       u.x = map.spawns[1].x; u.y = map.spawns[1].y; u.order = null; });
+    ok(ws.hp === 100 && ws.maxHp === 100 && ws.armor === 0.9 &&
+       g.shops[0].hp === 100 && g.shops[0].armor === 0.6 &&
+       SIM.SHOP_HIT === 10,
+      "vida de prédio original: Hp 1.0=100, armour 0.9 armas × 0.6 loja (100 × 25 golpes)");
+    ok(ws.loot === 900 && ws.loot > g.shops[0].loot,
+      "caixa da loja de armas maior que o da loja comum pelo risco (€900 palpite)");
     ok(SIM.applyCommand(g, "p1", { t: "loot", units: mine.map(u => u.id),
       shop: 0, weapon: true }).ok, "ordem de assaltar loja de armas aceita");
     let owner = null, shot = false;
@@ -1528,8 +1631,8 @@ const flush = () => new Promise(res => setTimeout(res, 5));
       "atacar loja de armas aciona o dono (camiseta vermelha)");
     ok(shot && SIM.OWNER_SHOT_DMG === 100,
       "dono atira com espingarda dano 100 (Gun nível 1)");
-    ok(ws.broken || ws.hp < SIM.WEAPON_SHOP_HP,
-      "loja de armas quebra com armour 0.9 (dano reduzido)");
+    ok(ws.hp < SIM.WEAPON_SHOP_HP,
+      "vida da loja de armas diminui ao ser atacada (barra no app)");
     // derruba o dono: saque libera e entra desaparecendo dentro
     owner.hp = 1;
     const bulch = mine.find(u => u.kind === "bulch");

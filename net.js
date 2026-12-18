@@ -451,11 +451,8 @@
       candidateTypes: candidateTypes(sdp), hasSrflx: hasSrflx(sdp),
     };
     if (mode === "internet" && !peer.ice.hasSrflx) {
-      peer.warning = "Nenhum candidato público (srflx) apareceu" +
-        (result.timedOut ? " antes do tempo limite" : "") +
-        " — NAT fechado/CGNAT pode impedir a ligação direta pela " +
-        "internet. O código foi gerado mesmo assim para tentar; se não " +
-        "conectar, o plano B seria TURN (ainda não implementado).";
+      peer.warning = "Sem endereço público (NAT/CGNAT pode bloquear; " +
+        "sem TURN ainda). Código gerado para tentar.";
     }
     if (opts && opts.onIceState) opts.onIceState("done", peer.ice);
     return peer.ice;
