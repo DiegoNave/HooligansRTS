@@ -946,8 +946,9 @@ const game = {
   on: false, map: null, players: [], cam: { x: 0, y: 0 },
   snapPrev: null, snap: null, snapPrevAt: 0, snapAt: 0,
   sel: new Set(), selPub: null, selShop: null, selWeapon: null, pubPopup: null,
+  weaponPopup: null,
   drag: null, keys: new Set(), mouse: { x: 0, y: 0, in: false },
-  hoverBrick: null, hoverPub: null, showCollision: false,
+  hoverBrick: null, hoverPub: null, hoverWeapon: null, showCollision: false,
   debugOpen: false, debugTool: "home", debugWidth: 1,
   debugLayers: { shops: true, bars: true, bricks: true, weapons: true },
   debugLines: [], debugWalk: null, debugDraft: null, debugUndo: [],
@@ -982,6 +983,7 @@ function resizeCanvas(stageW, stageH, dpr) {
            backingWidth: cv.width, backingHeight: cv.height };
 }
 function shirtOf(ownerId) {
+  if (ownerId === "shopowner") return 0; // mnshirt00: família vermelha
   const p = game.players.find(x => x.id === ownerId);
   return p ? p.shirt : null;
 }
@@ -993,9 +995,9 @@ function enterGame(map, players, debugLines) {
   game.on = true; game.map = map; game.players = players;
   game.snap = game.snapPrev = null; game.sel.clear();
   game.selPub = game.selShop = game.selWeapon = null; game.overShown = false;
-  closePubPopup(false);
+  closePubPopup(false); closeWeaponPopup(false);
   game.feed = []; game.markers = []; game.drag = null; game.keys.clear();
-  game.hoverBrick = null; game.hoverPub = null; game.acc = 0;
+  game.hoverBrick = null; game.hoverPub = null; game.hoverWeapon = null; game.acc = 0;
   game.hudCollapsed = false; game.leadersCollapsed = false;
   game.radial = null; game.pendingRight = null; game.touchHold = null;
   game.hudSig = ""; game.leaderSig = "";
@@ -1053,9 +1055,9 @@ function clearGameScreen() {
   game.on = false; game.map = null; game.players = [];
   game.snap = game.snapPrev = null; game.snapAt = game.snapPrevAt = 0;
   game.sel.clear(); game.selPub = game.selShop = game.selWeapon = null;
-  closePubPopup(false);
+  closePubPopup(false); closeWeaponPopup(false);
   game.drag = null; game.keys.clear(); game.mouse.in = false;
-  game.hoverBrick = null; game.hoverPub = null; game.feed = []; game.markers = [];
+  game.hoverBrick = null; game.hoverPub = null; game.hoverWeapon = null; game.feed = []; game.markers = [];
   game.radial = null; game.pendingRight = null; game.touchHold = null;
   game.hudSig = ""; game.leaderSig = "";
   game.debugOpen = false; game.debugTool = "home"; game.debugDraft = null;
@@ -1362,7 +1364,11 @@ function pushSnap(snap) {
     } else if (ev.t === "eliminated") {
       const p = game.players.find(x => x.id === ev.player);
       if (p) feed(p.team + " foi eliminado (sem hardcore vivos).");
-    } else if (ev.t === "shopBroken") feed("Uma loja foi quebrada — entre e saqueie lá dentro!");
+    else if (ev.t === "weaponOwner")
+      feed("🔫 O dono da loja de armas saiu defendendo com espingarda!");
+    } else if (ev.t === "shopBroken")
+      feed(ev.weapon ? "Loja de armas quebrada — saqueie lá dentro (cuidado com o dono)!"
+                     : "Uma loja foi quebrada — entre e saqueie lá dentro!");
     else if (ev.t === "enterShop" && ev.by === myId)
       feed("Suas unidades entraram na loja e estão saqueando lá dentro.");
     else if (ev.t === "lootDone") feed("Loja esgotada — os saqueadores saíram.");
@@ -1386,7 +1392,7 @@ function pushSnap(snap) {
   updateHud(snap);
   if (snap.over && !game.overShown) {
     game.overShown = true;
-    closePubPopup(false);
+    closePubPopup(false); closeWeaponPopup(false);
     const w = game.players.find(p => p.id === snap.winner);
     showOverlay(snap.winner === myId ? "Vitória!" : "Fim da partida",
       w ? w.team + " (" + w.name + ") é o último de pé em " + game.map.title + "."
@@ -1583,6 +1589,31 @@ $("pubPopup").addEventListener("mousedown", e => e.stopPropagation());
 $("pubPopup").addEventListener("contextmenu", e => {
   e.preventDefault(); e.stopPropagation();
 });
+function openWeaponPopup(idx) {
+  if (idx === null || idx === undefined) return;
+  game.weaponPopup = idx;
+  game.selWeapon = idx; game.selPub = game.selShop = null;
+  $("weaponPopup").hidden = false;
+  sfx.uiClick();
+  if (game.snap) renderRecruit(game.snap);
+  const b = $("btnWeaponPopupClose");
+  if (b && b.focus) b.focus();
+}
+function closeWeaponPopup(refocus) {
+  const wasOpen = game.weaponPopup !== null && game.weaponPopup !== undefined;
+  game.weaponPopup = null;
+  const pop = $("weaponPopup");
+  if (pop) pop.hidden = true;
+  const body = $("weaponPopupBody");
+  if (body) { body.innerHTML = ""; body._weaponSig = null; }
+  if (wasOpen && refocus !== false && game.on) cv.focus();
+}
+$("btnWeaponPopupClose").onclick = () => { sfx.uiClick(); closeWeaponPopup(); };
+$("btnWeaponPopupClose2").onclick = () => { sfx.uiClick(); closeWeaponPopup(); };
+$("weaponPopup").addEventListener("mousedown", e => e.stopPropagation());
+$("weaponPopup").addEventListener("contextmenu", e => {
+  e.preventDefault(); e.stopPropagation();
+});
 function renderPubPanel(box, snap, idx, visualW) {
   const pub = snap.pubs[idx];
   const me = snap.players.find(x => x.id === myId);
@@ -1719,84 +1750,196 @@ function renderPubPopup(snap) {
   renderPubPanel($("pubPopupBody"), snap, game.pubPopup, 190);
 }
 
+
+/* Menu da loja de armas igual ao do pub: popup central, DOM estável
+   entre snapshots (botões não morrem no meio do clique), compra por
+   unidade, munição, sair, entrar com a seleção e assaltar (radial). */
+function renderWeaponPanel(box, snap, idx) {
+  const ws = (snap.weaponShops || [])[idx];
+  if (!ws) { box.innerHTML = ""; return; }
+  const me = snap.players.find(x => x.id === myId);
+  const cash = me ? Number(me.cash) || 0 : 0;
+  const units = viewUnits();
+  const insideMine = units.filter(u =>
+    u.owner === myId && !u.dead && u.insideWeapon === idx);
+  const lootingMine = units.filter(u =>
+    u.owner === myId && !u.dead && u.insideLootWeapon === idx);
+  const selectedOutside = units.filter(u =>
+    game.sel.has(u.id) && u.owner === myId && !u.dead &&
+    u.insideShop === null && u.insideWeapon === null &&
+    u.insideLootWeapon === null);
+  const broken = ws[4] === 1, alert = ws[10] === 1, ownerAlive = ws[9] === 1;
+  const loot = Number(ws[5]) || 0, total = Number(ws[6]) || 600;
+  const state = ws[0] === 0 ? "sem acesso"
+    : broken ? (loot > 0 ? "quebrada — saqueável" : "esgotada")
+    : alert ? "dono defendendo com espingarda"
+    : "aberta (serviço neutro)";
+  const sig = [idx, ws[0], broken, alert, ownerAlive, loot > 0,
+    insideMine.map(u => u.id + ":" + u.weapon + ":" + u.ammo).join(","),
+    lootingMine.length, selectedOutside.length > 0].join("|");
+  box._weaponCash = cash;
+  if (box._weaponSig === sig && box.querySelector(".weaponFacts")) {
+    const facts = box.querySelector(".weaponFacts");
+    if (facts) facts.innerHTML =
+      "Estado: <b>" + state + "</b> · Mercadorias: <b>€" + loot +
+      "</b> de €" + total + "<br>Seu caixa: <b>€" + cash + "</b>" +
+      "<br>Suas unidades dentro: <b>" + insideMine.length + "</b>" +
+      (lootingMine.length ? " · saqueando: <b>" + lootingMine.length + "</b>" : "");
+    box.querySelectorAll("[data-buy-weapon]").forEach(b => {
+      const u = insideMine.find(x => x.id === Number(b.dataset.buyWeapon));
+      const w = u && SIM.WEAPONS[u.kind];
+      if (w) b.disabled = cash < w.price[u.weapon] || broken || alert;
+    });
+    box.querySelectorAll("[data-buy-ammo]").forEach(b => {
+      b.disabled = cash < SIM.AMMO_COST || broken || alert;
+    });
+    return;
+  }
+  box._weaponSig = sig;
+  let html = "<h3>🔫 LOJA DE ARMAS</h3>" +
+    '<div class="pubFacts weaponFacts">Estado: <b>' + state +
+    "</b> · Mercadorias: <b>€" + loot + "</b> de €" + total +
+    "<br>Seu caixa: <b>€" + cash + "</b>" +
+    "<br>Suas unidades dentro: <b>" + insideMine.length + "</b>" +
+    (lootingMine.length ? " · saqueando: <b>" + lootingMine.length + "</b>" : "") +
+    "</div>" +
+    '<div class="weaponFeedback" role="status"></div>';
+  if (ws[0] === 0) {
+    html += '<span class="status">Loja de armas sem acesso (fachada ' +
+      'sobreposta) — é só cenário.</span>';
+  } else {
+    if (alert && ownerAlive)
+      html += '<span class="status">⚠ Dono de camiseta vermelha defendendo ' +
+        'com espingarda (dano ' + SIM.OWNER_SHOT_DMG + '). Derrube ele ' +
+        'para saquear em paz.</span>';
+    if (!insideMine.length && !broken && !alert)
+      html += '<span class="status">Selecione unidades e entre para ' +
+        'comprar a arma de cada hooligan.</span>';
+    for (const u of insideMine) {
+      const t = SIM.TYPES[u.kind], w = SIM.WEAPONS[u.kind];
+      if (!t) continue;
+      html += '<div class="weaponRow"><span class="status">' + t.name +
+        (w ? " · " + w.name + (u.weapon
+          ? " nível " + u.weapon + " (dano " + w.dmg[u.weapon - 1] + ")"
+          : " (sem arma)") +
+          (w.ranged && u.weapon ? " · munição " + u.ammo + "/" + w.ammoMax : "")
+          : ": sem arma para comprar") + "</span>";
+      if (w && u.weapon < 3)
+        html += '<button data-buy-weapon="' + u.id + '"' +
+          (cash < w.price[u.weapon] || broken || alert ? " disabled" : "") +
+          ">Comprar " + w.name + " nv" + (u.weapon + 1) + " (dano " +
+          w.dmg[u.weapon] + ") €" + w.price[u.weapon] + "</button>";
+      else if (w) html += '<span class="status">nível máximo</span>';
+      if (w && w.ranged && u.weapon >= 1 && u.ammo < w.ammoMax)
+        html += '<button data-buy-ammo="' + u.id + '"' +
+          (cash < SIM.AMMO_COST || broken || alert ? " disabled" : "") +
+          ">Comprar munição €" + SIM.AMMO_COST + "</button>";
+      html += "</div>";
+    }
+    html += '<div class="row">';
+    if (!broken && !alert)
+      html += '<button data-enter-weapon="1"' +
+        (selectedOutside.length ? "" : " disabled") +
+        ">Entrar com a seleção (" + selectedOutside.length + ")</button>";
+    if (insideMine.length)
+      html += '<button data-leave-weapon="1">Sair da loja</button>' +
+        '<button data-select-weapon-inside="1">Selecionar quem está dentro</button>';
+    if (lootingMine.length)
+      html += '<button data-leave-loot-weapon="1">Sair do saque</button>';
+    if (loot > 0)
+      html += '<button data-assault-weapon="1">Assaltar loja €</button>';
+    html += "</div>";
+  }
+  const scroll = box.scrollTop || 0;
+  box.innerHTML = html;
+  box.scrollTop = scroll;
+  const feedback = text => {
+    const el = box.querySelector(".weaponFeedback");
+    if (el) el.textContent = text;
+  };
+  box.querySelectorAll("[data-buy-weapon]").forEach(b => b.onclick = () => {
+    sfx.uiClick();
+    const r = sendCommand({ t: "buyWeapon",
+      unit: Number(b.dataset.buyWeapon), shop: idx });
+    feedback(r && r.ok === false ? "Não deu para comprar: " + r.error
+      : "Arma comprada.");
+  });
+  box.querySelectorAll("[data-buy-ammo]").forEach(b => b.onclick = () => {
+    sfx.uiClick();
+    const r = sendCommand({ t: "buyAmmo",
+      unit: Number(b.dataset.buyAmmo), shop: idx });
+    feedback(r && r.ok === false ? "Não deu para comprar: " + r.error
+      : "Munição reposta.");
+  });
+  const enter = box.querySelector("[data-enter-weapon]");
+  if (enter) enter.onclick = () => {
+    const ids = viewUnits().filter(u => game.sel.has(u.id) &&
+      u.owner === myId && !u.dead && u.insideWeapon === null &&
+      u.insideShop === null && u.insideLootWeapon === null).map(u => u.id);
+    const r = sendCommand({ t: "enterWeapon", units: ids, shop: idx });
+    feedback(r && r.ok === false ? r.error : "Entrando na loja…");
+  };
+  const leave = box.querySelector("[data-leave-weapon]");
+  if (leave) leave.onclick = () => {
+    const ids = viewUnits().filter(u =>
+      u.owner === myId && u.insideWeapon === idx).map(u => u.id);
+    sendCommand({ t: "leaveWeapon", units: ids, shop: idx });
+    feedback("Saindo da loja…");
+  };
+  const leaveLoot = box.querySelector("[data-leave-loot-weapon]");
+  if (leaveLoot) leaveLoot.onclick = () => {
+    const ids = viewUnits().filter(u =>
+      u.owner === myId && u.insideLootWeapon === idx).map(u => u.id);
+    sendCommand({ t: "leaveShop", units: ids, shop: idx, weapon: true });
+    feedback("Saindo do saque…");
+  };
+  const selIn = box.querySelector("[data-select-weapon-inside]");
+  if (selIn) selIn.onclick = () => {
+    const inside = viewUnits().filter(u =>
+      u.owner === myId && u.insideWeapon === idx);
+    game.sel = new Set(inside.map(u => u.id));
+    updateSelInfo(viewUnits()); selectVoice(inside);
+    feedback(inside.length + " unidade(s) selecionada(s).");
+  };
+  const assault = box.querySelector("[data-assault-weapon]");
+  if (assault) assault.onclick = () => {
+    const ids = [...game.sel];
+    if (!ids.length) { feedback("Selecione unidades primeiro."); return; }
+    closeWeaponPopup(false);
+    openShopRadial(idx, ids, false, W / 2, H / 2, true);
+  };
+}
+function renderWeaponPopup(snap) {
+  if (game.weaponPopup === null || game.weaponPopup === undefined) return;
+  $("weaponPopup").hidden = false;
+  renderWeaponPanel($("weaponPopupBody"), snap, game.weaponPopup);
+}
+
 function renderRecruit(snap) {
   const box = $("recruitBox");
   if (!snap) { box.innerHTML = ""; return; }
-  renderPubPopup(snap); // popup do pub próprio, atualizado ao vivo
+  renderPubPopup(snap); renderWeaponPopup(snap);
   if (game.selWeapon !== null && game.selWeapon !== undefined) {
-    // painel da loja de armas: quem está dentro compra e sai por aqui
     const ws = (snap.weaponShops || [])[game.selWeapon];
     if (!ws) { box.innerHTML = ""; return; }
     if (ws[0] === 0) {
       box.innerHTML = '<span class="status">🔫 Loja de armas sem acesso ' +
-        '(fachada sobreposta, sem piso plano à frente) — é só cenário.</span>';
+        '(fachada sobreposta) — é só cenário.</span>';
       return;
     }
-    const me = snap.players.find(p => p.id === myId);
-    const cash = me ? Number(me.cash) || 0 : 0;
     const insideMine = viewUnits().filter(u =>
       u.owner === myId && !u.dead && u.insideWeapon === game.selWeapon);
-    const totalInside = Number(ws[1]) || 0;
-    let html = '<span class="status">🔫 <b>Loja de armas</b> — ' +
-      (insideMine.length
-        ? insideMine.length + " unidade(s) sua(s) dentro · €" + cash + " no caixa."
-        : "botão direito com unidades selecionadas para entrar e comprar.") +
-      (totalInside > insideMine.length
-        ? " (" + totalInside + " no total lá dentro)" : "") + "</span>";
-    for (const u of insideMine) {
-      const t = SIM.TYPES[u.kind], w = SIM.WEAPONS[u.kind];
-      if (!t) continue;
-      if (!w) {
-        html += '<span class="status">' + t.name +
-          ": sem arma para comprar.</span>";
-        continue;
-      }
-      const lvl = Math.max(0, Math.min(3, Number(u.weapon) || 0));
-      html += '<span class="status">' + t.name + " · " + w.name +
-        (lvl ? " nível " + lvl + " (dano " + w.dmg[lvl - 1] + ")" : " (sem arma)") +
-        (w.ranged && lvl ? " · munição " + (Number(u.ammo) || 0) + "/" + w.ammoMax : "") +
-        "</span>";
-      if (lvl < 3)
-        html += '<button data-buy-weapon="' + u.id + '"' +
-          (cash < w.price[lvl] ? " disabled" : "") + ">Comprar " + w.name +
-          " nv" + (lvl + 1) + " (dano " + w.dmg[lvl] + ") €" + w.price[lvl] +
-          "</button>";
-      else
-        html += '<span class="status">nível máximo</span>';
-      if (w.ranged && lvl >= 1 && (Number(u.ammo) || 0) < w.ammoMax)
-        html += '<button data-buy-ammo="' + u.id + '"' +
-          (cash < SIM.AMMO_COST ? " disabled" : "") +
-          ">Comprar munição €" + SIM.AMMO_COST + "</button>";
-    }
-    if (insideMine.length)
-      html += '<button data-leave-weapon="1">Sair da loja</button>' +
-        '<button data-select-weapon-inside="1">Selecionar quem está dentro</button>';
-    box.innerHTML = html;
-    box.querySelectorAll("[data-buy-weapon]").forEach(b => b.onclick = () => {
-      sfx.uiClick();
-      sendCommand({ t: "buyWeapon", unit: Number(b.dataset.buyWeapon),
-        shop: game.selWeapon });
-    });
-    box.querySelectorAll("[data-buy-ammo]").forEach(b => b.onclick = () => {
-      sfx.uiClick();
-      sendCommand({ t: "buyAmmo", unit: Number(b.dataset.buyAmmo),
-        shop: game.selWeapon });
-    });
-    const leaveW = box.querySelector("[data-leave-weapon]");
-    if (leaveW) leaveW.onclick = () => {
-      const ids = viewUnits()
-        .filter(u => u.owner === myId && u.insideWeapon === game.selWeapon)
-        .map(u => u.id);
-      sendCommand({ t: "leaveWeapon", units: ids, shop: game.selWeapon });
-    };
-    const selW = box.querySelector("[data-select-weapon-inside]");
-    if (selW) selW.onclick = () => {
-      const insideUnits = viewUnits()
-        .filter(u => u.owner === myId && u.insideWeapon === game.selWeapon);
-      game.sel = new Set(insideUnits.map(u => u.id));
-      updateSelInfo(viewUnits());
-      selectVoice(insideUnits);
-    };
+    box.innerHTML = '<span class="status">🔫 <b>Loja de armas</b> — ' +
+      (ws[4] ? "quebrada · €" + (Number(ws[5]) || 0) + " para saquear"
+        : ws[10] ? "dono defendendo com espingarda"
+        : insideMine.length + " unidade(s) sua(s) dentro") + ". " +
+      (game.weaponPopup === game.selWeapon
+        ? "Menu aberto no centro (×, Fechar ou Esc volta)."
+        : "Clique na loja para abrir o menu e comprar.") + "</span>" +
+      (game.weaponPopup === game.selWeapon ? ""
+        : '<button data-open-weapon="1">Abrir menu da loja de armas</button>');
+    const openBtn = box.querySelector("[data-open-weapon]");
+    if (openBtn) openBtn.onclick = () => openWeaponPopup(game.selWeapon);
     return;
   }
   if (game.selShop !== null && game.selShop !== undefined) {
@@ -1811,7 +1954,7 @@ function renderRecruit(snap) {
     if (!shop[1]) {
       box.innerHTML = '<span class="status"><b>LOJA</b> · Mercadorias: <b>€' + loot +
         '</b> · Estado: <b>intacta</b> (vida ' + (Number(shop[0]) || 0) +
-        ") — direito rápido assalta; segurar o direito abre o radial " +
+        ") — direito abre o radial; Ctrl+direito assalta direto " +
         "(jogar tijolo / assaltar € / quebrar sem assaltar).</span>";
       return;
     }
@@ -1896,11 +2039,13 @@ function viewUnits() {
     const weapon = Math.max(0, Math.min(3, Number(u[13]) || 0));
     const ammo = Math.max(0, Number(u[14]) || 0);
     const insideWeapon = u[15] === undefined || u[15] < 0 ? null : u[15];
-    const inside = insideShop !== null || insideWeapon !== null;
+    const insideLootWeapon = u[16] === undefined || u[16] < 0 ? null : u[16];
+    const inside = insideShop !== null || insideWeapon !== null ||
+      insideLootWeapon !== null;
     return { id: u[0], owner: u[1], kind: u[2],
              x: inside ? u[3] : x, y: inside ? u[4] : y,
              hp: u[5], state: u[6], dir: u[7], fr: u[8], run: !!u[9], group: u[10],
-             dead: u[6] === "dead", insideShop, insideWeapon, turret,
+             dead: u[6] === "dead", insideShop, insideWeapon, insideLootWeapon, turret,
              weapon, ammo };
   });
 }
@@ -2152,7 +2297,7 @@ function draw() {
       weapon: p.t === "weapon" ? weaponIdx : -1 });
   }
   for (const u of units) {
-    if (u.insideShop !== null || u.insideWeapon !== null) continue; // dentro: desaparece
+    if (u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null) continue;
     items.push({ y: u.y, unit: u });
   }
   items.sort((a, b) => a.y - b.y);
@@ -2212,12 +2357,38 @@ function draw() {
         const dx = p.door[0] - cam.x, dy = p.door[1] - cam.y;
         const ws = snap && snap.weaponShops ? snap.weaponShops[it.weapon] : null;
         const inside = ws ? Number(ws[1]) || 0 : 0;
-        ctx.font = "14px sans-serif"; ctx.textAlign = "center";
+        const lootInside = ws ? Number(ws[8]) || 0 : 0;
+        ctx.font = "13px sans-serif"; ctx.textAlign = "center";
         ctx.fillStyle = "rgba(10,10,12,.72)";
-        ctx.beginPath(); ctx.ellipse(dx, dy - 8, inside ? 20 : 13, 11, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.strokeStyle = "#ff9f43"; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.beginPath(); ctx.ellipse(dx, dy - 8, inside || lootInside ? 22 : 13, 11, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = ws && ws[10] ? "#ff3838" : "#ff9f43";
+        ctx.lineWidth = 1.5; ctx.stroke();
         ctx.fillStyle = "#fff";
-        ctx.fillText(inside ? "🔫×" + inside : "🔫", dx, dy - 3);
+        ctx.fillText(lootInside ? "€×" + lootInside + " €" + (Number(ws[5]) || 0)
+          : inside ? "🔫×" + inside : "🔫", dx, dy - 3);
+        if (game.hoverWeapon === it.weapon && game.weaponPopup !== it.weapon &&
+            !game.debugOpen && !game.showCollision) {
+          const label = ws && ws[4] ? "Clique para abrir · saqueável"
+            : "Clique para abrir";
+          const cx = (p.bb[0] + p.bb[2]) / 2 - cam.x;
+          const bob = Math.sin(performance.now() / 450 + it.weapon) * 3;
+          const cy = Math.max(16, p.bb[1] - cam.y - 14 + bob);
+          ctx.font = "bold 12px sans-serif";
+          const w = ctx.measureText(label).width + 16;
+          ctx.fillStyle = "rgba(10,10,12,.74)";
+          ctx.fillRect(cx - w / 2, cy - 10, w, 20);
+          ctx.strokeStyle = "#ff9f43"; ctx.strokeRect(cx - w / 2, cy - 10, w, 20);
+          ctx.fillStyle = "#ffd76a"; ctx.fillText(label, cx, cy + 4);
+          const bounce = Math.abs(Math.sin(performance.now() / 280)) * 5;
+          const tipY = Math.min(dy - 16, cy + 36) + bounce;
+          ctx.strokeStyle = "#ffb25e"; ctx.lineWidth = 3;
+          ctx.beginPath(); ctx.moveTo(cx, cy + 12 + bounce);
+          ctx.lineTo(cx, tipY - 9); ctx.stroke();
+          ctx.fillStyle = "#ffb25e";
+          ctx.beginPath(); ctx.moveTo(cx, tipY);
+          ctx.lineTo(cx - 7, tipY - 11); ctx.lineTo(cx + 7, tipY - 11);
+          ctx.closePath(); ctx.fill();
+        }
         if (game.selWeapon === it.weapon && p.base) {
           ctx.strokeStyle = "#ff9f43"; ctx.lineWidth = 1.5;
           ctx.strokeRect(p.base[0] - cam.x, p.base[1] - cam.y,
@@ -2241,6 +2412,13 @@ function draw() {
       }
       const f = unitFrame(u);
       if (f) blitFrame(ctx, f[0], sx + f[1], sy + f[2], u.kind, shirt);
+      if (!u.dead && u.owner === "shopowner") {
+        ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(0,0,0,.65)";
+        ctx.fillRect(sx - 34, sy - 54, 68, 15);
+        ctx.fillStyle = "#ff8a8a";
+        ctx.fillText("🔫 dono", sx, sy - 43);
+      }
       if (!u.dead && u.turret !== null) {
         ctx.font = "13px sans-serif"; ctx.textAlign = "center";
         ctx.fillStyle = "rgba(0,0,0,.55)";
@@ -2382,8 +2560,8 @@ function drawMinimap(units) {
                   prop.door[1] / map.map_px[1] * mh - 2, 4, 4);
   }
   for (const u of units) {
-    if (u.dead || u.insideShop !== null || u.insideWeapon !== null) continue;
-    mctx.fillStyle = u.owner === "police" ? "#6ea8ff" : SHIRTS[shirtOf(u.owner)].primary;
+    if (u.dead || u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null) continue;
+    mctx.fillStyle = u.owner === "police" ? "#6ea8ff" : u.owner === "shopowner" ? "#ff3838" : SHIRTS[shirtOf(u.owner)].primary;
     mctx.fillRect(u.x / map.map_px[0] * mw - 1.5,
                   u.y / map.map_px[1] * mh - 1.5, 3, 3);
   }
@@ -2461,6 +2639,7 @@ cv.addEventListener("mousemove", e => {
   game.mouse = { x: p.x, y: p.y, in: true };
   game.hoverBrick = game.on ? brickAt(p.x + game.cam.x, p.y + game.cam.y) : null;
   game.hoverPub = game.on ? pubHoverAt(p.x + game.cam.x, p.y + game.cam.y) : null;
+  game.hoverWeapon = game.on ? weaponHoverAt(p.x + game.cam.x, p.y + game.cam.y) : null;
   if (game.radial) radialHoverAt(p.x, p.y);
   if (game.drag) {
     game.drag.x1 = p.x; game.drag.y1 = p.y;
@@ -2468,7 +2647,7 @@ cv.addEventListener("mousemove", e => {
   }
 });
 cv.addEventListener("mouseleave", () => {
-  game.mouse.in = false; game.hoverBrick = null; game.hoverPub = null;
+  game.mouse.in = false; game.hoverBrick = null; game.hoverPub = null; game.hoverWeapon = null; game.hoverWeapon = null;
 });
 /* pub sob o mouse: área do gráfico do prédio (bb) ou da porta — é o
    "botão" sobre o qual o texto flutuante + seta aparecem no hover */
@@ -2477,6 +2656,20 @@ function pubHoverAt(wx, wy) {
   let idx = -1, found = null;
   for (const p of game.map.props) {
     if (p.t !== "pub") continue;
+    idx++;
+    const bb = p.bb || p.base;
+    if (bb && wx >= bb[0] && wx <= bb[2] && wy >= bb[1] && wy <= bb[3])
+      found = idx;
+    else if (p.door && Math.hypot(p.door[0] - wx, (p.door[1] - wy) * 2) <= 34)
+      found = idx;
+  }
+  return found;
+}
+function weaponHoverAt(wx, wy) {
+  if (!game.map) return null;
+  let idx = -1, found = null;
+  for (const p of game.map.props) {
+    if (p.t !== "weapon") continue;
     idx++;
     const bb = p.bb || p.base;
     if (bb && wx >= bb[0] && wx <= bb[2] && wy >= bb[1] && wy <= bb[3])
@@ -2516,20 +2709,18 @@ function pubShopAt(wx, wy) {
   return { pub: foundPub, shop: foundShop, weapon: foundWeapon,
            pubAccess, shopAccess, weaponAccess };
 }
-/* Menu radial da loja (manual): segurar o direito sobre a loja abre os
-   3 botões laranja — jogar tijolo, assaltar € (padrão, no meio) e
-   quebrar sem assaltar (punho). Soltar sobre o botão executa; soltar
-   fora/Esc cancela; clique direito rápido continua assaltando.
-   Toque longo abre e o toque no botão executa. */
-const RADIAL_HOLD_MS = 350;
+/* Menu radial da loja: clique direito abre na hora os 3 botões
+   laranja (25% menores) — jogar tijolo, assaltar € e quebrar sem
+   assaltar. Clicar num botão executa; clique fora/Esc cancela.
+   Ctrl+direito assalta direto. Toque longo abre no mobile. */
 const RADIAL_CENTERS = {
-  brick: [-56, -48], loot: [0, 0], thrash: [-48, 48],
+  brick: [-42, -36], loot: [0, 0], thrash: [-36, 36],
 };
-function brickRadialState(shopIdx, unitIds) {
-  const prop = propByIndex("shop", shopIdx);
+function brickRadialState(shopIdx, unitIds, weapon) {
+  const prop = propByIndex(weapon ? "weapon" : "shop", shopIdx);
   const selected = viewUnits().filter(u =>
     unitIds.includes(u.id) && u.owner === myId && !u.dead &&
-    u.insideShop === null && u.insideWeapon === null);
+    u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null);
   const bricks = playableBricks(game.map);
   const nearPile = selected.some(u => bricks.some(b =>
     SIM.dist2(u.x, u.y, b.x, b.y) <= SIM.BRICK_PILE_NEAR || u.turret !== null));
@@ -2544,13 +2735,14 @@ function brickRadialState(shopIdx, unitIds) {
       reason: "Loja fora do alcance dos tijolos a partir da pilha" };
   return { enabled: true, reason: "Jogar tijolo na loja" };
 }
-function openShopRadial(shopIdx, unitIds, run, sx, sy) {
+function openShopRadial(shopIdx, unitIds, run, sx, sy, weapon) {
   const menu = $("radialMenu");
-  const brickState = brickRadialState(shopIdx, unitIds);
-  game.radial = { shop: shopIdx, units: [...unitIds], run: !!run,
-                  x: sx, y: sy, hover: null, brickEnabled: brickState.enabled };
-  menu.style.left = (clamp(sx, 96, W - 96) / W * 100) + "%";
-  menu.style.top = (clamp(sy, 96, H - 110) / H * 100) + "%";
+  const brickState = brickRadialState(shopIdx, unitIds, weapon);
+  game.radial = { shop: shopIdx, weapon: !!weapon, units: [...unitIds],
+                  run: !!run, x: sx, y: sy, hover: null,
+                  brickEnabled: brickState.enabled };
+  menu.style.left = (clamp(sx, 72, W - 72) / W * 100) + "%";
+  menu.style.top = (clamp(sy, 72, H - 84) / H * 100) + "%";
   menu.hidden = false;
   document.querySelectorAll("[data-radial]").forEach(b => {
     b.classList.remove("hover");
@@ -2560,7 +2752,7 @@ function openShopRadial(shopIdx, unitIds, run, sx, sy) {
     }
   });
   $("radialHint").textContent = brickState.enabled
-    ? "Solte sobre um botão: tijolo · assaltar € · quebrar"
+    ? "Clique: tijolo · assaltar € · quebrar (Esc cancela)"
     : brickState.reason;
   sfx.uiClick();
   return game.radial;
@@ -2571,9 +2763,9 @@ function closeShopRadial() {
 }
 function radialHoverAt(sx, sy) {
   if (!game.radial) return null;
-  const cx = clamp(game.radial.x, 96, W - 96);
-  const cy = clamp(game.radial.y, 96, H - 110);
-  let best = null, bd = 46;
+  const cx = clamp(game.radial.x, 72, W - 72);
+  const cy = clamp(game.radial.y, 72, H - 84);
+  let best = null, bd = 36;
   for (const [key, [dx, dy]] of Object.entries(RADIAL_CENTERS)) {
     if (key === "brick" && !game.radial.brickEnabled) continue;
     const d = Math.hypot(sx - (cx + dx), sy - (cy + dy));
@@ -2590,12 +2782,13 @@ function chooseRadial(action) {
     feed($("radialHint").textContent);
     return false;
   }
-  const { shop, units, run } = game.radial;
+  const { shop, units, run, weapon } = game.radial;
   closeShopRadial();
   const cmdT = action === "loot" ? "loot"
     : action === "thrash" ? "thrashShop" : "brickShop";
-  sendCommand({ t: cmdT, units, shop, run });
-  game.selShop = shop; game.selPub = game.selWeapon = null;
+  sendCommand({ t: cmdT, units, shop, run, weapon: !!weapon });
+  if (weapon) { game.selWeapon = shop; game.selPub = game.selShop = null; }
+  else { game.selShop = shop; game.selPub = game.selWeapon = null; }
   if (game.snap) renderRecruit(game.snap);
   return true;
 }
@@ -2604,6 +2797,7 @@ document.querySelectorAll("[data-radial]").forEach(b => {
 });
 cv.addEventListener("mousedown", e => {
   cv.focus();
+  if (game.radial) { closeShopRadial(); return; } // clique fora cancela
   const p = canvasPos(e);
   const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
   if (debugCanvasMouse(e.button, wx, wy)) return;
@@ -2614,7 +2808,7 @@ cv.addEventListener("mousedown", e => {
     const sel = [...game.sel];
     if (!sel.length) { feed("Selecione unidades primeiro (botão esquerdo)."); return; }
     const run = e.ctrlKey;
-    const enemy = units.filter(u => !u.dead && u.owner !== myId && u.insideShop === null && u.insideWeapon === null)
+    const enemy = units.filter(u => !u.dead && u.owner !== myId && u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null)
       .sort((a, b) => Math.hypot(a.x - wx, (a.y - wy) * 2) - Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
     if (enemy && Math.hypot(enemy.x - wx, (enemy.y - wy) * 2) < 26) {
       sendCommand({ t: "attack", units: sel, target: enemy.id, run });
@@ -2641,42 +2835,39 @@ cv.addEventListener("mousedown", e => {
       game.selPub = game.selShop = game.selWeapon = null; return;
     }
     if (weapon !== null) {
-      sendCommand({ t: "enterWeapon", units: sel, shop: weapon, run });
-      game.selWeapon = weapon; game.selPub = game.selShop = null; return;
+      const ws = game.snap && game.snap.weaponShops
+        ? game.snap.weaponShops[weapon] : null;
+      game.selWeapon = weapon; game.selPub = game.selShop = null;
+      if (e.ctrlKey) {
+        // Ctrl+direito: assalta a loja de armas direto, sem radial
+        sendCommand({ t: "loot", units: sel, shop: weapon,
+                      run: true, weapon: true });
+      } else if (ws && (ws[4] === 1 || ws[10] === 1)) {
+        // quebrada/dono defendendo: radial de saque na hora
+        openShopRadial(weapon, sel, run, p.x, p.y, true);
+      } else {
+        // intacta: direito continua mandando entrar para comprar
+        sendCommand({ t: "enterWeapon", units: sel, shop: weapon, run });
+      }
+      return;
     }
     if (pub !== null) { sendCommand({ t: "capture", units: sel, pub, run }); game.selPub = pub; game.selShop = game.selWeapon = null; return; }
     if (shop !== null) {
-      // clique rápido assalta (padrão); segurar abre o menu radial
-      const pending = { shop, units: sel, run, x: p.x, y: p.y, timer: null };
-      pending.timer = setTimeout(() => {
-        if (game.pendingRight === pending) {
-          game.pendingRight = null;
-          openShopRadial(shop, sel, run, p.x, p.y);
-        }
-      }, RADIAL_HOLD_MS);
-      game.pendingRight = pending;
       game.selShop = shop; game.selPub = game.selWeapon = null;
+      if (e.ctrlKey) {
+        // Ctrl+direito: assaltar € automático, sem abrir o menu
+        sendCommand({ t: "loot", units: sel, shop, run: true });
+      } else {
+        // clique direito abre o radial na hora (sem segurar)
+        openShopRadial(shop, sel, run, p.x, p.y, false);
+      }
       return;
     }
     sendCommand({ t: "move", units: sel, x: wx, y: wy, run });
   }
 });
 cv.addEventListener("mouseup", e => {
-  if (e.button === 2) {
-    const p = canvasPos(e);
-    if (game.pendingRight) {
-      const pending = game.pendingRight;
-      game.pendingRight = null;
-      clearTimeout(pending.timer);
-      // soltou rápido: comando padrão do manual = assaltar €
-      sendCommand({ t: "loot", units: pending.units,
-                    shop: pending.shop, run: pending.run });
-      if (game.snap) renderRecruit(game.snap);
-    } else if (game.radial) {
-      chooseRadial(radialHoverAt(p.x, p.y));
-    }
-    return;
-  }
+  if (e.button === 2) return; // radial executa no clique do botão
   if (game.debugOpen && game.debugTool !== "home" && debugCanEdit()) {
     game.drag = null; return;
   }
@@ -2710,11 +2901,16 @@ cv.addEventListener("mouseup", e => {
         game.selPub = game.selShop = game.selWeapon = null;
       } else {
         game.selPub = pub; game.selShop = shop; game.selWeapon = weapon;
-        // esquerdo num pub da sua torcida: abre o menu popup no centro
+        // esquerdo num pub seu / loja de armas: popup central
         if (pub !== null && pubAccess && game.snap &&
-            game.snap.pubs[pub] && game.snap.pubs[pub][0] === myId)
-          openPubPopup(pub);
-        else if (game.pubPopup !== null) closePubPopup(false);
+            game.snap.pubs[pub] && game.snap.pubs[pub][0] === myId) {
+          closeWeaponPopup(false); openPubPopup(pub);
+        } else if (weapon !== null && weaponAccess) {
+          closePubPopup(false); openWeaponPopup(weapon);
+        } else {
+          if (game.pubPopup !== null) closePubPopup(false);
+          if (game.weaponPopup !== null) closeWeaponPopup(false);
+        }
       }
       if (pub === null && shop === null && weapon === null && !d.shift)
         game.sel.clear();
@@ -2737,14 +2933,16 @@ cv.addEventListener("touchstart", e => {
   const t = e.touches[0];
   const p = canvasPos(t);
   const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
-  const { shop, shopAccess } = pubShopAt(wx, wy);
+  const { shop, shopAccess, weapon, weaponAccess } = pubShopAt(wx, wy);
   const sel = [...game.sel];
-  game.touchHold = { x: p.x, y: p.y, shop, timer: null, opened: false };
-  if (shop !== null && shopAccess && sel.length) {
+  game.touchHold = { x: p.x, y: p.y, shop, weapon, timer: null, opened: false };
+  if (((shop !== null && shopAccess) || (weapon !== null && weaponAccess)) &&
+      sel.length) {
     game.touchHold.timer = setTimeout(() => {
       if (!game.touchHold) return;
       game.touchHold.opened = true;
-      openShopRadial(shop, sel, false, p.x, p.y);
+      if (weapon !== null) openShopRadial(weapon, sel, false, p.x, p.y, true);
+      else openShopRadial(shop, sel, false, p.x, p.y, false);
     }, 500);
   }
 }, { passive: true });
@@ -2798,7 +2996,7 @@ $("btnStop").onclick = () => {
 $("btnDebugger").onclick = () => { toggleDebugger(); sfx.uiClick(); };
 function updateSelInfo(units) {
   const sel = units.filter(u => game.sel.has(u.id));
-  const inside = sel.filter(u => u.insideShop !== null).length;
+  const inside = sel.filter(u => u.insideShop !== null || u.insideLootWeapon !== null).length;
   const insideW = sel.filter(u => u.insideWeapon !== null).length;
   const inTurret = sel.filter(u => u.turret !== null).length;
   const label = u => {
@@ -2822,10 +3020,11 @@ function updateSelInfo(units) {
 window.addEventListener("keydown", e => {
   // popup do pub aberto: Esc fecha e volta ao jogo; as outras teclas de
   // ordem/câmera ficam seguradas para nada acontecer por acidente atrás
-  if (game.on && game.pubPopup !== null && game.pubPopup !== undefined) {
+  if (game.on && ((game.pubPopup !== null && game.pubPopup !== undefined) ||
+      (game.weaponPopup !== null && game.weaponPopup !== undefined))) {
     if (e.key === "Escape") {
       e.preventDefault();
-      closePubPopup();
+      closePubPopup(); closeWeaponPopup();
       return;
     }
     if (e.key !== "Tab" && String(e.key).toLowerCase() !== "m") {

@@ -252,23 +252,23 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
 #btnLeaderHandle{width:16px;height:46px;padding:0;border-radius:0 3px 3px 0;
   background:linear-gradient(90deg,#6d7b8c,#aeb9c6 45%,#5d6a7a);color:#101216;
   border:2px solid #8b98a8;font-weight:900}
-#radialMenu{position:absolute;z-index:8;width:176px;height:176px;margin:-88px 0 0 -88px;
+#radialMenu{position:absolute;z-index:8;width:132px;height:132px;margin:-66px 0 0 -66px;
   pointer-events:none}
 #radialMenu[hidden]{display:none}
-.radialBtn{position:absolute;width:64px;height:64px;padding:0;border-radius:50%;
+.radialBtn{position:absolute;width:48px;height:48px;padding:0;border-radius:50%;
   border:3px solid #26313f;background:#f2961e;pointer-events:auto;
   box-shadow:0 4px 10px rgba(0,0,0,.55),inset 0 0 0 2px #ffd76a}
-.radialBtn img{width:56px;height:56px;display:block;margin:auto;image-rendering:pixelated}
+.radialBtn img{width:42px;height:42px;display:block;margin:auto;image-rendering:pixelated}
 .radialBtn span{position:absolute;left:50%;top:calc(100% + 2px);transform:translateX(-50%);
   white-space:nowrap;background:rgba(0,0,0,.78);color:#fff;border:1px solid #8b98a8;
-  padding:1px 7px;font-size:12px;font-weight:700}
+  padding:1px 5px;font-size:11px;font-weight:700}
 .radialBtn:hover,.radialBtn.hover{filter:brightness(1.18);outline:3px solid #fff}
 .radialBtn:disabled{filter:grayscale(.75);opacity:.55;cursor:not-allowed}
-.radialBrick{left:0;top:8px}
-.radialLoot{left:56px;top:56px}
-.radialThrash{left:8px;top:104px}
-#radialHint{position:absolute;left:50%;bottom:-34px;transform:translateX(-50%);
-  width:240px;margin:0;text-align:center;color:#fff;font-size:12px;font-weight:700;
+.radialBrick{left:0;top:6px}
+.radialLoot{left:42px;top:42px}
+.radialThrash{left:6px;top:78px}
+#radialHint{position:absolute;left:50%;bottom:-28px;transform:translateX(-50%);
+  width:200px;margin:0;text-align:center;color:#fff;font-size:11px;font-weight:700;
   text-shadow:0 1px 3px #000}
 #btnHudToggle{display:block;flex:none;align-self:flex-end;margin:6px 0 0 auto;padding:2px 10px;font-size:12px;
   background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;border:2px solid #465364;
@@ -318,34 +318,34 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
   font-weight:900;font-size:12px;padding:3px}
 /* menu do pub próprio: popup central sobre o mapa (HUD continua visível
    abaixo do palco); a camada captura cliques para nada virar ordem */
-#pubPopup{position:absolute;inset:0;z-index:9;display:grid;place-items:center;
+#pubPopup,#weaponPopup{position:absolute;inset:0;z-index:9;display:grid;place-items:center;
   background:rgba(5,6,8,.38);padding:12px}
-#pubPopup[hidden]{display:none}
-.pubPopupCard{display:flex;flex-direction:column;width:min(680px,100%);max-height:100%;
+#pubPopup[hidden],#weaponPopup[hidden]{display:none}
+.pubPopupCard{display:flex;flex-direction:column;width:min(510px,100%);max-height:100%;
   background:#050607;border:3px solid #8b98a8;border-radius:4px;
   box-shadow:inset 0 0 0 1px #1c242e,0 14px 44px rgba(0,0,0,.75)}
 .pubPopupHead{display:flex;align-items:center;justify-content:space-between;
   gap:10px;padding:7px 10px;border-bottom:2px solid #2c3644;
   background:linear-gradient(#ffb25e,#e8892b 55%,#b45f12)}
-.pubPopupHead h2{margin:0;color:#101216;font-size:20px;letter-spacing:.08em}
-#btnPubPopupClose{width:38px;height:38px;flex:none;padding:0;font-size:24px;
+.pubPopupHead h2{margin:0;color:#101216;font-size:15px;letter-spacing:.08em}
+#btnPubPopupClose,#btnWeaponPopupClose{width:34px;height:34px;flex:none;padding:0;font-size:24px;
   line-height:1;font-weight:900;color:#101216;border:2px solid #2c3644;
   border-radius:3px;background:linear-gradient(#aeb9c6,#6d7b8c)}
-#btnPubPopupClose:hover{border-color:#fff}
-#pubPopupBody{padding:12px;overflow:auto;min-height:0}
-#pubPopupBody .pubPanel{grid-template-columns:minmax(0,1fr) 190px}
-#pubPopupBody .pubVisual{min-height:150px}
-#pubPopupBody .status{color:#cfd6df}
-#pubPopupBody button{background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
-  border:2px solid #2c3644;border-radius:3px;font-weight:700;padding:6px 10px}
-#pubPopupBody button:hover:not(:disabled){border-color:#ffb25e}
-#pubPopupBody button:disabled{opacity:.5;cursor:not-allowed}
-.pubPopupFoot{display:flex;justify-content:flex-end;padding:0 12px 12px}
-#btnPubPopupClose2{background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
+#btnPubPopupClose:hover,#btnWeaponPopupClose:hover{border-color:#fff}
+#pubPopupBody,#weaponPopupBody{padding:9px;font-size:13px;overflow:auto;min-height:0}
+#pubPopupBody .pubPanel{grid-template-columns:minmax(0,1fr) 142px}
+#pubPopupBody .pubVisual{min-height:112px}
+#pubPopupBody .status,#weaponPopupBody .status{color:#cfd6df}
+#pubPopupBody button,#weaponPopupBody button{background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
+  border:2px solid #2c3644;border-radius:3px;font-weight:700;padding:5px 8px;min-height:36px}
+#pubPopupBody button:hover:not(:disabled),#weaponPopupBody button:hover:not(:disabled){border-color:#ffb25e}
+#pubPopupBody button:disabled,#weaponPopupBody button:disabled{opacity:.5;cursor:not-allowed}
+.pubPopupFoot{display:flex;justify-content:flex-end;padding:0 9px 9px}
+#btnPubPopupClose2,#btnWeaponPopupClose2{background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
   border:2px solid #2c3644;border-radius:3px;font-weight:900;padding:7px 22px}
-#btnPubPopupClose2:hover{border-color:#ffb25e}
+#btnPubPopupClose2:hover,#btnWeaponPopupClose2:hover{border-color:#ffb25e}
 @media(max-width:560px){
-  #pubPopup{padding:8px}
+  #pubPopup,#weaponPopup{padding:8px}
   #pubPopupBody{padding:9px}
   #pubPopupBody .pubPanel{grid-template-columns:1fr}
   #pubPopupBody .pubVisual{min-height:84px}
@@ -391,8 +391,8 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
   .ledBox span{font-size:19px}
   .leaderBtn{width:38px;height:38px}
   #btnLeaderHandle{height:38px}
-  .radialBtn{width:58px;height:58px}
-  .radialBtn img{width:50px;height:50px}
+  .radialBtn{width:44px;height:44px}
+  .radialBtn img{width:38px;height:38px}
 }
 
 /* fluxo da Briga MP: próximo passo sempre visível junto dos modos */
@@ -446,11 +446,14 @@ body[data-layout="vertical"] #btnHudToggle{min-height:36px;padding:2px 16px}
 body[data-layout="vertical"] #stageWrap{flex-direction:column;gap:4px}
 body[data-layout="vertical"] #debugPanel{width:100%;max-height:44%;flex:none}
 body[data-layout="vertical"] .debugTools button{min-height:42px}
-body[data-layout="vertical"] #pubPopup{padding:6px}
+body[data-layout="vertical"] #pubPopup,#weaponPopup{padding:6px}
 body[data-layout="vertical"] .pubPopupCard{width:100%;max-height:100%}
-body[data-layout="vertical"] #pubPopupBody{padding:9px}
+body[data-layout="vertical"] #pubPopupBody,body[data-layout="vertical"] #weaponPopupBody{padding:7px}
 body[data-layout="vertical"] #pubPopupBody .pubPanel{grid-template-columns:1fr}
 body[data-layout="vertical"] #pubPopupBody .pubVisual{min-height:76px}
-body[data-layout="vertical"] #pubPopupBody button{min-height:44px}
-body[data-layout="vertical"] #btnPubPopupClose{width:44px;height:44px}
-body[data-layout="vertical"] #btnPubPopupClose2{min-height:44px;padding:7px 30px}
+body[data-layout="vertical"] #pubPopupBody button,body[data-layout="vertical"] #weaponPopupBody button{min-height:44px}
+body[data-layout="vertical"] #btnPubPopupClose,body[data-layout="vertical"] #btnWeaponPopupClose{width:40px;height:40px}
+body[data-layout="vertical"] #btnPubPopupClose2,#btnWeaponPopupClose2{min-height:44px;padding:7px 30px}
+
+.weaponRow{display:flex;flex-wrap:wrap;gap:5px;align-items:center;margin:5px 0}
+.weaponFeedback{min-height:16px;color:#ffd76a;font-weight:700;margin:4px 0}

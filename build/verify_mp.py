@@ -208,7 +208,7 @@ check(all(m.get('walk_components') == [m.get('walk_cells')]
           for m in manifest['maps']),
       'manifest registra máscara de colisão com componente único nos 7 mapas')
 # Menu no layout original: assets gerados dos arquivos de menu do jogo,
-# exatamente 5 funções em português e nenhum controle removido.
+# exatamente 5 funções em português e nenhum controle removido pelo Diego.
 menu = manifest.get('menu') or {}
 check(menu.get('labels') == ['Torcida', 'História', 'Briga MP', 'Opções', 'Sobre'],
       'manifest registra as 5 funções do menu em português')
@@ -284,12 +284,12 @@ hud_files = []
 collect_menu_files(hud.get('files', {}))
 # collect_menu_files acumula em menu_files; separa os de HUD pelo caminho
 hud_files = [rel for rel in menu_files if rel.startswith('data/hud/')]
-check(len(hud_files) == 15 and
+check(len(hud_files) == 16 and
       all(os.path.getsize(os.path.join(ROOT, rel)) > 500 for rel in hud_files),
-      f'15 assets de HUD gerados em data/hud/ ({len(hud_files)} no manifest)')
+      f'16 assets de HUD gerados em data/hud/ ({len(hud_files)} no manifest)')
 check(all(Image.open(os.path.join(ROOT, 'data/hud', f'portrait-{kind}.png')).size == (42, 42)
           for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch',
-                       'supporter', 'police')) and
+                       'supporter', 'police', 'owner')) and
       all(Image.open(os.path.join(ROOT, 'data/hud', f'icon-{name}.png')).size == (29, 29)
           for name in ('brick', 'brick-light', 'loot', 'loot-light',
                        'thrash', 'thrash-light')),
@@ -341,7 +341,7 @@ check(all(x in index_html for x in
            'id="btnPubPopupClose"', 'id="btnPubPopupClose2"'))
       and 'function openPubPopup' in app_js
       and 'function closePubPopup' in app_js
-      and '#pubPopup{position:absolute;inset:0' in style_css
+      and '#pubPopup,#weaponPopup{position:absolute;inset:0' in style_css
       and 'place-items:center' in style_css,
       'popup central do pub próprio com botões de fechar')
 # texto flutuante sobre o bar capturado (Clique para abrir / dono rival)
@@ -351,7 +351,23 @@ check('function drawPubFloatLabel' in app_js
       and 'data-layout' in app_js and 'id="optLayout"' in index_html
       and 'body[data-layout="vertical"]' in style_css,
       'texto flutuante+seta no hover do bar e popup com DOM estável')
-for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'police'):
+check(all(x in index_html for x in
+          ('id="weaponPopup"', 'id="weaponPopupBody"',
+           'id="btnWeaponPopupClose"', 'id="btnWeaponPopupClose2"'))
+      and 'function openWeaponPopup' in app_js
+      and 'renderWeaponPanel' in app_js
+      and 'width:132px;height:132px' in style_css
+      and '.radialBtn{position:absolute;width:48px;height:48px' in style_css
+      and 'width:min(510px,100%)' in style_css
+      and 'Ctrl+direito' in index_html
+      and 'segurar o direito' not in index_html,
+      'menus 25% menores, radial no clique direito e popup da loja de armas')
+sim_js = open(os.path.join(ROOT, 'sim.js')).read()
+check('shopowner' in sim_js and 'OWNER_SHOT_DMG = 100' in sim_js
+      and 'PROTECT_RADIUS' in sim_js and 'mnshirt00' in app_js
+      and 'owner' in sprites['anims'],
+      'dono de camiseta vermelha com espingarda + proteção da IA no sim')
+for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'police', 'owner'):
     check(kind in sprites['anims'] and 'S4' in sprites['anims'][kind],
           f'animações de {kind}')
 check(os.path.getsize(os.path.join(ROOT, 'data/recolor_check.png')) > 10000,

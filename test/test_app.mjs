@@ -353,7 +353,7 @@ ok(app.game.snap && app.game.snap.tick >= 190, "host simulou e gerou snapshots (
   (app.game.snap ? app.game.snap.tick : 0) + " ticks)");
 const units = app.viewUnits();
 ok(units.length >= 18, "render tem as unidades interpoladas (" + units.length + ")");
-// Regressão 18 dez 2026 (print do Diego no zip jogável, Small Brawl,
+// Regressão 18 dez 2026 (print do usuário no zip jogável, Small Brawl,
 // câmera ~29,194): prédios do centro/inferior sumiam e sobrava a pegada
 // preta do fundo. Causa: em file://, recolorir a camisa lia pixels do
 // atlas local (getImageData) e o SecurityError abortava o draw() no meio
@@ -507,16 +507,36 @@ ok(app.viewUnits().every(u => u.insideShop === null || Number.isInteger(u.inside
     "direito mandou entrar: desapareceram dentro da loja de armas");
   ok(app.viewUnits().find(u => u.id === rat.id).insideWeapon === 0,
     "viewUnits expõe insideWeapon (não renderiza quem está dentro)");
-  const box = document.getElementById("recruitBox");
-  ok(box.innerHTML.includes("Loja de armas") &&
+  // esquerdo na loja de armas abre o popup central igual ao do pub
+  document.getElementById("cv").dispatch("mousedown", {
+    button: 0,
+    clientX: (wprop.base[0] + wprop.base[2]) / 2 - app.game.cam.x,
+    clientY: (wprop.base[1] + wprop.base[3]) / 2 - app.game.cam.y,
+    shiftKey: false, preventDefault() {},
+  });
+  document.getElementById("cv").dispatch("mouseup", {
+    button: 0,
+    clientX: (wprop.base[0] + wprop.base[2]) / 2 - app.game.cam.x,
+    clientY: (wprop.base[1] + wprop.base[3]) / 2 - app.game.cam.y,
+    shiftKey: false, preventDefault() {},
+  });
+  ok(app.game.weaponPopup === 0 &&
+     document.getElementById("weaponPopup").hidden === false,
+    "esquerdo na loja de armas abre popup central");
+  const box = document.getElementById("weaponPopupBody");
+  ok(box.innerHTML.includes("LOJA DE ARMAS") &&
      box.innerHTML.includes("Comprar Faca nv1 (dano 10) €25") &&
      box.innerHTML.includes("Comprar Corrente nv1 (dano 15) €50") &&
      box.innerHTML.includes("Sair da loja"),
-    "painel lista quem está dentro com Comprar por tipo e Sair da loja");
+    "popup lista quem está dentro com Comprar por tipo e Sair da loja");
   const buyBtn = box.querySelectorAll("[data-buy-weapon]")
     .find(b => Number(b.dataset.buyWeapon) === rat.id);
   ok(!!buyBtn && typeof buyBtn.onclick === "function",
     "botão Comprar da faca existe e é clicável");
+  for (let i = 0; i < 8; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
+  ok(box.querySelectorAll("[data-buy-weapon]")
+      .find(b => Number(b.dataset.buyWeapon) === rat.id) === buyBtn,
+    "botões do popup de armas estáveis entre snapshots");
   buyBtn.click();
   for (let i = 0; i < 10; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
   ok(rat.weapon === 1 && hg.players.find(p => p.id === "p1").cash === 975,
@@ -804,7 +824,7 @@ document.getElementById("optDebugger").dispatch("change");
   ok(indexHtml.includes('id="pubPopup"') &&
      indexHtml.includes('id="btnPubPopupClose"') &&
      indexHtml.includes('id="btnPubPopupClose2"') &&
-     styleCss.includes("#pubPopup{position:absolute;inset:0") &&
+     styleCss.includes("#pubPopup,#weaponPopup{position:absolute;inset:0") &&
      styleCss.includes("place-items:center"),
     "popup do pub centralizado sobre o mapa com × e botão Fechar");
   // recrutar dentro do popup debita e atualiza ao vivo, sem fechar
@@ -877,7 +897,7 @@ document.getElementById("optDebugger").dispatch("change");
     "Ctrl+Shift+D abre o depurador sem clicar em botões");
   keydown({ key: "D", ctrlKey: true, shiftKey: true });
   ok(!app.game.debugOpen, "Ctrl+Shift+D fecha o depurador");
-  // botão visível do depurador no HUD (pedido do Diego: editar jogando)
+  // botão visível do depurador no HUD (pedido do usuário: editar jogando)
   ok(indexHtml.includes('id="btnDebugger"') &&
      indexHtml.includes("🛠 Depurador"),
     "HUD tem botão visível do depurador junto de Parar/SFX/Voltar");
@@ -957,12 +977,12 @@ document.getElementById("optDebugger").dispatch("change");
   app.menuOptions.layout = "auto"; app.applyLayout(1280, 720);
   ok(styleCss.includes('body[data-layout="vertical"] #bottomBar.hudBar') &&
      styleCss.includes('body[data-layout="vertical"] .hudButtons button{min-height:42px') &&
-     styleCss.includes('body[data-layout="vertical"] #pubPopupBody button{min-height:44px') &&
+     styleCss.includes('body[data-layout="vertical"] #pubPopupBody button,body[data-layout="vertical"] #weaponPopupBody button{min-height:44px') &&
      styleCss.includes('body[data-layout="vertical"] #debugPanel{width:100%;max-height:44%') &&
      indexHtml.includes('id="optLayout"'),
     "CSS vertical 9:16: HUD compacto, toque ≥40px, popup/depurador cabem");
   app.resizeCanvas(960, 540, 1); // volta ao tamanho dos testes seguintes
-  // radial: segurar direito na loja abre os 3 botões; soltar no meio assalta
+  // radial: clique direito abre na hora; clicar no botão executa
   const shopProp = app.game.map.props.find(p2 => p2.t === "shop" && p2.access);
   const shopIdx = app.game.map.props.filter(p2 => p2.t === "shop").indexOf(shopProp);
   const shop = app.host.game.shops[shopIdx];
@@ -976,29 +996,32 @@ document.getElementById("optDebugger").dispatch("change");
   const shopScreenX = shop.x - app.game.cam.x;
   const shopScreenY = shop.y - app.game.cam.y;
   mouse(2, shopScreenX, shopScreenY);
-  ok(!!app.game.pendingRight && mine.every(u => !u.order),
-    "pressionar direito na loja espera (não assalta na hora)");
-  await new Promise(r => setTimeout(r, 430));
   ok(!!app.game.radial &&
      document.getElementById("radialMenu").hidden === false &&
-     radialButtons.length === 3,
-    "segurar direito abre o radial com tijolo/assaltar €/punho");
+     radialButtons.length === 3 && mine.every(u => !u.order),
+    "clique direito abre o radial na hora, sem segurar");
+  ok(styleCss.includes("width:132px;height:132px") &&
+     styleCss.includes(".radialBtn{position:absolute;width:48px") &&
+     styleCss.includes("width:min(510px,100%)"),
+    "radial e popups 25% menores (132/48/510px)");
   const brickBtn = radialButtons.find(b => b.dataset.radial === "brick");
   ok(brickBtn.disabled === true && /pilha de tijolos/.test(brickBtn.title),
     "botão tijolo desabilitado longe de pilha, com o motivo");
-  cvEl.dispatch("mouseup", { button: 2,
-    clientX: Math.max(96, Math.min(864, shopScreenX)),
-    clientY: Math.max(96, Math.min(430, shopScreenY)),
-    ctrlKey: false, shiftKey: false });
+  radialButtons.find(b => b.dataset.radial === "loot").click();
   ok(!app.game.radial && mine.every(u => u.order && u.order.t === "loot"),
-    "soltar sobre assaltar (€) no meio manda assaltar");
-  // clique direito rápido continua assaltando
+    "clicar em assaltar (€) manda assaltar");
+  // Ctrl+direito assalta direto, sem abrir o radial
+  mine.forEach(u => { u.order = null; });
+  cvEl.dispatch("mousedown", { button: 2, clientX: shopScreenX,
+    clientY: shopScreenY, ctrlKey: true, shiftKey: false });
+  ok(!app.game.radial && mine.every(u => u.order && u.order.t === "loot"),
+    "Ctrl+direito na loja assalta automaticamente, sem menu");
+  // clique fora cancela o radial
   mine.forEach(u => { u.order = null; });
   mouse(2, shopScreenX, shopScreenY);
-  cvEl.dispatch("mouseup", { button: 2, clientX: shopScreenX,
-    clientY: shopScreenY, ctrlKey: false, shiftKey: false });
-  ok(mine.every(u => u.order && u.order.t === "loot"),
-    "clique direito rápido na loja continua assaltando");
+  mouse(0, 30, 30);
+  ok(!app.game.radial && mine.every(u => !u.order),
+    "clique fora cancela o radial sem executar");
   // punho pelo botão do radial
   mine.forEach(u => { u.order = null; });
   app.openShopRadial(shopIdx, mine.map(u => u.id), false,

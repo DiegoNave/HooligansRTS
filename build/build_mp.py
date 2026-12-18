@@ -53,7 +53,7 @@ WALKABLE_B2 = {0, 1, 2, 64}   # HLKnowledgeMap byte2 andável (decodificado na v
 # carros e árvores, mantendo ruas/calçadas/pontes/praças abertas.
 ACCESS_MIN_SEG = 32  # px de fachada livre com piso plano à frente (ver access_metrics)
 UNIT_CODES = {'leader': 'U010', 'rat': 'U001', 'raver': 'U002', 'hool': 'U012',
-              'biker': 'U007', 'bulch': 'U009', 'supporter': 'U000', 'police': 'U005'}
+              'biker': 'U007', 'bulch': 'U009', 'supporter': 'U000', 'police': 'U005', 'owner': 'U000'}  # dono: corpo innocent/supporter
 UNIT_ACTIONS = 'SWRFPKDHUC'   # parado, andar, correr, lutar, soco, chute, morrer, levar, usar, cantar
 FAMILIES = ['Vermelho', 'Azul', 'Verde', 'Laranja', 'Amarelo', 'Roxo']
 
@@ -648,7 +648,7 @@ def build_hud(pack):
     portraits = {
         'leader': 'ifup10.bmp', 'rat': 'ifup01.bmp', 'raver': 'ifup02.bmp',
         'hool': 'ifup12.bmp', 'biker': 'ifup07.bmp', 'bulch': 'ifup09.bmp',
-        'supporter': 'ifup03.bmp', 'police': 'ifup05.bmp',
+        'supporter': 'ifup03.bmp', 'police': 'ifup05.bmp', 'owner': 'ifup03.bmp',
     }
     files['portraits'] = {}
     for kind, src in portraits.items():
@@ -672,7 +672,7 @@ def build_hud(pack):
                     px[x, y] = (0, 0, 0, 0)
         files['icons'][key] = save(im, f'icon-{key}.png')
     # folha de conferência visual
-    check = Image.new('RGB', (8 * 64, 150), (18, 18, 20))
+    check = Image.new('RGB', (len(portraits) * 64, 150), (18, 18, 20))
     d = ImageDraw.Draw(check)
     for i, kind in enumerate(portraits):
         im = Image.open(os.path.join(out, f'portrait-{kind}.png'))
@@ -1042,7 +1042,7 @@ def main():
             return 0.18 < ry < 0.52 and sat < 50 and lum < 190
         if kind == 'bulch':
             return 0.20 < ry < 0.52 and sat < 45 and 60 < lum < 200
-        if kind == 'supporter':
+        if kind in ('supporter', 'owner'):
             return 0.20 < ry < 0.50 and sat < 55 and 60 < lum < 215
         return False
 

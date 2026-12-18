@@ -45,11 +45,18 @@ O que já funciona:
   ocupa a tela inteira (sem rolagem) e o canvas redimensiona com a
   janela, com o HUD sempre visível — inclusive em 1920×1080.
 - Pubs capturáveis com renda e recrutamento; lojas saqueáveis (o grupo entra
-  e desaparece dentro); menu radial ao segurar o botão direito na loja
-  (jogar tijolo, assaltar, quebrar sem assaltar); torre de tijolos.
-- **Loja de armas**: cada tipo de hooligan compra a sua arma em 3 níveis
-  (líder pistola, rat faca, raver cassetete, hooligan explosivos, biker
-  corrente, bulch clava), com dano e preços dos registros do jogo.
+  e desaparece dentro); menus 25% menores; menu radial no clique com o
+  botão direito na loja (jogar tijolo, assaltar, quebrar sem assaltar) e
+  Ctrl+direito assaltando direto; torre de tijolos. NPC atacado revida e
+  aliados próximos protegem o colega (polícia e dono de loja inclusive;
+  jogador humano nunca é controlado pela IA).
+- **Loja de armas**: popup central igual ao do pub; cada tipo de hooligan
+  compra a sua arma em 3 níveis (líder pistola, rat faca, raver
+  cassetete, hooligan explosivos, biker corrente, bulch clava), com dano
+  e preços dos registros do jogo. A loja pode ser saqueada, mas o dono
+  de camiseta vermelha defende com espingarda (dano 100, Gun nível 1;
+  armour 0.9 do manual) — derrubando ele, o saque libera e dá upgrade
+  grátis, como nas dicas do manual.
 - Colisões do mapa (prédios, muros, grades, containers e rio bloqueiam) e
   depurador com ferramenta de linha de colisão (botão **🛠 Depurador** no
   HUD, **F2** ou **Ctrl+Shift+D**), para editar colisões jogando.

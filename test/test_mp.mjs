@@ -1497,6 +1497,112 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   ok(player2.volume === 0.35, "volume dos SFX persiste entre sessões");
 }
 
+
+/* ---------- loja de armas saqueável + dono + proteção da IA ---------- */
+{
+  const map = MAPS.find(m => m.id === "mp2");
+  const mk = (cpu2 = true) => SIM.createGame(map,
+    { leaders: 1, cash: 1000, police: false }, [
+      { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
+      { id: "p2", name: "B", team: "B", shirt: 8, emblem: 1, cpu: cpu2 }]);
+  // saque aciona dono de camiseta vermelha (owner) atirando dano 100
+  {
+    const g = mk();
+    const ws = g.weaponShops[0];
+    const mine = g.units.filter(u => u.owner === "p1");
+    mine.forEach((u, i) => { u.x = ws.x + i * 8 - 20; u.y = ws.y + 24;
+      u.path = []; u.order = null; });
+    g.units.filter(u => u.owner === "p2").forEach(u => {
+      u.x = map.spawns[1].x; u.y = map.spawns[1].y; u.order = null; });
+    ok(SIM.applyCommand(g, "p1", { t: "loot", units: mine.map(u => u.id),
+      shop: 0, weapon: true }).ok, "ordem de assaltar loja de armas aceita");
+    let owner = null, shot = false;
+    for (let t = 0; t < 90 && !shot; t += 0.05) {
+      SIM.step(g, 0.05);
+      owner = g.units.find(u => u.owner === "shopowner");
+      shot = g.events.some(e => e.t === "gunShot" && e.owner) ||
+        g.projectiles.some(pr => pr.owner === "shopowner");
+      g.events.length = 0;
+    }
+    ok(!!owner && owner.kind === "owner" && ws.ownerAlert,
+      "atacar loja de armas aciona o dono (camiseta vermelha)");
+    ok(shot && SIM.OWNER_SHOT_DMG === 100,
+      "dono atira com espingarda dano 100 (Gun nível 1)");
+    ok(ws.broken || ws.hp < SIM.WEAPON_SHOP_HP,
+      "loja de armas quebra com armour 0.9 (dano reduzido)");
+    // derruba o dono: saque libera e entra desaparecendo dentro
+    owner.hp = 1;
+    const bulch = mine.find(u => u.kind === "bulch");
+    bulch.x = owner.x + 10; bulch.y = owner.y; bulch.order =
+      { t: "attack", target: owner.id };
+    for (let t = 0; t < 20 && !owner.dead; t += 0.05) SIM.step(g, 0.05);
+    ok(owner.dead, "dono pode ser derrubado");
+    SIM.applyCommand(g, "p1", { t: "loot", units: mine.filter(u => !u.dead)
+      .map(u => u.id), shop: 0, weapon: true });
+    let inside = 0;
+    for (let t = 0; t < 60 && !inside; t += 0.05) {
+      SIM.step(g, 0.05);
+      inside = mine.filter(u => u.insideLootWeapon === 0).length;
+    }
+    ok(ws.broken && inside > 0,
+      "sem dono, saque libera e hooligans desaparecem dentro");
+    const snap = SIM.snapshot(g);
+    ok(snap.weaponShops[0][4] === 1 && snap.units.some(u => u[16] === 0),
+      "snapshot expõe loja quebrada e insideLootWeapon");
+  }
+  // proteção: CPU atacada revida, aliado perto protege, longe não,
+  // humano não é controlado
+  {
+    const g = mk();
+    const atk = g.units.find(u => u.owner === "p1" && u.kind === "bulch");
+    const victim = g.units.find(u => u.owner === "p2" && u.kind === "rat");
+    const near = g.units.find(u => u.owner === "p2" && u.kind === "biker");
+    const far = g.units.find(u => u.owner === "p2" && u.kind === "leader");
+    const humanAlly = g.units.find(u => u.owner === "p1" && u.kind === "rat");
+    const base = { x: map.spawns[0].x + 300, y: map.spawns[0].y + 100 };
+    Object.assign(atk, { x: base.x, y: base.y, order: null, path: [] });
+    Object.assign(victim, { x: base.x + 14, y: base.y, order: null, path: [] });
+    Object.assign(near, { x: base.x + 80, y: base.y + 20, order: null, path: [] });
+    Object.assign(far, { x: base.x + 900, y: base.y, order: null, path: [] });
+    Object.assign(humanAlly, { x: base.x - 30, y: base.y, order: null, path: [] });
+    g.units.filter(u => ![atk, victim, near, far, humanAlly].includes(u))
+      .forEach(u => { u.x = map.spawns[1].x; u.y = map.spawns[1].y;
+        u.order = null; u.path = []; });
+    atk.order = { t: "attack", target: victim.id };
+    for (let t = 0; t < 4; t += 0.05) SIM.step(g, 0.05);
+    ok(victim.hp < 100, "CPU vítima tomou o golpe");
+    ok(victim.order && victim.order.t === "attack" &&
+       victim.order.target === atk.id && victim.order.protect,
+      "NPC atacado revida contra o agressor");
+    ok(near.order && near.order.t === "attack" &&
+       near.order.target === atk.id,
+      "aliado próximo reage e protege o colega");
+    ok(!far.order || far.order.target !== atk.id,
+      "aliado longe (fora do raio) não reage");
+    ok(!humanAlly.order || !humanAlly.order.protect,
+      "jogador humano não é controlado pela IA de proteção");
+  }
+  // polícia protege os seus
+  {
+    const g = SIM.createGame(map, { leaders: 1, cash: 0, police: true }, [
+      { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
+      { id: "p2", name: "B", team: "B", shirt: 8, emblem: 1, cpu: true }]);
+    const atk = g.units.find(u => u.owner === "p1" && u.kind === "bulch");
+    const cops = g.units.filter(u => u.owner === "police");
+    const base = { x: map.police.x, y: map.police.y };
+    cops.forEach((c, i) => { c.x = base.x + i * 16; c.y = base.y;
+      c.order = null; c.path = []; });
+    atk.x = base.x - 14; atk.y = base.y; atk.path = [];
+    atk.order = { t: "attack", target: cops[0].id };
+    g.units.filter(u => u.owner !== "police" && u !== atk).forEach(u => {
+      u.x = map.spawns[1].x; u.y = map.spawns[1].y; u.order = null; });
+    for (let t = 0; t < 4; t += 0.05) SIM.step(g, 0.05);
+    ok(cops[0].hp < 100 && cops.slice(1).some(c =>
+      c.order && c.order.target === atk.id),
+      "polícia neutra defende os seus quando atacada");
+  }
+}
+
 /* ---------- recolorização ---------- */
 {
   // quadro sintético 12x30: pele no topo, camisa cinzenta no torso, calça azul embaixo
@@ -1517,7 +1623,7 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   ok(px(6, 3).join() === "220,170,130", "pele preservada");
   ok(px(6, 25).join() === "40,60,120", "calça preservada");
   ok(REC.maskPixel("police", 150, 150, 150, 0.35) === false, "polícia nunca recoloriza");
-  for (const kind of ["leader", "rat", "raver", "hool", "biker", "bulch", "supporter"])
+  for (const kind of ["leader", "rat", "raver", "hool", "biker", "bulch", "supporter", "owner"])
     ok(REC.maskPixel(kind, 150, 150, 150, 0.35) || kind === "raver",
       "máscara do torso existe para " + kind);
 }

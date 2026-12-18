@@ -101,7 +101,7 @@ document.addEventListener("error", function (e) {
                 <figure>
                   <figcaption>Jogador</figcaption>
                   <img id="profileShirtPreview" alt="Camisa escolhida" data-fallback-hide>
-                  <strong id="profilePlayerPreview">Jogador</strong>
+                  <strong id="profilePlayerPreview">Diego</strong>
                 </figure>
                 <figure>
                   <figcaption>Torcida</figcaption>
@@ -109,7 +109,7 @@ document.addEventListener("error", function (e) {
                   <strong id="profileTeamPreview">Minha torcida</strong>
                 </figure>
               </div>
-              <label>Nome do jogador <input id="inName" maxlength="24" value="Jogador"></label>
+              <label>Nome do jogador <input id="inName" maxlength="24" value="Diego"></label>
               <label>Nome do time <input id="inTeam" maxlength="24" value="Minha torcida"></label>
               <p class="hint">Camisa da torcida (as 24 originais: 6 cores × 4 layouts). É ela que aparece
                  no corpo dos seus hooligans e no placar. Ninguém pode repetir a mesma camisa na sala.</p>
@@ -336,13 +336,13 @@ document.addEventListener("error", function (e) {
                  os dados vêm da cópia original e não devem ser publicados.</p>
               <h3>Controles</h3>
               <dl class="help">
-                <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar). Clique num pub da sua torcida para abrir o menu dele em janela popup no centro (×, Fechar ou Esc volta ao jogo); pub neutro/inimigo e lojas mostram opções no HUD.</dd>
-                <dt>Direito</dt><dd>Mover · atacar · dominar pub · saquear loja · comprar arma · torre no entulho.</dd>
-                <dt>Ctrl + direito</dt><dd>Correr.</dd>
+                <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar). Clique num pub da sua torcida ou numa loja de armas para abrir o menu em janela popup no centro (×, Fechar ou Esc volta ao jogo).</dd>
+                <dt>Direito</dt><dd>Mover · atacar · dominar pub · entrar na loja de armas · torre no entulho. Numa loja, abre o menu radial (tijolo/assaltar/quebrar).</dd>
+                <dt>Ctrl + direito</dt><dd>Correr; numa loja (inclusive de armas), assalta direto sem abrir o radial.</dd>
                 <dt>Câmera</dt><dd>Bordas da tela, WASD/setas ou minimapa.</dd>
                 <dt>Teclas</dt><dd>~ todos · 1–3 grupo do líder · X parar/sair · C colisão ·
                    F2 ou Ctrl+Shift+D depurador · Espaço recolhe o HUD ·
-                   segurar direito numa loja abre o menu radial · T chat · M SFX.</dd>
+                   direito numa loja abre o menu radial · Ctrl+direito assalta direto · T chat · M SFX.</dd>
               </dl>
               <p class="hint">Créditos: jogo original de DarXabre / The Thirteenth
                  Production BV. Recriação local a partir dos arquivos originais
@@ -401,6 +401,22 @@ document.addEventListener("error", function (e) {
             <div id="pubPopupBody"></div>
             <div class="pubPopupFoot">
               <button id="btnPubPopupClose2" type="button">Fechar</button>
+            </div>
+          </div>
+        </div>
+        <!-- menu da loja de armas: popup central igual ao do pub -->
+        <div id="weaponPopup" hidden>
+          <div class="pubPopupCard" role="dialog" aria-modal="true"
+               aria-labelledby="weaponPopupTitle">
+            <div class="pubPopupHead">
+              <h2 id="weaponPopupTitle">🔫 LOJA DE ARMAS</h2>
+              <button id="btnWeaponPopupClose" type="button"
+                      aria-label="Fechar o menu da loja de armas e voltar ao jogo"
+                      title="Fechar (Esc)">×</button>
+            </div>
+            <div id="weaponPopupBody"></div>
+            <div class="pubPopupFoot">
+              <button id="btnWeaponPopupClose2" type="button">Fechar</button>
             </div>
           </div>
         </div>
@@ -489,11 +505,11 @@ document.addEventListener("error", function (e) {
       </section>
     </div>
     <dl class="help">
-      <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar retângulo). Clique num <b>pub da sua torcida</b> para abrir o menu dele em <b>janela popup no centro</b> (recrutar/SELECIONAR TODOS; ×, Fechar ou Esc volta ao jogo, sem pausar a partida); pub neutro/inimigo, loja e loja de armas 🔫 mostram opções no infobox do HUD.</dd>
-      <dt>Direito</dt><dd>Mover · atacar inimigo · dominar pub (ficar na porta) · clique rápido numa loja assalta (quebra, entra e saqueia; as unidades desaparecem lá dentro até o dinheiro acabar; clique na loja para mandar sair antes). <b>Segurar o direito numa loja</b> abre o menu radial laranja: <b>jogar tijolo</b> (só perto de pilha de tijolos), <b>assaltar €</b> (padrão, no meio) e <b>quebrar sem assaltar</b> (punho); solte sobre o botão para executar, fora dele ou Esc cancela. No toque, segure o dedo na loja e toque no botão. Prédios, muros, grades, containers e o rio têm colisão: os bonecos dão a volta (pontes atravessam). Loja/pub com a fachada sobreposta, sem piso plano à frente, é só cenário: <b>sem acesso</b>, não saqueia nem domina.</dd>
-      <dt>Armas 🔫</dt><dd>Direito numa <b>loja de armas</b> (marcador 🔫): as unidades entram e desaparecem lá dentro. Clique na loja para comprar a arma de cada um (líder pistola, rat faca, raver cassetete, hooligan explosivos, biker corrente, bulch clava — 3 níveis, dano/preço do original; munição €666) e usar <b>Sair da loja</b>. Mover/X também faz sair. Vários times podem estar dentro ao mesmo tempo.</dd>
+      <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar retângulo). Clique num <b>pub da sua torcida</b> para abrir o menu dele em <b>janela popup no centro</b> (recrutar/SELECIONAR TODOS; ×, Fechar ou Esc volta ao jogo, sem pausar a partida); pub neutro/inimigo e loja mostram opções no infobox; <b>loja de armas 🔫 abre popup central</b> igual ao do pub para comprar a arma de cada hooligan.</dd>
+      <dt>Direito</dt><dd>Mover · atacar inimigo · dominar pub (ficar na porta) · <b>clique direito numa loja abre na hora o menu radial</b> laranja: <b>jogar tijolo</b> (só perto de pilha de tijolos), <b>assaltar €</b> (no meio) e <b>quebrar sem assaltar</b> (punho); clique num botão para executar, clique fora ou Esc cancela. <b>Ctrl+direito assalta direto</b>, sem menu. No toque, segure o dedo na loja e toque no botão. Prédios, muros, grades, containers e o rio têm colisão: os bonecos dão a volta (pontes atravessam). Loja/pub com a fachada sobreposta, sem piso plano à frente, é só cenário: <b>sem acesso</b>, não saqueia nem domina.</dd>
+      <dt>Armas 🔫</dt><dd>Direito numa <b>loja de armas</b> (marcador 🔫): as unidades entram e desaparecem lá dentro. <b>Esquerdo na loja abre o popup central</b> para comprar a arma de cada um (líder pistola, rat faca, raver cassetete, hooligan explosivos, biker corrente, bulch clava — 3 níveis, dano/preço do original; munição €666) e usar <b>Sair da loja</b>. A loja também pode ser <b>saqueada</b> (Ctrl+direito ou botão Assaltar no popup/radial), mas o <b>dono de camiseta vermelha defende com espingarda</b> ao primeiro dano; derrube o dono para saquear em paz. Saquear dá upgrade grátis a quem entra (dica do manual). Mover/X também faz sair.</dd>
       <dt>Entulho 🧱</dt><dd>Direito numa pilha de tijolos/entulho = <b>torre de tijolos</b>: as unidades ficam posicionadas na área, não se movem sozinhas e arremessam tijolos nos rivais ao alcance. Direito fora da área = sair da torre e ir. X também sai da postura. (Small Brawl não tem pilhas no mapa original.)</dd>
-      <dt>Ctrl + direito</dt><dd>Correr até o destino/alvo.</dd>
+      <dt>Ctrl + direito</dt><dd>Correr até o destino/alvo; numa loja, assalta automaticamente.</dd>
       <dt>Câmera</dt><dd>Bordas da tela, WASD/setas ou minimapa do HUD (esquerdo centraliza; direito manda a seleção mover para lá). Retrato do líder no canto superior esquerdo: esquerdo seleciona líder+grupo, direito centraliza nele.</dd>
       <dt>HUD</dt><dd>Barra inferior original: dinheiro e minimapa à esquerda, retratos da seleção e contexto (pub/loja/armas) no centro, mensagens/chat e FRAGS/#UNITS à direita. <b>Espaço</b> recolhe/mostra a barra.</dd>
       <dt>Teclas</dt><dd>~ seleciona todos (inclui quem está dentro da loja) · 1–3 grupo do líder · X parar/sair da loja/sair da torre · C mostrar/esconder colisão (vermelho = bloqueado; rosa = loja/pub sem acesso) · <b>botão 🛠 Depurador no HUD, F2 ou Ctrl+Shift+D</b> (desenhar colisões com uma linha enquanto joga: a linha define onde ficam os quadrados vermelhos; só o anfitrião edita) · Espaço recolhe o HUD · T chat · M SFX ligado/desligado.</dd>

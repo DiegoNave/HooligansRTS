@@ -18,7 +18,7 @@
       case "hool":      return ry > 0.15 && ry < 0.68 && sat < 55 && lum > 95;
       case "biker":     return ry > 0.18 && ry < 0.52 && sat < 50 && lum < 190;
       case "bulch":     return ry > 0.20 && ry < 0.52 && sat < 45 && lum > 60 && lum < 200;
-      case "supporter": return ry > 0.20 && ry < 0.50 && sat < 55 && lum > 60 && lum < 215;
+      case "supporter": case "owner": return ry > 0.20 && ry < 0.50 && sat < 55 && lum > 60 && lum < 215;
       default: return false; // police nunca recoloriza
     }
   }
