@@ -649,8 +649,8 @@ app.game.cam.y = Math.max(0, brick0.y - 270);
 app.game.hoverBrick = 0;
 drawCalls.length = 0;
 app.draw();
-ok(drawCalls.some(c => c.k === "ellipse" && c.args[2] === 56 && c.args[3] === 28),
-  "hover mostra a área discreta da pilha de tijolos");
+ok(drawCalls.some(c => c.k === "ellipse" && c.args[2] === 96 && c.args[3] === 48),
+  "hover mostra a área de limite da torre/pilha (coleta da pedra)");
 const myIds = app.host.game.units.filter(u => u.owner === "p1").slice(0, 2).map(u => u.id);
 app.host.game.units.filter(u => myIds.includes(u.id)).forEach((u, i) => {
   u.x = brick0.x + 40 + i * 14; u.y = brick0.y + 12; u.path = []; u.order = null;
@@ -661,6 +661,23 @@ ok(app.viewUnits().filter(u => myIds.includes(u.id))
     .every(u => u.turret === 0 && u.state === "turret"),
   "viewUnits expõe postura de torre para marcador/render");
 ok(Array.isArray(app.viewProjectiles()), "viewProjectiles expõe tijolos em voo");
+ok(app.viewUnits().filter(u => myIds.includes(u.id)).every(u => u.bricks === 1),
+  "viewUnits expõe pedra na mão (ícone sobre a cabeça)");
+// prédio genérico acessível: clique reconhece e radial abre com pedra
+const buildingProp = app.game.map.props.find(p => p.t === "building" && p.access);
+ok(!!buildingProp, "mapa tem prédio/casa genérico saqueável");
+const bHit = app.pubShopAt((buildingProp.base[0] + buildingProp.base[2]) / 2,
+  (buildingProp.base[1] + buildingProp.base[3]) / 2);
+ok(bHit.shop !== null && bHit.shopAccess === true &&
+   app.host.game.shops[bHit.shop].kind === buildingProp.kind,
+  "clique em prédio genérico resolve o índice de saque certo");
+const bState = app.brickRadialState(bHit.shop, myIds, false);
+ok(bState.enabled === true, "radial do prédio: pedra habilitada com pedra na mão");
+app.host.game.units.filter(u => myIds.includes(u.id)).forEach(u => {
+  u.bricks = 0; u.turret = null; u.order = null; u.x += 600; u.y += 300; });
+for (let i = 0; i < 10; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
+ok(app.brickRadialState(bHit.shop, myIds, false).enabled === false,
+  "radial do prédio: pedra desabilitada sem pedra na mão");
 // colisão + acesso na interface: overlay C e loja sem acesso não clicável
 const noAccess = app.game.map.props.find(p => p.t === "shop" && p.access === false);
 ok(!!noAccess, "MultiMayhem tem loja sem acesso marcada nos dados");
@@ -1211,8 +1228,8 @@ document.getElementById("optDebugger").dispatch("change");
     "ícones do radial sem arrastar nem menu de imagem do navegador");
   ok(!!app.game.radial, "contextmenu suprimido não fecha o radial aberto");
   const brickBtn = radialButtons.find(b => b.dataset.radial === "brick");
-  ok(brickBtn.disabled === true && /pilha de tijolos/.test(brickBtn.title),
-    "botão tijolo desabilitado longe de pilha, com o motivo");
+  ok(brickBtn.disabled === true && /pedra na mão/.test(brickBtn.title),
+    "botão pedra desabilitado sem pedra na mão, com o motivo");
   radialButtons.find(b => b.dataset.radial === "loot").click();
   ok(!app.game.radial && mine.every(u => u.order && u.order.t === "loot"),
     "clicar em assaltar (€) manda assaltar");

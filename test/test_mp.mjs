@@ -42,6 +42,8 @@ const expectShopsAccess = { mp1: [29, 39], mp2: [9, 10], mp3: [59, 64],
   mp4: [32, 33], mp5: [100, 100], mp6: [48, 48], mp7: [51, 53] };
 const expectPubsAccess = { mp1: [4, 4], mp2: [4, 4], mp3: [8, 8], mp4: [4, 4],
   mp5: [6, 6], mp6: [7, 8], mp7: [4, 4] };
+const expectBuildingsAccess = { mp1: [26, 50], mp2: [13, 30], mp3: [30, 43],
+  mp4: [35, 42], mp5: [6, 6], mp6: [73, 74], mp7: [31, 45] };
 for (const m of MAPS) {
   const e = expect[m.id];
   ok(m.title === e[0] && m.map_px[0] === e[1] && m.map_px[1] === e[2],
@@ -69,6 +71,42 @@ for (const m of MAPS) {
     m.id + " pubs acessíveis " + expectPubsAccess[m.id].join("/"));
   ok(shops.filter(p => p.access).every(p => nav.walkableAt(p.door[0], p.door[1])),
     m.id + " portas das lojas acessíveis andáveis");
+  const buildings = m.props.filter(p => p.t === "building");
+  ok(buildings.filter(p => p.access).length === expectBuildingsAccess[m.id][0] &&
+     buildings.length === expectBuildingsAccess[m.id][1],
+    m.id + " prédios/casas saqueáveis acessíveis " +
+    expectBuildingsAccess[m.id].join("/"));
+  ok(buildings.filter(p => p.access)
+      .every(p => nav.walkableAt(p.door[0], p.door[1])),
+    m.id + " portas dos prédios acessíveis andáveis por fora da pegada");
+  // pegada/base: nenhuma célula andável dentro do paralelogramo atrás da
+  // fachada de qualquer edifício (mesma geometria do build, profundidade 40)
+  const footWalk = [];
+  for (const prop of m.props) {
+    if (!["shop", "building", "pub", "weapon"].includes(prop.t) || !prop.base) continue;
+    const [x0, y0, x1, y1] = prop.base;
+    let p0, p1, vec;
+    if (prop.dir === 1) { p0 = [x0, y1 - 40]; p1 = [x1, y1]; vec = [40, -20]; }
+    else if (prop.dir === 7) { p0 = [x0, y1]; p1 = [x1, y1 - 40]; vec = [-40, -20]; }
+    else { p0 = [x0, y1]; p1 = [x1, y1]; vec = [0, -40]; }
+    const ex = p1[0] - p0[0], ey = p1[1] - p0[1];
+    const det = ex * vec[1] - ey * vec[0];
+    if (!det) continue;
+    const minx = Math.min(p0[0], p1[0], p0[0] + vec[0], p1[0] + vec[0]);
+    const maxx = Math.max(p0[0], p1[0], p0[0] + vec[0], p1[0] + vec[0]);
+    const miny = Math.min(p0[1], p1[1], p0[1] + vec[1], p1[1] + vec[1]);
+    const maxy = Math.max(p0[1], p1[1], p0[1] + vec[1], p1[1] + vec[1]);
+    for (let gy = Math.max(0, Math.floor(miny / 10)); gy <= Math.min(m.grid.h - 1, Math.floor(maxy / 10)); gy++)
+      for (let gx = Math.max(0, Math.floor(minx / 20)); gx <= Math.min(m.grid.w - 1, Math.floor(maxx / 20)); gx++) {
+        const cx = gx * 20 + 10 - p0[0], cy = gy * 10 + 5 - p0[1];
+        const a = (cx * vec[1] - cy * vec[0]) / det;
+        const b = (ex * cy - ey * cx) / det;
+        if (a >= 0 && a < 1 && b >= 0 && b < 1 && m.walk[gy][gx] === "1")
+          footWalk.push([gx, gy]);
+      }
+  }
+  ok(footWalk.length === 0,
+    m.id + " nenhuma célula andável dentro de pegada de edifício");
   // conectividade: caminho de cada spawn até à porta do pub mais próximo e a outro spawn
   const pathOk = m.spawns.every(s => {
     const near = pubs.slice().sort((a, b) =>
@@ -290,7 +328,7 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
   const g = SIM.createGame(map, { leaders: 1, cash: 0, police: true }, [
     { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
     { id: "p2", name: "B", team: "B", shirt: 8, emblem: 1 }]);
-  const shop = g.shops[1];
+  const shop = g.shops.find(s2 => s2.kind === "shop" && s2.access);
   shop.broken = true; shop.hp = 0;
   shop.loot = shop.totalLoot = 5000; // não esgota no meio do cenário
   const mine = g.units.filter(u => u.owner === "p1");
@@ -309,7 +347,7 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
   rr = SIM.applyCommand(g, "p2", { t: "attack", units: theirs.map(u => u.id), target: mine[0].id });
   ok(!rr.ok, "não dá para atacar quem está dentro da loja");
   rr = SIM.applyCommand(g, "p2", { t: "loot", units: theirs.map(u => u.id), shop: shop.idx });
-  ok(!rr.ok && /ocupada/.test(rr.error), "outro time não entra em loja ocupada (erro claro)");
+  ok(!rr.ok && /ocupad/.test(rr.error), "outro time não entra em loja ocupada (erro claro)");
   // ordem antiga de saque do rival espera fora, sem misturar
   theirs[0].x = shop.x + 20; theirs[0].y = shop.y + 8;
   theirs[0].order = { t: "loot", shop: shop.idx, slot: 0, run: false };
@@ -340,7 +378,7 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
   ok(rr.ok && theirs[0].insideShop === null && shop.occupant === null,
     "ordem de mover faz quem está dentro sair primeiro");
   // vitória não elimina quem está dentro
-  const shop2 = g.shops[2];
+  const shop2 = g.shops.filter(s2 => s2.kind === "shop" && s2.access)[1];
   shop2.broken = true; shop2.hp = 0;
   const survivor = mine[0];
   survivor.x = shop2.x; survivor.y = shop2.y + 4; survivor.path = []; survivor.order = null;
@@ -359,7 +397,7 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
   const g = SIM.createGame(map, { leaders: 1, cash: 0, police: false }, [
     { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
     { id: "p2", name: "CPU", team: "CPU", shirt: 8, emblem: 1, cpu: true }]);
-  const shop = g.shops[0];
+  const shop = g.shops.find(s2 => s2.kind === "shop" && s2.access);
   const cpu = g.units.filter(u => u.owner === "p2");
   const human = g.units.filter(u => u.owner === "p1");
   cpu.forEach((u, i) => { u.x = shop.x + i * 10 - 20; u.y = shop.y + 24; u.path = []; u.order = null; });
@@ -378,7 +416,7 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
   const g = SIM.createGame(map, { leaders: 1, cash: 1000, police: false }, [
     { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
     { id: "p2", name: "B", team: "B", shirt: 8, emblem: 1 }]);
-  const shop = g.shops[0];
+  const shop = g.shops.find(s2 => s2.kind === "shop" && s2.access);
   const mine = g.units.filter(u => u.owner === "p1").slice(0, 3);
   const theirs = g.units.filter(u => u.owner === "p2");
   mine.forEach((u, i) => { u.x = shop.x + i * 12 - 12; u.y = shop.y + 4;
@@ -396,7 +434,7 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
     "punho quebra a loja sem entrar nem pegar o dinheiro");
   rr = SIM.applyCommand(g, "p1",
     { t: "thrashShop", units: mine.map(u => u.id), shop: shop.idx });
-  ok(!rr.ok && /já quebrada/.test(rr.error),
+  ok(!rr.ok && /já quebrad/.test(rr.error),
     "punho em loja já quebrada recusa e manda assaltar");
   rr = SIM.applyCommand(g, "p1",
     { t: "loot", units: mine.map(u => u.id), shop: shop.idx });
@@ -414,54 +452,69 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
     { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
     { id: "p2", name: "B", team: "B", shirt: 8, emblem: 1 }]);
   const brick = g.bricks.find(b => b.id === 931);
-  const shop = g.shops[16];
+  const shop = g.shops.filter(s2 => s2.access)
+    .sort((a, b) => Math.hypot(a.x - brick.x, a.y - brick.y) -
+                    Math.hypot(b.x - brick.x, b.y - brick.y))[0];
   const mine = g.units.filter(u => u.owner === "p1").slice(0, 2);
   const theirs = g.units.filter(u => u.owner === "p2");
   theirs.forEach((u, i) => { u.x = shop.x + 1200; u.y = shop.y + 500 + i * 10;
     u.path = []; u.order = null; });
   mine.forEach((u, i) => { u.x = shop.x + 500 + i * 12; u.y = shop.y + 200;
-    u.path = []; u.order = null; });
+    u.path = []; u.order = null; u.bricks = 0; });
   let rr = SIM.applyCommand(g, "p1",
     { t: "brickShop", units: mine.map(u => u.id), shop: shop.idx });
-  ok(!rr.ok && /pilha de tijolos/.test(rr.error),
-    "tijolo longe de pilha é recusado com o motivo");
+  ok(!rr.ok && /pedra na mão/.test(rr.error),
+    "apedrejar sem pedra na mão é recusado com o motivo");
+  // coleta na pilha: 1 pedra por boneco (decisão de Diego)
   mine.forEach((u, i) => { u.x = brick.x + i * 12 - 6; u.y = brick.y + 4;
     u.path = []; u.order = null; });
-  const farShop = g.shops.find(s2 => s2.access &&
-    Math.hypot(s2.x - brick.x, s2.y - brick.y) > 700);
-  rr = SIM.applyCommand(g, "p1",
-    { t: "brickShop", units: mine.map(u => u.id), shop: farShop.idx });
-  ok(!rr.ok && /alcance/.test(rr.error),
-    "tijolo em loja fora do alcance da pilha é recusado");
+  step(g, 0.3);
+  ok(mine.every(u => u.bricks === 1) && SIM.BRICK_CAPACITY === 1,
+    "na área da pilha coleta 1 pedra por boneco");
   const hp0 = shop.hp, cash0 = g.players[0].cash, loot0 = shop.loot;
-  rr = SIM.applyCommand(g, "p1",
-    { t: "brickShop", units: mine.map(u => u.id), shop: shop.idx });
-  ok(rr.ok, "tijolo perto da pilha e loja ao alcance: ordem aceite");
-  let sawProjectile = false, sawEvent = false;
-  for (let t = 0; t < 30 && !shop.broken; t += 0.05) {
-    SIM.step(g, 0.05);
-    if (g.projectiles.some(pr => pr.type === "brick" &&
-        pr.targetShop === shop.idx)) sawProjectile = true;
-    if (g.events.some(e => e.t === "brickThrow" && e.shop === shop.idx))
-      sawEvent = true;
+  let sawProjectile = false, sawEvent = false, trips = 0;
+  while (!shop.broken && trips < 12) {
+    trips++;
+    rr = SIM.applyCommand(g, "p1",
+      { t: "brickShop", units: mine.map(u => u.id), shop: shop.idx });
+    if (!rr.ok) break;
+    for (let t = 0; t < 30 && mine.some(u => u.order); t += 0.05) {
+      SIM.step(g, 0.05);
+      if (g.projectiles.some(pr => pr.type === "brick" &&
+          pr.targetShop === shop.idx)) sawProjectile = true;
+      if (g.events.some(e => e.t === "brickThrow" && e.shop === shop.idx))
+        sawEvent = true;
+    }
+    step(g, 1);
+    if (shop.broken) break;
+    // jogou, acabou: sem pedra, nova ordem é recusada; volta à pilha
+    ok(mine.every(u => u.bricks === 0), "arremesso consome a pedra (viagem " + trips + ")");
+    rr = SIM.applyCommand(g, "p1",
+      { t: "brickShop", units: mine.map(u => u.id), shop: shop.idx });
+    ok(!rr.ok && /pedra na mão/.test(rr.error),
+      "sem pedra depois de jogar, apedrejar recusa até voltar à pilha");
+    mine.forEach((u, i) => { u.x = brick.x + i * 12 - 6; u.y = brick.y + 4;
+      u.path = []; u.order = null; });
+    step(g, 0.3);
   }
   ok(sawProjectile && sawEvent,
-    "tijolo voa como projétil com evento/som brick");
+    "pedra voa como projétil com evento/som brick");
   ok(shop.hp < hp0 && shop.broken && shop.loot === loot0 &&
      mine.every(u => u.insideShop === null) &&
      g.players[0].cash === cash0,
-    "tijolos danificam/quebram a loja sem entrar nem saquear (dano " +
-    SIM.BRICK_SHOP_DMG + " do registro Brick)");
+    "apedrejar quebra o prédio sem entrar nem saquear (dano " +
+    SIM.BRICK_SHOP_DMG + " do registro Brick, " + trips + " viagens à pilha)");
+  mine.forEach(u => { u.bricks = 1; });
   rr = SIM.applyCommand(g, "p1",
     { t: "brickShop", units: mine.map(u => u.id), shop: shop.idx });
-  ok(!rr.ok && /já quebrada/.test(rr.error),
-    "tijolo em loja quebrada recusa e manda assaltar");
+  ok(!rr.ok && /já quebrad/.test(rr.error),
+    "pedra em prédio quebrado recusa e manda assaltar");
   rr = SIM.applyCommand(g, "p1",
     { t: "loot", units: mine.map(u => u.id), shop: shop.idx });
-  ok(rr.ok, "depois dos tijolos, assaltar continua disponível");
-  step(g, 20);
+  ok(rr.ok, "depois das pedras, assaltar continua disponível");
+  step(g, 25);
   ok(mine.some(u => u.insideShop === shop.idx) || shop.loot < loot0,
-    "assalto depois dos tijolos entra/saqueia");
+    "assalto depois das pedras entra/saqueia");
 }
 {
   const g = SIM.createGame(map, { leaders: 1, cash: 0, police: false }, [
@@ -674,11 +727,12 @@ ok(cops.some((u, i) => Math.hypot(u.x - copStart[i][0], u.y - copStart[i][1]) > 
     "clicar dentro de prédio: boneco dá a volta e para fora da colisão (" +
     Math.round(t) + " s)");
   // loja sem acesso: ordem direta recusada, fora do saque no snapshot
-  const shopIdx = mp1.props.filter(p => p.t === "shop").findIndex(p => p.id === 3);
+  const shopIdx = mp1.props.filter(p => p.t === "shop" || p.t === "building")
+    .findIndex(p => p.id === 3);
   const noAccessShop = g.shops[shopIdx];
   ok(noAccessShop.access === false, "loja atrás do muro em ruína marcada sem acesso");
   r = SIM.applyCommand(g, "p1", { t: "loot", units: [runner.id], shop: shopIdx });
-  ok(!r.ok && /loja sem acesso/.test(r.error),
+  ok(!r.ok && /sem acesso/.test(r.error),
     "ordem direta de saquear loja sem acesso é recusada com aviso claro");
   const snap = SIM.snapshot(g);
   ok(snap.shops[shopIdx][6] === 0 && snap.shops[shopIdx][2] === 0 &&
@@ -1765,6 +1819,82 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   for (const kind of ["leader", "rat", "raver", "hool", "biker", "bulch", "supporter", "owner"])
     ok(REC.maskPixel(kind, 150, 150, 150, 0.35) || kind === "raver",
       "máscara do torso existe para " + kind);
+}
+
+/* ---------- prédio/casa genérico saqueável + pedra na mão (Diego) ---------- */
+{
+  const mp1 = MAPS.find(m => m.id === "mp1");
+  const g = SIM.createGame(mp1, { leaders: 1, cash: 0, police: false }, [
+    { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
+    { id: "p2", name: "B", team: "B", shirt: 8, emblem: 1 }]);
+  const mine = g.units.filter(u => u.owner === "p1");
+  const theirs = g.units.filter(u => u.owner === "p2");
+  theirs.forEach((u, i) => { u.x = mp1.spawns[1].x; u.y = mp1.spawns[1].y + i * 10; u.order = null; });
+  const home = g.shops.find(s2 => s2.kind === "home" && s2.access);
+  ok(!!home && home.label === "Casa" && home.armor === 0.5 && home.loot === 150,
+    "casa residencial saqueável (armour 0.5 do manual, loot €150 palpite)");
+  mine.forEach((u, i) => { u.x = home.x + i * 8 - 16; u.y = home.y + 6; u.path = []; u.order = null; });
+  let rr = SIM.applyCommand(g, "p1", { t: "loot", units: mine.map(u => u.id), shop: home.idx });
+  ok(rr.ok, "assaltar casa: ordem aceite");
+  step(g, 40);
+  ok(home.broken && home.loot === 0 && g.players[0].cash >= 145 &&
+     mine.every(u => u.insideShop === null),
+    "casa quebra, grupo desaparece dentro, saqueia e sai ao esgotar");
+  const noAcc = g.shops.find(s2 => s2.kind !== "shop" && !s2.access);
+  ok(!!noAcc, "existe prédio genérico sem acesso (cenário)");
+  for (const t of ["loot", "thrashShop", "brickShop"]) {
+    mine[0].bricks = 1;
+    rr = SIM.applyCommand(g, "p1", { t, units: [mine[0].id], shop: noAcc.idx });
+    ok(!rr.ok && /sem acesso/.test(rr.error),
+      "prédio sem acesso recusa " + t + " com aviso claro");
+  }
+  ok(g.pubs.every(p2 => !g.shops.includes(p2)) &&
+     g.weaponShops.every(w => w.isWeapon),
+    "pub e loja de armas mantêm função especial fora da lista de saque genérico");
+  // pedra no inimigo: à distância, consome; sem pedra volta ao corpo a corpo
+  const thrower = mine[0], victim = theirs[0];
+  thrower.x = victim.x - 150; thrower.y = victim.y; thrower.path = []; thrower.order = null;
+  thrower.bricks = 1; thrower.cool = 0;
+  const hpV = victim.hp;
+  rr = SIM.applyCommand(g, "p1", { t: "attack", units: [thrower.id], target: victim.id });
+  ok(rr.ok, "atacar inimigo com pedra na mão: ordem aceite");
+  step(g, 1.2);
+  ok(thrower.bricks === 0 && victim.hp < hpV,
+    "apedreja o inimigo à distância e consome a pedra");
+  const snap = SIM.snapshot(g);
+  ok(snap.units.find(u => u[0] === thrower.id)[20] === 0,
+    "snapshot expõe pedra na mão (índice 20) para o ícone sobre a cabeça");
+  // torre recarrega na própria pilha
+  const pile = g.bricks[0];
+  const guard = mine[1];
+  guard.x = pile.x + 10; guard.y = pile.y + 4; guard.path = []; guard.order = null;
+  guard.bricks = 0;
+  rr = SIM.applyCommand(g, "p1", { t: "turret", units: [guard.id], brick: pile.idx });
+  ok(rr.ok, "posicionar na torre: ordem aceite");
+  step(g, 4);
+  ok(guard.turret === pile.idx && guard.bricks === 1,
+    "na torre coleta/recarrega a pedra na própria pilha");
+  victim.x = guard.x + 120; victim.y = guard.y; victim.order = null; victim.hp = 100;
+  step(g, 3);
+  ok(victim.hp < 100, "torre de defesa apedreja inimigo no alcance sem sair do lugar");
+}
+{
+  // CPU pobre saqueia loja comercial, não prédio genérico; polícia idem
+  const mp2 = MAPS.find(m => m.id === "mp2");
+  const g = SIM.createGame(mp2, { leaders: 1, cash: 0, police: true }, [
+    { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
+    { id: "p2", name: "CPU", team: "CPU", shirt: 8, emblem: 1, cpu: true }]);
+  const cpu = g.units.filter(u => u.owner === "p2");
+  const home = g.shops.find(s2 => s2.kind !== "shop" && s2.access);
+  cpu.forEach((u, i) => { u.x = home.x + i * 10 - 20; u.y = home.y + 24; u.path = []; u.order = null; });
+  g.units.filter(u => u.owner === "p1").forEach((u, i) => {
+    u.x = mp2.spawns[0].x; u.y = mp2.spawns[0].y + i * 10; u.order = null; });
+  step(g, 20);
+  ok(!home.broken && cpu.every(u => u.insideShop !== home.idx),
+    "CPU pobre não quebra prédio genérico sem necessidade");
+  ok(g.units.filter(u => u.owner === "police")
+      .every(u => !u.order || u.order.t !== "thrash"),
+    "polícia não recebe ordem de quebrar prédio genérico");
 }
 
 console.log("\n" + pass + " passaram, " + fail + " falharam");

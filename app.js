@@ -96,6 +96,10 @@ const drunkImgs = [2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => {
   if (HAS_DATA) im.src = "data/hud/drunk-" + n + ".png";
   return im;
 });
+/* Símbolozinho da pedra na mão sobre a cabeça (Diego): desenho original
+   do manual (ibtbric.gif -> data/hud/icon-brick.png). */
+const brickIconImg = new Image();
+if (HAS_DATA) brickIconImg.src = "data/hud/icon-brick.png";
 const shirtPixels = new Array(24).fill(null);
 let recolorUnavailable = false; // leitura de pixels bloqueada (file://)
 function getShirtPixels(i) {
@@ -592,8 +596,9 @@ function mapMetaText(m) {
   const pubs = m.props.filter(p => p.t === "pub" && p.access !== false).length;
   const shops = m.props.filter(p => p.t === "shop" && p.access !== false).length;
   const weapons = m.props.filter(p => p.t === "weapon" && p.access !== false).length;
+  const buildings = m.props.filter(p => p.t === "building" && p.access !== false).length;
   return m.map_px[0] + "×" + m.map_px[1] + " · " + pubs + " pubs · " +
-    shops + " lojas · 🔫 " + weapons + " armas · " +
+    shops + " lojas · " + buildings + " prédios/casas · 🔫 " + weapons + " armas · " +
     playableBricks(m).length + " pilhas 🧱";
 }
 function buildMapGrid() {
@@ -1630,10 +1635,16 @@ function sendCommand(cmd) {
    mensagens/chat + FRAGS/#UNITS. Retratos ifup* originais. */
 const portraitSrc = kind => "data/hud/portrait-" + kind + ".png";
 const led4 = n => String(Math.max(0, Math.min(9999, Number(n) || 0))).padStart(4, "0");
+/* Prédio/casa/loja genérica saqueável (Diego): t="building" entra na mesma
+   lista de estado das lojas (snap.shops), na ordem dos props. */
+const isShopProp = p => p.t === "shop" || p.t === "building";
+const BUILDING_LABELS = { shop: "Loja", home: "Casa", misc: "Prédio",
+  pdept: "Delegacia", sex: "Bordel", dope: "Loja de dope", hotel: "Hotel" };
+const buildingLabel = p => BUILDING_LABELS[p && p.kind] || "Prédio";
 function propByIndex(type, idx) {
   let i = -1;
   for (const prop of (game.map ? game.map.props : [])) {
-    if (prop.t !== type) continue;
+    if (type === "shop" ? !isShopProp(prop) : prop.t !== type) continue;
     i++;
     if (i === idx) return prop;
   }
@@ -2245,13 +2256,13 @@ function renderRecruit(snap) {
     const shop = snap.shops[game.selShop];
     if (!shop) { box.innerHTML = ""; return; }
     if (shop[6] === 0) {
-      box.innerHTML = '<span class="status">Loja sem acesso (fachada sobreposta, ' +
+      box.innerHTML = '<span class="status">' + buildingLabel(propByIndex("shop", game.selShop)) + ' sem acesso (fachada sobreposta, ' +
         'sem piso plano à frente) — é só cenário, não dá para saquear.</span>';
       return;
     }
     const occupant = shop[3], inside = Number(shop[4]) || 0, loot = Number(shop[2]) || 0, total = Number(shop[5]) || 300;
     if (!shop[1]) {
-      box.innerHTML = '<span class="status"><b>LOJA</b> · Mercadorias: <b>€' + loot +
+      box.innerHTML = '<span class="status"><b>' + buildingLabel(propByIndex("shop", game.selShop)).toUpperCase() + '</b> · Mercadorias: <b>€' + loot +
         '</b> · Estado: <b>intacta</b> (vida ' + (Number(shop[0]) || 0) +
         ") — direito abre o radial; Ctrl+direito assalta direto " +
         "(jogar tijolo / assaltar € / quebrar sem assaltar).</span>";
@@ -2262,13 +2273,13 @@ function renderRecruit(snap) {
       return;
     }
     const who = occupant ? game.players.find(p => p.id === occupant) : null;
-    let html = '<span class="status"><b>LOJA</b> · Mercadorias: <b>€' + loot +
+    let html = '<span class="status"><b>' + buildingLabel(propByIndex("shop", game.selShop)).toUpperCase() + '</b> · Mercadorias: <b>€' + loot +
       '</b> de €' + total + ' · Estado: <b>quebrada</b> · ' +
       (who ? 'Saqueando lá dentro: <b class="lootWho"></b> · ' + inside + " unidade(s)."
         : "ninguém dentro — botão direito para entrar e assaltar.") +
       "</span>";
     if (occupant === myId && inside > 0) {
-      html += '<button data-leave-shop="1">Sair da loja</button>' +
+      html += '<button data-leave-shop="1">Sair</button>' +
         '<button data-select-inside="1">Selecionar quem está dentro</button>';
     }
     box.innerHTML = html;
@@ -2343,13 +2354,14 @@ function viewUnits() {
     const beer = Math.max(0, Math.min(1, Number(u[18]) || 0));
     const loyalty = u[19] === undefined ? SIM.LOYALTY_START
       : Math.max(0, Math.min(100, Number(u[19]) || 0));
+    const bricks = Math.max(0, Number(u[20]) || 0); // pedra na mão (0/1)
     const inside = insideShop !== null || insideWeapon !== null ||
       insideLootWeapon !== null || insidePub !== null;
     return { id: u[0], owner: u[1], kind: u[2],
              x: inside ? u[3] : x, y: inside ? u[4] : y,
              hp: u[5], state: u[6], dir: u[7], fr: u[8], run: !!u[9], group: u[10],
              dead: u[6] === "dead", insideShop, insideWeapon, insideLootWeapon,
-             insidePub, beer, loyalty, turret, weapon, ammo };
+             insidePub, beer, loyalty, turret, weapon, ammo, bricks };
   });
 }
 function viewProjectiles() {
@@ -2581,7 +2593,7 @@ function draw() {
       const occupant = snap && snap.bricks ? snap.bricks[i] : null;
       if (game.hoverBrick !== i && !occupant && !selectedPiles.has(i) &&
           !(game.debugOpen && game.debugLayers.bricks)) return;
-      const bx = b.x - cam.x, by = b.y - cam.y, r = b.r || 56;
+      const bx = b.x - cam.x, by = b.y - cam.y, r = 96; // área de limite/coleta da pedra
       if (bx < -r || bx > W + r || by < -r || by > H + r) return;
       const shirt = occupant ? shirtOf(occupant) : null;
       ctx.save();
@@ -2595,8 +2607,8 @@ function draw() {
       ctx.setLineDash([]);
       ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
       ctx.fillStyle = "rgba(0,0,0,.55)";
-      const label = occupant ? "🧱 torre" : "🧱 torre de tijolos";
-      ctx.fillRect(bx - 42, by - r / 2 - 20, 84, 15);
+      const label = occupant ? "🧱 torre · pedra aqui" : "🧱 pegue a pedra aqui";
+      ctx.fillRect(bx - 62, by - r / 2 - 20, 124, 15);
       ctx.fillStyle = "#fff"; ctx.fillText(label, bx, by - r / 2 - 9);
       ctx.restore();
     });
@@ -2606,11 +2618,11 @@ function draw() {
   let pubIdx = -1, shopIdx = -1, weaponIdx = -1;
   for (const p of map.props) {
     if (p.t === "pub") pubIdx++;
-    if (p.t === "shop") shopIdx++;
+    if (isShopProp(p)) shopIdx++;
     if (p.t === "weapon") weaponIdx++;
     if (p.bb[2] < cam.x || p.bb[0] > cam.x + W || p.bb[3] < cam.y || p.bb[1] > cam.y + H) continue;
     items.push({ y: p.ay, prop: p, pub: p.t === "pub" ? pubIdx : -1,
-      shop: p.t === "shop" ? shopIdx : -1,
+      shop: isShopProp(p) ? shopIdx : -1,
       weapon: p.t === "weapon" ? weaponIdx : -1 });
   }
   for (const u of units) {
@@ -2742,11 +2754,20 @@ function draw() {
         ctx.fillStyle = "#ff8a8a";
         ctx.fillText("🔫 dono", sx, sy - 43);
       }
-      if (!u.dead && u.turret !== null) {
-        ctx.font = "13px sans-serif"; ctx.textAlign = "center";
+      if (!u.dead && (u.bricks || 0) > 0) {
+        // símbolozinho da pedra na mão sobre a cabeça (Diego): desenho
+        // original do manual; some ao arremessar, volta ao coletar
+        const bob = Math.sin(performance.now() / 300 + u.id) * 1.2;
         ctx.fillStyle = "rgba(0,0,0,.55)";
-        ctx.beginPath(); ctx.ellipse(sx + 11, sy - 31, 9, 8, 0, 0, Math.PI * 2); ctx.fill();
-        ctx.fillText("🧱", sx + 11, sy - 27);
+        ctx.beginPath(); ctx.ellipse(sx + 11, sy - 42 + bob, 9, 8, 0, 0, Math.PI * 2); ctx.fill();
+        if (brickIconImg.complete && brickIconImg.naturalWidth) {
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(brickIconImg, sx + 11 - 7, sy - 42 + bob - 7, 14, 14);
+          ctx.imageSmoothingEnabled = true;
+        } else {
+          ctx.font = "12px sans-serif"; ctx.textAlign = "center";
+          ctx.fillText("🧱", sx + 11, sy - 38 + bob);
+        }
       }
       if (!u.dead && u.weapon > 0) {
         ctx.fillStyle = "#ffd76a";
@@ -2801,9 +2822,9 @@ function draw() {
   if (game.showCollision || game.debugOpen) {
     ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
     for (const p of map.props) {
-      if ((p.t !== "shop" && p.t !== "pub" && p.t !== "weapon") || !p.base) continue;
+      if ((!isShopProp(p) && p.t !== "pub" && p.t !== "weapon") || !p.base) continue;
       if (game.debugOpen && !game.showCollision) {
-        if (p.t === "shop" && !game.debugLayers.shops) continue;
+        if (isShopProp(p) && !game.debugLayers.shops) continue;
         if (p.t === "pub" && !game.debugLayers.bars) continue;
         if (p.t === "weapon" && !game.debugLayers.weapons) continue;
         if (p.access !== false) {
@@ -2834,7 +2855,8 @@ function draw() {
       ctx.fillStyle = "rgba(0,0,0,.65)";
       ctx.fillRect((bx0 + bx1) / 2 - 42, by0 - 18, 84, 15);
       ctx.fillStyle = "#ff9df0";
-      ctx.fillText((p.t === "pub" ? "pub" : p.t === "weapon" ? "armas" : "loja") + " sem acesso",
+      ctx.fillText((p.t === "pub" ? "pub" : p.t === "weapon" ? "armas"
+        : buildingLabel(p).toLowerCase()) + " sem acesso",
         (bx0 + bx1) / 2, by0 - 7);
     }
   }
@@ -3050,12 +3072,12 @@ function pubShopAt(wx, wy) {
     if (!p.base || wx < p.base[0] || wx > p.base[2] ||
         wy < p.base[1] || wy > p.base[3]) {
       if (p.t === "pub") pubIdx++;
-      if (p.t === "shop") shopIdx++;
+      if (isShopProp(p)) shopIdx++;
       if (p.t === "weapon") weaponIdx++;
       continue;
     }
     if (p.t === "pub") { pubIdx++; foundPub = pubIdx; pubAccess = p.access !== false; }
-    if (p.t === "shop") { shopIdx++; foundShop = shopIdx; shopAccess = p.access !== false; }
+    if (isShopProp(p)) { shopIdx++; foundShop = shopIdx; shopAccess = p.access !== false; }
     if (p.t === "weapon") { weaponIdx++; foundWeapon = weaponIdx; weaponAccess = p.access !== false; }
   }
   return { pub: foundPub, shop: foundShop, weapon: foundWeapon,
@@ -3072,23 +3094,17 @@ const RADIAL_CENTERS = {
   brick: [-38, -33], loot: [0, 0], thrash: [-33, 32],
 };
 function brickRadialState(shopIdx, unitIds, weapon) {
-  const prop = propByIndex(weapon ? "weapon" : "shop", shopIdx);
+  // Pedra na mão (Diego): só apedreja quem coletou a pedra na pilha/torre
+  // (1 por boneco; jogou, acabou). Sem pedra, botão desabilitado.
   const selected = viewUnits().filter(u =>
     unitIds.includes(u.id) && u.owner === myId && !u.dead &&
     u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null && u.insidePub === null);
-  const bricks = playableBricks(game.map);
-  const nearPile = selected.some(u => bricks.some(b =>
-    SIM.dist2(u.x, u.y, b.x, b.y) <= SIM.BRICK_PILE_NEAR || u.turret !== null));
-  if (!nearPile)
+  if (!selected.length)
+    return { enabled: false, reason: "Selecione uma unidade" };
+  if (!selected.some(u => (u.bricks || 0) > 0))
     return { enabled: false,
-      reason: "Jogar tijolo só perto de uma pilha de tijolos" };
-  const pileInRange = prop && bricks.some(b =>
-    SIM.dist2(b.x, b.y, prop.door[0], prop.door[1]) <=
-      SIM.TURRET_RANGE + SIM.BRICK_PILE_NEAR);
-  if (!pileInRange)
-    return { enabled: false,
-      reason: "Loja fora do alcance dos tijolos a partir da pilha" };
-  return { enabled: true, reason: "Jogar tijolo na loja" };
+      reason: "Sem pedra na mão — pegue uma na pilha/torre de tijolos" };
+  return { enabled: true, reason: "Jogar pedra (consome a pedra na mão)" };
 }
 function openShopRadial(shopIdx, unitIds, run, sx, sy, weapon) {
   const menu = $("radialMenu");

@@ -14,7 +14,7 @@ sys.path.insert(0, os.path.join(ROOT, 'build'))
 import x13
 import hgt as hgtmod
 from levelparse import parse_logix_objects
-from build_mp import parse_slots, km_data, walk_components
+from build_mp import parse_slots, km_data, walk_components, footprint_cells
 from PIL import Image
 
 fails = []
@@ -63,6 +63,12 @@ expected_weapons = {'mp1': 4, 'mp2': 1, 'mp3': 5, 'mp4': 5,
 expected_weapons_access = {'mp1': (4, 4), 'mp2': (1, 1), 'mp3': (5, 5),
                            'mp4': (5, 5), 'mp5': (4, 4), 'mp6': (4, 4),
                            'mp7': (3, 4)}
+# prédios/casas genéricos saqueáveis (Diego, 18 dez 2026): todo sprite de
+# edifício (casa/prédio/delegacia/bordel/dope/hotel) com o mesmo critério
+# de fachada; acessíveis/total auditados no build
+expected_buildings_access = {'mp1': (26, 50), 'mp2': (13, 30), 'mp3': (30, 43),
+                             'mp4': (35, 42), 'mp5': (6, 6), 'mp6': (73, 74),
+                             'mp7': (31, 45)}
 resfiles = x13.load(os.path.join(GAME, 'resource.x13'))
 hg = {n[:-4].lower(): hgtmod.parse_hgt(b)
       for n, b in resfiles.items() if n.lower().endswith('.hgt')}
@@ -81,23 +87,41 @@ for m in maps:
           f"{m['id']} spawns = slots Player1/2/3/4 do original")
     check(m['police']['orig'] == [slots[3]['x'], slots[3]['y']],
           f"{m['id']} spawn da polícia = slot Police do original")
-    gw, gh, walk, _ = km_data(files['Logix'])
+    gw, gh, km_walk, _water, terrain = km_data(files['Logix'])
+    # pegada/base dos edifícios (Diego): nenhuma célula andável dentro do
+    # paralelogramo atrás da fachada de prédio/loja/casa/pub/armas
+    foot = set()
+    for prop in m['props']:
+        if prop['t'] in ('shop', 'building', 'pub', 'weapon') and prop.get('base'):
+            foot |= footprint_cells(prop['base'], prop.get('dir'), gw, gh)
+    walk = [''.join('0' if (x, y) in foot else km_walk[y][x]
+                    for x in range(gw)) for y in range(gh)]
     walk_n = sum(r.count('1') for r in walk)
     check([gw, gh] == [m['grid']['w'], m['grid']['h']] and walk == m['walk'],
-          f"{m['id']} máscara de colisão KM (terreno+setor+sem ocupante) "
-          f"idêntica à do Logix ({walk_n} células, "
-          f"{walk_n / (gw * gh):.0%} do mapa)")
+          f"{m['id']} máscara KM menos pegada dos edifícios idêntica à gerada "
+          f"({walk_n} células, {walk_n / (gw * gh):.0%} do mapa; "
+          f"pegada {len(foot)} células)")
+    check(all(walk[y][x] == '0' for x, y in foot),
+          f"{m['id']} nenhuma célula andável dentro de pegada de edifício")
+    check(terrain['base_walkable'] == 0 and terrain['water_walkable'] == 0,
+          f"{m['id']} base cinza-esverdeada (bit32, {terrain['base_cells']} células) "
+          f"e rio (byte2=3, {terrain['water_cells']} células) sem célula andável; "
+          f"pontes byte2=64: {terrain['bridge_cells']}")
+    mm = next(x for x in manifest['maps'] if x['id'] == m['id'])
+    check(mm['terrain'] == terrain and mm['footprint_walkable'] == 0,
+          f"{m['id']} manifest registra terreno/pegada auditados")
     comps = walk_components(walk, gw, gh)
-    check(comps == [walk_n],
-          f"{m['id']} máscara com um único componente conexo {comps}")
+    check(comps and comps[0] >= walk_n - 20,
+          f"{m['id']} componente principal viável {comps} (ilhas mínimas fora das rotas)")
     check(all(walk[s['y'] // 10][s['x'] // 20] == '1' for s in m['spawns'] + [m['police']]),
           f"{m['id']} spawns andáveis (ajustes: {[s['adj'] for s in m['spawns']]})")
     pubs = [p for p in m['props'] if p['t'] == 'pub']
     shops = [p for p in m['props'] if p['t'] == 'shop']
+    buildings = [p for p in m['props'] if p['t'] == 'building']
     weapons = [p for p in m['props'] if p['t'] == 'weapon']
     check(len(pubs) >= 4 and len(shops) >= 5, f"{m['id']} pubs={len(pubs)} lojas={len(shops)}")
     check(all(0 <= p['door'][0] < px[0] and 0 <= p['door'][1] < px[1]
-              for p in pubs + shops + weapons),
+              for p in pubs + shops + buildings + weapons),
           f"{m['id']} portas dentro do mapa")
     shops_acc = sum(1 for p in shops if p.get('access'))
     pubs_acc = sum(1 for p in pubs if p.get('access'))
@@ -111,13 +135,17 @@ for m in maps:
           len(weapons) == expected_weapons[m['id']],
           f"{m['id']} lojas de armas acessíveis {weapons_acc}/{len(weapons)} "
           f"(HLTWeaponShop do original)")
+    buildings_acc = sum(1 for p in buildings if p.get('access'))
+    check((buildings_acc, len(buildings)) == expected_buildings_access[m['id']],
+          f"{m['id']} prédios/casas saqueáveis acessíveis "
+          f"{buildings_acc}/{len(buildings)} (resto cenário sem acesso)")
     check(all(walk[p['door'][1] // 10][p['door'][0] // 20] == '1'
-              for p in pubs + shops + weapons if p.get('access')),
+              for p in pubs + shops + buildings + weapons if p.get('access')),
           f"{m['id']} portas acessíveis em célula andável da máscara nova")
     check(all(p.get('access_seg', 0) >= 32
-              for p in pubs + shops + weapons if p.get('access')) and
+              for p in pubs + shops + buildings + weapons if p.get('access')) and
           all(p.get('access_seg', 99) < 32
-              for p in pubs + shops + weapons if not p.get('access')),
+              for p in pubs + shops + buildings + weapons if not p.get('access')),
           f"{m['id']} segmento livre de fachada separa acessível (>=32px) de sem acesso")
     table = hgtmod.logix_resource_table(files['Logix'])
     rdefs = hgtmod.resource_defs(files['ResourceSet'])
@@ -205,9 +233,13 @@ check({m['id']: (m.get('shops_accessible'), m.get('shops'))
        for m in manifest['maps']} == expected_weapons_access,
       'manifest registra acessíveis por mapa (328/347 lojas, 37/38 pubs, '
       '26/27 lojas de armas)')
-check(all(m.get('walk_components') == [m.get('walk_cells')]
+check(all(m.get('walk_components') and
+          m['walk_components'][0] >= m.get('walk_cells', 0) - 20 and
+          m.get('footprint_walkable') == 0 and
+          m.get('terrain', {}).get('base_walkable') == 0 and
+          m.get('terrain', {}).get('water_walkable') == 0
           for m in manifest['maps']),
-      'manifest registra máscara de colisão com componente único nos 7 mapas')
+      'manifest: rotas viáveis, pegada/base cinza/rio sem célula andável nos 7 mapas')
 # Menu no layout original: assets gerados dos arquivos de menu do jogo,
 # exatamente 5 funções em português e nenhum controle removido pelo Diego.
 menu = manifest.get('menu') or {}

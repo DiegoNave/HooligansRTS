@@ -189,7 +189,24 @@ def km_data(logix):
                             for x in range(w)) for y in range(h)]
             water = [(x, y) for y in range(h) for x in range(w)
                      if cells[(y * w + x) * 4 + 2] == 3]
-            return w, h, walk, water
+            # Auditoria de terreno (Diego, 18 dez 2026): o losango
+            # cinza-esverdeado onde vão os sprites de loja/prédio é o
+            # terreno com o bit 32 do byte2 (32/33/48/49/96/112...);
+            # a água/rio é o byte2 == 3. Nenhum dos dois é andável
+            # (só 0/1/2/64 andam; 64 é ponte/passagem) — contamos para
+            # o manifest/verify provarem bloqueio total nos 7 mapas.
+            terrain = dict(
+                base_cells=sum(1 for i in range(w * h)
+                               if cells[i * 4 + 2] & 32),
+                base_walkable=sum(1 for y in range(h) for x in range(w)
+                                  if cells[(y * w + x) * 4 + 2] & 32
+                                  and walk[y][x] == '1'),
+                water_cells=len(water),
+                water_walkable=sum(1 for x, y in water
+                                   if walk[y][x] == '1'),
+                bridge_cells=sum(1 for i in range(w * h)
+                                 if cells[i * 4 + 2] == 64))
+            return w, h, walk, water, terrain
     raise SystemExit('HLKnowledgeMap não encontrado')
 
 
@@ -284,15 +301,91 @@ def state_names(name):
     return [m.group(1) + c + m.group(2) for c in 'ABCD'] if m else None
 
 
-def classify(o):
-    """Tipo jogável: pub, shop (só Shop*), weapon (HLTWeaponShop) ou prop."""
+# Prédios saqueáveis (Diego, 18 dez 2026): tudo que usa sprite de
+# edifício — prédio, loja e casa — é saqueável (quebrar/assaltar/
+# tijolo), respeitando o acesso pela fachada. Classes do Logix:
+# HLTBuilding é Shop* (comercial) ou Home* (residencial, manual:
+# armour 0.6/0.5); HLTSexShop/HLTDopeHouse/HLTSuitHangout são
+# prédios especiais sem mecânica própria ainda (saque genérico);
+# HLThing Misc*/PDept* com sprite de edifício (palácio, escritório,
+# bombeiros, templo, igreja, obra, delegacia) idem. Pub e loja de
+# armas mantêm a função especial. Árvore/muro/grade/container/
+# veículo/estátua não são edifício: continuam cenário/colisão.
+_MISC_BUILDING_WORDS = ('palace', 'office-building', 'firefighters',
+                        'italy-bild', 'italy_temple', 'church',
+                        'undercontruction', 'construction-addon',
+                        'classicpillars')
+
+
+def building_kind(o):
+    """Subtipo de edifício ou None se não for sprite de prédio."""
+    res = str(o.get('res', ''))
+    low = res.lower()
     if o['cls'] == 'HLTPub':
         return 'pub'
     if o['cls'] == 'HLTWeaponShop':
         return 'weapon'
-    if o['cls'] == 'HLTBuilding' and str(o.get('res', '')).lower().startswith('shop'):
-        return 'shop'
-    return 'prop'
+    if o['cls'] == 'HLTBuilding':
+        return 'shop' if low.startswith('shop') else 'home'
+    if o['cls'] == 'HLTDopeHouse':
+        return 'dope'
+    if o['cls'] == 'HLTSexShop':
+        return 'sex'
+    if o['cls'] == 'HLTSuitHangout':
+        return 'hotel'
+    if res.startswith('PDept'):
+        return 'pdept'
+    if res.startswith('Misc') and any(k in low
+                                      for k in _MISC_BUILDING_WORDS):
+        return 'misc'
+    return None
+
+
+def classify(o):
+    """Tipo jogável: pub, weapon, shop (comercial), building (casa/
+    prédio genérico saqueável) ou prop (cenário)."""
+    kind = building_kind(o)
+    if kind in ('pub', 'weapon', 'shop'):
+        return kind
+    return 'building' if kind else 'prop'
+
+
+# Pegada do edifício (Diego, 18 dez 2026): nenhum sprite de
+# prédio/loja/casa é atravessável e a base cinza onde ele fica
+# posicionado também é colisão. A pegada é o paralelogramo
+# isométrico atrás da aresta inferior da fachada (a mesma aresta do
+# access_metrics): profundidade de 40 px (2 células) para trás —
+# ajuste nosso declarado, guiado pela auditoria: com 40 px as
+# rotas/spawns dos 7 mapas continuam viáveis e a porta fica fora,
+# alcançável pela frente. As células da pegada saem da máscara
+# andável mesmo quando o setor KM deixava passar por dentro.
+FOOTPRINT_DEPTH = 40
+
+
+def footprint_cells(base, direction, gw, gh):
+    """Células (gx, gy) da pegada do edifício a partir da base."""
+    x0, y0, x1, y1 = base
+    if direction == 1:
+        p0, p1, vec = (x0, y1 - 40), (x1, y1), (FOOTPRINT_DEPTH, -FOOTPRINT_DEPTH // 2)
+    elif direction == 7:
+        p0, p1, vec = (x0, y1), (x1, y1 - 40), (-FOOTPRINT_DEPTH, -FOOTPRINT_DEPTH // 2)
+    else:
+        p0, p1, vec = (x0, y1), (x1, y1), (0, -FOOTPRINT_DEPTH)
+    v1 = (p1[0] - p0[0], p1[1] - p0[1])
+    det = v1[0] * vec[1] - v1[1] * vec[0]
+    if not det:
+        return set()
+    xs = [p0[0], p1[0], p0[0] + vec[0], p1[0] + vec[0]]
+    ys = [p0[1], p1[1], p0[1] + vec[1], p1[1] + vec[1]]
+    cells = set()
+    for gy in range(max(0, min(ys) // 10), min(gh, max(ys) // 10 + 1)):
+        for gx in range(max(0, min(xs) // 20), min(gw, max(xs) // 20 + 1)):
+            px, py = gx * 20 + 10, gy * 10 + 5
+            u = ((px - p0[0]) * vec[1] - (py - p0[1]) * vec[0]) / det
+            w = (v1[0] * (py - p0[1]) - v1[1] * (px - p0[0])) / det
+            if 0 <= u < 1 and 0 <= w < 1:
+                cells.add((gx, gy))
+    return cells
 
 
 # Acesso de loja/pub (pedido do Diego, 18 dez 2026): furtável/dominável só
@@ -761,7 +854,7 @@ def main():
     for num, path in mp_files:
         files = x13.load(path)
         title, tint, slots = parse_slots(files['Level'])
-        gw, gh, walk, water = km_data(files['Logix'])
+        gw, gh, walk, water, terrain = km_data(files['Logix'])
         ground, (tw, th, ntiles) = stitch(files['Map'], files)
         map_px = [tw * 40, th * 40]
         assert (gw * 20, gh * 10) == tuple(map_px), (title, gw, gh, map_px)
@@ -784,6 +877,28 @@ def main():
                                     for im, lx, _ in o['_lay']),
                                 max(o['_ay'] + ly + im.size[1]
                                     for im, _, ly in o['_lay'])]
+
+        # pegada dos edifícios fora da máscara andável (ver
+        # footprint_cells): bloqueia antes do acesso/portas/spawns,
+        # para a face de saque ser medida com piso livre de verdade
+        # e a porta nascer fora da pegada, alcançável pela frente.
+        footprint = set()
+        for o in objs:
+            if 'gfx' not in o or not building_kind(o) or not o.get('_lay'):
+                continue
+            im, lx, ly = o['_lay'][0]
+            base = [o['_ax'] + lx, o['_ay'] + ly,
+                    o['_ax'] + lx + im.size[0], o['_ay'] + ly + im.size[1]]
+            footprint |= footprint_cells(base, o.get('dir', 0), gw, gh)
+        walk_grid = [list(row) for row in walk]
+        footprint_blocked = 0
+        for gx, gy in footprint:
+            if walk_grid[gy][gx] == '1':
+                walk_grid[gy][gx] = '0'
+                footprint_blocked += 1
+        walk = [''.join(row) for row in walk_grid]
+        footprint_walkable = sum(1 for gx, gy in footprint
+                                 if walk[gy][gx] == '1')
 
         # fundo: água KM por baixo dos tiles transparentes (como no v3) + tiles + objetos baixos
         canvas = Image.new('RGBA', tuple(map_px), (25, 25, 25, 255))
@@ -841,14 +956,16 @@ def main():
             t = classify(o)
             inside = x1 > 0 and y1 > 0 and x0 < map_px[0] and y0 < map_px[1]
             if not inside:
-                if t in ('pub', 'shop', 'weapon'):
+                if t in ('pub', 'shop', 'weapon', 'building'):
                     excluded.append(dict(cls=o['cls'], res=o.get('res'), gx=o['gx'], gy=o['gy'],
                                          motivo='bbox totalmente fora do mapa'))
                 continue
             e = dict(id=o.get('id'), t=t, ax=ax, ay=ay, res=o.get('res'),
                      L=[[atlas.add(im), lx, ly] for im, lx, ly in lay],
                      bb=[x0, y0, x1, y1])
-            if t in ('pub', 'shop', 'weapon'):
+            if building_kind(o):
+                e['kind'] = building_kind(o)
+            if t in ('pub', 'shop', 'weapon', 'building'):
                 e['dir'] = o.get('dir', 0)
                 if o.get('name'):
                     e['name'] = o['name']
@@ -915,6 +1032,7 @@ def main():
         pubs = [p for p in props if p['t'] == 'pub']
         shops = [p for p in props if p['t'] == 'shop']
         weapons = [p for p in props if p['t'] == 'weapon']
+        buildings = [p for p in props if p['t'] == 'building']
         maps.append(dict(
             id=f'mp{num}', num=num, file=os.path.basename(path), title=title, tint=tint,
             map_px=map_px, grid=dict(w=gw, h=gh), walk=walk,
@@ -931,6 +1049,13 @@ def main():
             shops_accessible=sum(1 for p in shops if p.get('access')),
             weapons=len(weapons),
             weapons_accessible=sum(1 for p in weapons if p.get('access')),
+            buildings=len(buildings),
+            buildings_accessible=sum(1 for p in buildings
+                                     if p.get('access')),
+            footprint_cells=len(footprint),
+            footprint_blocked=footprint_blocked,
+            footprint_walkable=footprint_walkable,
+            terrain=terrain,
             bricks=len(bricks),
             bricks_playable=sum(1 for b in bricks if b['playable']),
             spawns=[[s['x'], s['y']] for s in spawns],
@@ -944,6 +1069,8 @@ def main():
             f"pubs {sum(1 for p in pubs if p.get('access'))}/{len(pubs)} acessíveis "
             f"lojas {sum(1 for p in shops if p.get('access'))}/{len(shops)} acessíveis "
             f"armas {sum(1 for p in weapons if p.get('access'))}/{len(weapons)} acessíveis "
+            f"prédios {sum(1 for p in buildings if p.get('access'))}/{len(buildings)} acessíveis "
+            f"pegada {len(footprint)} células ({footprint_blocked} bloqueadas) "
             f"tijolos {len(bricks)} "
             f"(jogáveis {sum(1 for b in bricks if b['playable'])}) "
             f"excluídos {len(excluded)}")

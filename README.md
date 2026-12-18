@@ -59,8 +59,11 @@ O que já funciona:
   Logix (slider €50/passo €50, 1/4 ao caixa do pub, 1 supporter a cada
   €100 acumulados, Beer sem curar vida; resistência até −35% é palpite
   rotulado). Embriagado mostra o emoticon DRUNK original
-  (`drunkicn0002-0010`, fumacinha amarelo/branco); lojas saqueáveis (o grupo entra
-  e desaparece dentro); menus menores (radial mais 10% menor); menu
+  (`drunkicn0002-0010`, fumacinha amarelo/branco); **todo prédio/casa/loja saqueável** (o grupo entra
+  e desaparece dentro; 214/290 prédios genéricos acessíveis além das
+  lojas, armour/loot por tipo com palpite declarado); **pedra na mão**:
+  1 por boneco, coletada na pilha/torre (área de limite visível, ícone
+  original sobre a cabeça), apedreja prédio e inimigo consumindo a pedra; menus menores (radial mais 10% menor); menu
   radial só com os desenhos originais, sem textos sobre o mapa, no
   clique com o botão direito na loja (jogar tijolo, assaltar, quebrar
   sem assaltar) e Ctrl+direito assaltando direto, com o menu de
@@ -82,7 +85,8 @@ O que já funciona:
   de camiseta vermelha defende com espingarda (dano 100, Gun nível 1;
   armour 0.9 do manual) — derrubando ele, o saque libera e dá upgrade
   grátis, como nas dicas do manual.
-- Colisões do mapa (prédios, muros, grades, containers e rio bloqueiam) e
+- Colisões do mapa (prédios e sua base/pegada cinza, muros, grades,
+  containers e rio bloqueiam; só pontes atravessam) e
   depurador com ferramenta de linha de colisão (botão **🛠 Depurador** no
   HUD, **F2** ou **Ctrl+Shift+D**), para editar colisões jogando.
 - SFX originais pontuais, sem música de fundo; pan posicional suave

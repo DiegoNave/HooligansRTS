@@ -70,6 +70,22 @@
    inocentes (€10-55) no original; sem inocentes no MP, o loot fixo é
    palpite — weaponshop maior pelo risco (manual: "a lot of money"). */
   const SHOP_HP = 100, SHOP_LOOT = 300, SHOP_HIT = 10, SHOP_ARMOR = 0.6;
+  /* Prédios genéricos saqueáveis (Diego, 18 dez 2026: todo sprite
+     de edifício — prédio, loja e casa). Armour do manual:
+     residencial 0.5, comercial 0.6, dope 0.9; genérico/misc usa o
+     default 0.5 do config decifrado. Loot fixo é palpite declarado
+     (caixa original é dinâmico): casa rende menos que loja
+     (manual), dope/hotel mais pelo risco/valor. */
+  const BUILDING_STATS = {
+    shop:  { label: "Loja",        armor: 0.6, loot: 300 },
+    home:  { label: "Casa",        armor: 0.5, loot: 150 },
+    misc:  { label: "Prédio",      armor: 0.5, loot: 200 },
+    pdept: { label: "Delegacia",   armor: 0.5, loot: 200 },
+    sex:   { label: "Bordel",      armor: 0.5, loot: 300 },
+    dope:  { label: "Loja de dope", armor: 0.9, loot: 600 },
+    hotel: { label: "Hotel",       armor: 0.5, loot: 400 },
+  };
+  const buildingStats = kind => BUILDING_STATS[kind] || BUILDING_STATS.misc;
   const LOOT_TICK_S = 0.9, LOOT_PER_TICK = 18; // dentro da loja: 20/s por saqueador — palpite
   const POLICE_COUNT = 6;       // palpite (contagem original nos MP desconhecida)
   // Brickturret do manual: posicionar numa pilha de tijolos e defender a
@@ -85,6 +101,12 @@
   // (ou loja fora do alcance a partir dela), o comando é recusado.
   const BRICK_SHOP_DMG = 18;
   const BRICK_PILE_NEAR = 96;   // px iso: área de slots em volta da pilha
+  /* Tijolo na mão (Diego, 18 dez 2026): só arremessa quem coletou
+     tijolo numa pilha/torre; cada arremesso consome 1. Capacidade
+     5 é palpite declarado (mesmo valor do single-player). Na torre
+     a pilha repõe na hora; perto da pilha coleta até encher. */
+  const BRICK_CAPACITY = 1;
+  const BRICK_COLLECT_RADIUS = 96; // px iso em volta da pilha
   /* Loja de armas (HLTWeaponShop): arma de cada tipo, dano de saúde e
      preço dos 3 níveis decifrados do manual + HLWeapon no Logix.dll
      (consciência não é modelada no MP, só a coluna de saúde).
@@ -291,7 +313,8 @@
       return best || [gx, gy];
     }
     function los(ax, ay, bx, by) {
-      const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 3);
+      // amostragem fina: não cortar o canto da pegada/base do prédio
+      const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d);
       for (let i = 1; i < n; i++) if (!walkableAt(ax + (bx - ax) * i / n, ay + (by - ay) * i / n)) return false;
       return true;
     }
@@ -333,7 +356,10 @@
           // A suavização por LOS é que impede cortar parede.
           const ni = ny * gw + nx;
           if (closed[ni]) continue;
-          const ng = g[cur] + Math.hypot(dx * CW, dy * CH);
+          // diagonal espremida entre duas ortogonais bloqueadas (canto de
+          // pegada de prédio) só se não houver volta: penalidade alta
+          const squeezed = dx && dy && !cellOK(cx + dx, cy) && !cellOK(cx, cy + dy);
+          const ng = g[cur] + Math.hypot(dx * CW, dy * CH) + (squeezed ? 60 : 0);
           if (ng < g[ni]) { g[ni] = ng; from[ni] = cur; f[ni] = ng + hh(ni); heap.push(ni); up(heap.length - 1); }
         }
       }
@@ -383,13 +409,24 @@
         owner: null, capBy: null, cap: 0, recruitAt: 0,
         money: 1, supporterBeer: 0, beerAmount: BEER_DEFAULT,
       })),
-      shops: map.props.filter(p => p.t === "shop").map((p, i) => ({
-        idx: i, propId: p.id, x: p.door[0], y: p.door[1], ax: p.ax, ay: p.ay,
-        access: p.access !== false,
-        isWeapon: false,
-        hp: SHOP_HP, maxHp: SHOP_HP, armor: SHOP_ARMOR, broken: false, loot: SHOP_LOOT, totalLoot: SHOP_LOOT,
-        occupant: null, // time com gente dentro saqueando (null = livre)
-      })),
+      // lojas comerciais + prédios genéricos (casa/prédio/dope/
+      // bordel/hotel/delegacia): todos saqueáveis do mesmo jeito,
+      // com armour/loot por tipo (BUILDING_STATS). Pub e loja de
+      // armas ficam fora daqui, com a função especial deles.
+      shops: map.props.filter(p => p.t === "shop" || p.t === "building")
+        .map((p, i) => {
+          const kind = p.kind || (p.t === "shop" ? "shop" : "misc");
+          const bs = buildingStats(kind);
+          return {
+            idx: i, propId: p.id, x: p.door[0], y: p.door[1],
+            ax: p.ax, ay: p.ay, kind, label: bs.label,
+            access: p.access !== false,
+            isWeapon: false,
+            hp: SHOP_HP, maxHp: SHOP_HP, armor: bs.armor,
+            broken: false, loot: bs.loot, totalLoot: bs.loot,
+            occupant: null, // time com gente dentro saqueando
+          };
+        }),
       // lojas de armas originais (HLTWeaponShop): serviço neutro, vários
       // times podem estar dentro ao mesmo tempo comprando
       weaponShops: map.props.filter(p => p.t === "weapon").map((p, i) => ({
@@ -426,7 +463,7 @@
         cool: 0, repath: 0, group: group || 0, home: [x, y],
         insideShop: null, insideWeapon: null, insideLootWeapon: null,
         insidePub: null, beer: 0, loyalty: LOYALTY_START,
-        lootT: 0, turret: null,
+        lootT: 0, turret: null, bricks: 0, // tijolos na mão (coleta na pilha)
         throwT: 0, holdT: 0, weapon: 0, ammo: 0, // nível 0–3 + munição
       };
       st.units.push(u);
@@ -721,12 +758,12 @@
   }
   /* Posições em volta de uma pilha de onde dá para arremessar na loja:
      dentro da área da pilha, andável, no alcance e com linha de visão. */
-  function brickShopSlots(st, brick, shop, count) {
+  function brickShopSlots(st, anchor, shop, count) {
     const candidates = [];
     for (let dx = -96; dx <= 96; dx += 14)
       for (let dy = -48; dy <= 48; dy += 7) {
-        const x = brick.x + dx, y = brick.y + dy;
-        if (dist2(x, y, brick.x, brick.y) > BRICK_PILE_NEAR) continue;
+        const x = anchor.x + dx, y = anchor.y + dy;
+        if (dist2(x, y, anchor.x, anchor.y) > BRICK_PILE_NEAR) continue;
         if (dist2(x, y, shop.x, shop.y) > TURRET_RANGE) continue;
         const c = st.nav.snap(x, y);
         const sx = c[0] * CW + CW / 2, sy = c[1] * CH + CH / 2;
@@ -746,33 +783,39 @@
     return slots;
   }
   function brickShopPlan(st, units, shop) {
-    // cada unidade precisa estar perto de uma pilha (manual) e a loja
-    // precisa estar ao alcance de arremesso a partir dessa pilha
-    const near = units.map(u => {
-      const brick = st.bricks
-        .filter(b => dist2(u.x, u.y, b.x, b.y) <= BRICK_PILE_NEAR ||
-                     u.turret === b.idx)
-        .sort((a, b) => dist2(u.x, u.y, a.x, a.y) - dist2(u.x, u.y, b.x, b.y))[0];
-      return { u, brick: brick || null };
-    });
-    const withPile = near.filter(x => x.brick);
-    if (!withPile.length)
-      return { error: "jogar tijolo só perto de uma pilha de tijolos — posicione a seleção numa pilha primeiro" };
-    const byBrick = new Map();
-    for (const x of withPile) {
-      if (!byBrick.has(x.brick.idx)) byBrick.set(x.brick.idx, { brick: x.brick, units: [] });
-      byBrick.get(x.brick.idx).units.push(x.u);
-    }
+    // só arremessa quem tem tijolo na mão (coletado numa pilha/
+    // torre); o prédio precisa estar ao alcance a partir de onde a
+    // unidade consegue se posicionar com visão da fachada
+    const withBricks = units.filter(u => (u.bricks || 0) > 0);
+    if (!withBricks.length)
+      return { error: "sem pedra na mão — pegue uma na pilha/torre de tijolos primeiro" };
     const plan = [];
-    for (const { brick, units: group } of byBrick.values()) {
-      const slots = brickShopSlots(st, brick, shop, group.length);
-      group.forEach((u, i) => {
-        if (slots.length) plan.push({ u, brick, slot: slots[Math.min(i, slots.length - 1)] });
-      });
+    for (const u of withBricks) {
+      if (dist2(u.x, u.y, shop.x, shop.y) <= TURRET_RANGE &&
+          st.nav.sight(u.x, u.y, shop.x, shop.y)) {
+        plan.push({ u, slot: [u.x, u.y] });
+        continue;
+      }
+      const slots = brickShopSlots(st, shop, shop, 1);
+      if (slots.length) plan.push({ u, slot: slots[0] });
     }
     if (!plan.length)
-      return { error: "loja fora do alcance dos tijolos a partir desta pilha" };
+      return { error: "prédio fora do alcance dos tijolos / sem linha de visão para a fachada" };
     return { plan };
+  }
+  /* Coleta de tijolos: perto de uma pilha (ou em torre nela) a
+     unidade enche a mão até a capacidade. Evento só quando coleta
+     de verdade, para o cliente mostrar/feedback. */
+  function collectBricks(st, u) {
+    if (u.dead || isInside(u) || (u.bricks || 0) >= BRICK_CAPACITY)
+      return false;
+    const near = u.turret !== null || st.bricks.some(b =>
+      dist2(u.x, u.y, b.x, b.y) <= BRICK_COLLECT_RADIUS);
+    if (!near) return false;
+    u.bricks = BRICK_CAPACITY;
+    st.events.push({ t: "collectBricks", x: u.x, y: u.y, by: u.owner,
+      kind: u.kind, unit: u.id, bricks: u.bricks });
+    return true;
   }
 
   /* ---------------- comandos (validados no host) ---------------- */
@@ -1039,28 +1082,30 @@
       // menu radial da loja: assaltar € (loot, padrão), quebrar sem
       // assaltar (punho) e jogar tijolo (só perto de pilha)
       const shop = shopOf(st, cmd);
-      if (!shop) return { ok: false, error: "loja inválida" };
+      if (!shop) return { ok: false, error: "prédio inválido" };
+      const shopLabel = cmd.weapon ? "loja de armas"
+        : (shop.label || "loja").toLowerCase();
       if (!shop.access)
-        return { ok: false, error: (cmd.weapon ? "loja de armas" : "loja") + " sem acesso (fachada sobreposta, sem piso plano à frente) — não dá para saquear" };
-      if (shop.loot <= 0) return { ok: false, error: "loja esgotada" };
+        return { ok: false, error: shopLabel + " sem acesso (fachada sobreposta, sem piso plano à frente) — não dá para saquear" };
+      if (shop.loot <= 0) return { ok: false, error: shopLabel + " esgotado(a)" };
       if (shop.occupant && shop.occupant !== playerId)
-        return { ok: false, error: "loja ocupada por outro time saqueando — espere eles saírem" };
+        return { ok: false, error: shopLabel + " ocupado(a) por outro time saqueando — espere eles saírem" };
       if (cmd.t === "brickShop") {
         if (shop.broken)
-          return { ok: false, error: "loja já quebrada — assalte (€) para pegar o dinheiro" };
+          return { ok: false, error: shopLabel + " já quebrado(a) — assalte (€) para pegar o dinheiro" };
         const planned = brickShopPlan(st, units, shop);
         if (planned.error) return { ok: false, error: planned.error };
         exitsForOrder();
-        for (const { u, brick, slot } of planned.plan) {
+        for (const { u, slot } of planned.plan) {
           u.turret = null;
-          u.order = { t: "brickShop", shop: shop.idx, weapon: !!cmd.weapon, brick: brick.idx,
+          u.order = { t: "brickShop", shop: shop.idx, weapon: !!cmd.weapon,
                       x: slot[0], y: slot[1], run: !!cmd.run };
           u.path = []; u.repath = 0;
         }
         return { ok: true };
       }
       if (cmd.t === "thrashShop" && shop.broken)
-        return { ok: false, error: "loja já quebrada — assalte (€) para pegar o dinheiro" };
+        return { ok: false, error: shopLabel + " já quebrado(a) — assalte (€) para pegar o dinheiro" };
       exitsForOrder();
       const orderT = cmd.t === "loot" ? "loot" : "thrash";
       units.forEach((u, k) => { u.turret = null; u.order = { t: orderT, shop: shop.idx, weapon: !!cmd.weapon, slot: k, run: !!cmd.run }; u.path = []; u.repath = 0; });
@@ -1224,7 +1269,10 @@
     }
     // sem dinheiro e com loja livre por perto: quebra, entra e saqueia
     if (player.cash < 150) {
-      const shops = st.shops.filter(sh => sh.access && sh.loot > 0 &&
+      // CPU saqueia loja comercial quando pobre; prédio genérico
+      // (casa/prédio) ela não quebra sem necessidade (regra nossa)
+      const shops = st.shops.filter(sh => sh.kind === "shop" &&
+          sh.access && sh.loot > 0 &&
           (!sh.occupant || sh.occupant === player.id))
         .sort((a, b) => dist2(cx, cy, a.x, a.y) - dist2(cx, cy, b.x, b.y));
       const alreadyLooting = mine.some(u => u.order && u.order.t === "loot");
@@ -1256,6 +1304,7 @@
   /* ---------------- passo da simulação ---------------- */
   function stepUnit(st, u, dt) {
     if (u.dead) { u.state = "dead"; return; }
+    collectBricks(st, u); // perto de pilha/torre: enche a mão
     u.cool = Math.max(0, u.cool - dt);
     u.throwT = Math.max(0, (u.throwT || 0) - dt);
     u.holdT = Math.max(0, (u.holdT || 0) - dt);
@@ -1351,6 +1400,28 @@
        alcance+visão; senão aproxima e bate corpo a corpo. */
     function engage(target, run) {
       const d = dist2(u.x, u.y, target.x, target.y);
+      // pedra na mão (Diego): apedreja o inimigo à distância e consome a
+      // pedra; sem pedra (ou colado no alvo) volta ao corpo a corpo
+      if (!rangedWeapon(u) && (u.bricks || 0) > 0 && d > ATK_RANGE &&
+          d <= TURRET_RANGE && st.nav.sight(u.x, u.y, target.x, target.y)) {
+        u.path = []; u.run = false; u.state = "fight";
+        u.dir = dirOf(target.x - u.x, target.y - u.y);
+        if (u.cool <= 0) {
+          u.bricks -= 1;
+          u.cool = TURRET_COOL; u.throwT = 0.35; u.fr += 1;
+          st.projectiles.push({
+            id: st.nextProjectileId++, type: "brick", owner: u.owner,
+            kind: u.kind, from: u.id, target: target.id,
+            sx: u.x, sy: u.y - 34, x: u.x, y: u.y - 34, h: 0,
+            tx: target.x, ty: target.y - 26, t: 0, dur: TURRET_FLIGHT,
+            dmg: TURRET_DMG, radius: 0,
+          });
+          st.events.push({ t: "brickThrow", x: u.x, y: u.y, by: u.owner,
+            kind: u.kind, unit: u.id, target: target.id, bricks: u.bricks,
+            victim: target.owner, victimKind: target.kind });
+        }
+        return;
+      }
       if (rangedWeapon(u) && d <= WEAPON_RANGE &&
           st.nav.sight(u.x, u.y, target.x, target.y)) {
         u.path = []; u.run = false;
@@ -1475,8 +1546,9 @@
         if (rangedWeapon(u) &&
             dist2(u.x, u.y, target.x, target.y) <= WEAPON_RANGE) {
           fireRanged(target);
-        } else if (u.cool <= 0 &&
+        } else if (u.cool <= 0 && (u.bricks || 0) > 0 &&
                    dist2(u.x, u.y, target.x, target.y) <= TURRET_RANGE) {
+          u.bricks -= 1; // consome; a pilha da torre repõe no próximo passo
           u.cool = TURRET_COOL;
           u.throwT = 0.35; u.fr += 1;
           st.projectiles.push({
@@ -1589,9 +1661,9 @@
       engage(target, o.run);
     } else if (o.t === "brickShop") {
       const shop = o.weapon ? st.weaponShops[o.shop] : st.shops[o.shop];
-      const brick = st.bricks[o.brick];
-      if (!shop || !shop.access || shop.broken || shop.loot <= 0 || !brick) {
-        u.order = null; u.state = "idle"; return;
+      if (!shop || !shop.access || shop.broken || shop.loot <= 0 ||
+          (u.bricks || 0) <= 0) {
+        u.order = null; u.state = "idle"; return; // sem pedra na mão: para
       }
       if (dist2(u.x, u.y, o.x, o.y) > 24) { goTo(o.x, o.y, o.run); return; }
       u.path = []; u.run = false;
@@ -1602,17 +1674,19 @@
         u.state = "idle"; return; // sem alcance/visão a partir da pilha: espera
       }
       if (u.cool <= 0) {
+        u.bricks -= 1; // cada arremesso consome 1 tijolo da mão
         u.cool = TURRET_COOL;
         u.throwT = 0.35; u.fr += 1;
         st.projectiles.push({
           id: st.nextProjectileId++, type: "brick", owner: u.owner,
           kind: u.kind, from: u.id, target: null, targetShop: shop.idx,
+          targetWeapon: !!o.weapon,
           sx: u.x, sy: u.y - 34, x: u.x, y: u.y - 34, h: 0,
           tx: shop.x, ty: shop.y - 26, t: 0, dur: TURRET_FLIGHT,
           dmg: BRICK_SHOP_DMG, radius: 0,
         });
         st.events.push({ t: "brickThrow", x: u.x, y: u.y, by: u.owner,
-          kind: u.kind, brick: brick.idx, unit: u.id, shop: shop.idx });
+          kind: u.kind, unit: u.id, shop: shop.idx, bricks: u.bricks });
       }
     } else if (o.t === "loot" || o.t === "thrash") {
       const shop = o.weapon ? st.weaponShops[o.shop] : st.shops[o.shop];
@@ -1899,6 +1973,7 @@
         u.insidePub === null || u.insidePub === undefined ? -1 : u.insidePub,
         Math.round((u.beer || 0) * 100) / 100,
         Math.round(u.loyalty ?? LOYALTY_START),
+        u.bricks || 0,
       ]),
       bricks: st.bricks.map(b => turretOccupant(st, b.idx)),
       projectiles: st.projectiles.map(pr => [
@@ -1935,7 +2010,8 @@
     beerDamageMult, ATK_RANGE,
     SPEED_PX, MOVE_SPEED_MULT, RUN_MULT, SHOP_LOOT, LOOT_TICK_S, LOOT_PER_TICK,
     TURRET_RADIUS, TURRET_RANGE, TURRET_COOL, TURRET_DMG, TURRET_FLIGHT,
-    BRICK_SHOP_DMG, BRICK_PILE_NEAR,
+    BRICK_SHOP_DMG, BRICK_PILE_NEAR, BRICK_CAPACITY, BRICK_COLLECT_RADIUS,
+    BUILDING_STATS,
     WEAPONS, AMMO_COST, WEAPON_RANGE, GUN_COOL, EXP_COOL, EXP_RADIUS_PX,
     OWNER_SHOT_DMG, OWNER_COOL, WEAPON_SHOP_HP, WEAPON_SHOP_LOOT, SHOP_HP, SHOP_ARMOR, WEAPON_SHOP_ARMOR, SHOP_HIT,
     PROTECT_RADIUS, PROTECT_REACT_S, CHANT_RADIUS, CHANT_LOYALTY_RATE, LOYALTY_START,
