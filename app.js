@@ -257,7 +257,7 @@ $("inTeam").addEventListener("change", syncProfile);
 const PROFILE_STORAGE_KEY = "hooligans_mp_profile_v1";
 const OPTIONS_STORAGE_KEY = "hooligans_mp_options_v1";
 let menuPanel = "briga";
-let menuOptions = { collision: false, debugger: false, netMode: "lan" };
+let menuOptions = { collision: false, debugger: false, netMode: "lan", layout: "auto" };
 try {
   const savedOptions = typeof localStorage !== "undefined" &&
     JSON.parse(localStorage.getItem(OPTIONS_STORAGE_KEY) || "null");
@@ -265,6 +265,8 @@ try {
     menuOptions.collision = !!savedOptions.collision;
     menuOptions.debugger = !!savedOptions.debugger;
     menuOptions.netMode = NET.normalizeNetMode(savedOptions.netMode);
+    if (["auto", "horizontal", "vertical"].includes(savedOptions.layout))
+      menuOptions.layout = savedOptions.layout;
   }
 } catch (e) { /* opções corrompidas: usa o padrão */ }
 function saveMenuOptions() {
@@ -437,6 +439,25 @@ function renderStory() {
 }
 renderStory();
 
+/* Dois modelos de layout próprios: horizontal (desktop/paisagem) e
+   vertical (smartphone 9:16 em pé). Automático troca pela proporção da
+   janela; Opções pode forçar um dos dois (persistido). O modelo ativo
+   vai em body[data-layout] e o CSS de cada modelo é separado. */
+function applyLayout(winW, winH) {
+  const w = winW !== undefined ? winW
+    : (typeof window !== "undefined" && window.innerWidth) || 1280;
+  const h = winH !== undefined ? winH
+    : (typeof window !== "undefined" && window.innerHeight) || 720;
+  const mode = menuOptions.layout === "horizontal" ||
+               menuOptions.layout === "vertical"
+    ? menuOptions.layout
+    : (h > w || w <= 560 ? "vertical" : "horizontal");
+  if (typeof document !== "undefined" && document.body && document.body.dataset)
+    document.body.dataset.layout = mode;
+  return mode;
+}
+applyLayout();
+
 /* Opções: som (SFX liga/desliga + volume persistido, tecla M continua,
    sem música de fundo) e toggles reais de entrada na partida. */
 function renderOptions() {
@@ -446,6 +467,7 @@ function renderOptions() {
   $("optVolumeValue").textContent = pct + "%";
   $("optCollision").checked = !!menuOptions.collision;
   $("optDebugger").checked = !!menuOptions.debugger;
+  $("optLayout").value = menuOptions.layout;
 }
 $("optVolume").addEventListener("input", () => {
   unlockAudio();
@@ -455,6 +477,17 @@ $("optVolume").addEventListener("input", () => {
     "Volume dos SFX: " + Math.round(sfx.volume * 100) + "% (salvo).";
 });
 $("optVolume").addEventListener("change", () => { if (!sfx.muted) sfx.uiClick(); });
+$("optLayout").addEventListener("change", () => {
+  const v = $("optLayout").value;
+  menuOptions.layout = ["auto", "horizontal", "vertical"].includes(v) ? v : "auto";
+  saveMenuOptions();
+  const mode = applyLayout();
+  if (game.on) resizeCanvas();
+  $("optionsStatus").textContent = "Layout: " +
+    (menuOptions.layout === "auto"
+      ? "automático (agora " + mode + ", troca com a orientação)."
+      : menuOptions.layout + " forçado (salvo).");
+});
 $("optCollision").addEventListener("change", () => {
   menuOptions.collision = !!$("optCollision").checked;
   saveMenuOptions();
@@ -914,7 +947,7 @@ const game = {
   snapPrev: null, snap: null, snapPrevAt: 0, snapAt: 0,
   sel: new Set(), selPub: null, selShop: null, selWeapon: null, pubPopup: null,
   drag: null, keys: new Set(), mouse: { x: 0, y: 0, in: false },
-  hoverBrick: null, showCollision: false,
+  hoverBrick: null, hoverPub: null, showCollision: false,
   debugOpen: false, debugTool: "home", debugWidth: 1,
   debugLayers: { shops: true, bars: true, bricks: true, weapons: true },
   debugLines: [], debugWalk: null, debugDraft: null, debugUndo: [],
@@ -962,7 +995,7 @@ function enterGame(map, players, debugLines) {
   game.selPub = game.selShop = game.selWeapon = null; game.overShown = false;
   closePubPopup(false);
   game.feed = []; game.markers = []; game.drag = null; game.keys.clear();
-  game.hoverBrick = null; game.acc = 0;
+  game.hoverBrick = null; game.hoverPub = null; game.acc = 0;
   game.hudCollapsed = false; game.leadersCollapsed = false;
   game.radial = null; game.pendingRight = null; game.touchHold = null;
   game.hudSig = ""; game.leaderSig = "";
@@ -1022,7 +1055,7 @@ function clearGameScreen() {
   game.sel.clear(); game.selPub = game.selShop = game.selWeapon = null;
   closePubPopup(false);
   game.drag = null; game.keys.clear(); game.mouse.in = false;
-  game.hoverBrick = null; game.feed = []; game.markers = [];
+  game.hoverBrick = null; game.hoverPub = null; game.feed = []; game.markers = [];
   game.radial = null; game.pendingRight = null; game.touchHold = null;
   game.hudSig = ""; game.leaderSig = "";
   game.debugOpen = false; game.debugTool = "home"; game.debugDraft = null;
@@ -1364,9 +1397,10 @@ function pushSnap(snap) {
 function sendCommand(cmd) {
   if (host && mode !== "client") {
     const r = host.hostCommand(cmd);
-    if (!r.ok) { feed(r.error); return; }
+    if (!r.ok) { feed(r.error); return r; }
   } else if (client) client.command(cmd);
   commandVoice(cmd);
+  return { ok: true };
 }
 
 /* HUD dentro do jogo (layout original): líderes no canto superior
@@ -1538,7 +1572,7 @@ function closePubPopup(refocus) {
   const pop = $("pubPopup");
   if (pop) pop.hidden = true;
   const body = $("pubPopupBody");
-  if (body) body.innerHTML = "";
+  if (body) { body.innerHTML = ""; body._pubSig = null; }
   if (wasOpen && refocus !== false && game.on) cv.focus();
 }
 $("btnPubPopupClose").onclick = () => { sfx.uiClick(); closePubPopup(); };
@@ -1578,7 +1612,8 @@ function renderPubPanel(box, snap, idx, visualW) {
       ? " · captura " + Math.round(Number(pub[2]) * 100) + "%" : "") +
     "<br>Seu caixa: <b>€" + cash + "</b>" +
     "<br>Suas unidades na porta: <b>" + nearMine.length + "</b></div>" +
-    '<div class="row"><button data-select-all-pub="1">SELECIONAR TODOS</button></div>';
+    '<div class="row"><button data-select-all-pub="1">SELECIONAR TODOS</button></div>' +
+    '<div class="pubFeedback" role="status"></div>';
   if (!pub || pub[3] === 0) {
     html += '<span class="status">Pub sem acesso (fachada sobreposta) — ' +
       "é só cenário, não dá para dominar nem recrutar.</span>";
@@ -1600,6 +1635,32 @@ function renderPubPanel(box, snap, idx, visualW) {
         .join("") + "</div>";
   }
   html += '</div><div class="pubVisual"><span>AAAH... VAMOS TOMAR UMA CERVEJA?</span></div></div>';
+  /* DOM estável: o popup atualiza a cada snapshot (20x/s); reconstruir
+     o innerHTML trocava os botões entre o mousedown e o mouseup e o
+     clique nunca completava (botões mortos). Com a mesma estrutura,
+     só textos/disabled mudam — os botões são os mesmos elementos. */
+  const sig = [idx, pub && pub[0], pub && pub[3], disputed, state].join("|");
+  box._nearMine = nearMine;
+  box.dataset.cash = cash;
+  if (box._pubSig === sig && box.querySelector("[data-select-all-pub]")) {
+    const facts = box.querySelector(".pubFacts");
+    if (facts) facts.innerHTML =
+      "Renda: <b>€300/min</b> para o dono<br>Estado: <b>" + state + "</b>" +
+      (capturing && Number(pub[2]) > 0
+        ? " · captura " + Math.round(Number(pub[2]) * 100) + "%" : "") +
+      "<br>Seu caixa: <b>€" + cash + "</b>" +
+      "<br>Suas unidades na porta: <b>" + nearMine.length + "</b>";
+    const nameEl = box.querySelector(".pubName");
+    if (nameEl) nameEl.textContent = owner
+      ? "“" + owner.team + "”"
+      : capturing ? "“disputado por " + capturing.team + "”" : "“pub livre”";
+    box.querySelectorAll("[data-recruit]").forEach(b => {
+      const t = SIM.TYPES[b.dataset.recruit];
+      if (t) b.disabled = cash < t.price;
+    });
+    return;
+  }
+  box._pubSig = sig;
   const scroll = box.scrollTop || 0;
   box.innerHTML = html;
   box.scrollTop = scroll; // atualização ao vivo sem pular a rolagem
@@ -1619,18 +1680,29 @@ function renderPubPanel(box, snap, idx, visualW) {
       Math.round(-prop.bb[0] * scaleX) + "px " +
       Math.round(-prop.bb[1] * scaleX) + "px";
   }
+  const feedback = text => {
+    box._pubFeedback = text;
+    const el = box.querySelector(".pubFeedback");
+    if (el) el.textContent = text;
+  };
   const selectAll = box.querySelector("[data-select-all-pub]");
   if (selectAll) selectAll.onclick = () => {
-    const chosen = nearMine.length ? nearMine
+    const near = box._nearMine || [];
+    const chosen = near.length ? near
       : viewUnits().filter(u => u.owner === myId && !u.dead);
     game.sel = new Set(chosen.map(u => u.id));
     updateSelInfo(viewUnits());
     selectVoice(chosen);
+    feedback(chosen.length + " unidade(s) selecionada(s).");
     if (game.snap) updateHud(game.snap);
   };
   box.querySelectorAll("[data-recruit]").forEach(b => b.onclick = () => {
     sfx.uiClick();
-    sendCommand({ t: "recruit", pub: idx, kind: b.dataset.recruit });
+    const t = SIM.TYPES[b.dataset.recruit];
+    const r = sendCommand({ t: "recruit", pub: idx, kind: b.dataset.recruit });
+    feedback(r && r.ok === false
+      ? "Não deu para recrutar: " + r.error
+      : "Recrutando " + (t ? t.name : b.dataset.recruit) + "…");
   });
 }
 /* popup ao vivo: dinheiro/renda/recrutamento atualizam a cada snapshot;
@@ -1923,6 +1995,7 @@ function drawPubFloatLabel(idx, p, pub, now) {
   const ownerId = pub && pub[0];
   if (!ownerId || pub[3] === 0) return; // neutro ou sem acesso: sem texto
   if (game.pubPopup === idx) return; // menu já aberto neste pub
+  if (game.hoverPub !== idx) return; // só no hover do mouse sobre o bar
   if (game.debugOpen || game.showCollision) return; // não poluir a edição
   const mine = ownerId === myId;
   let text = "Clique para abrir";
@@ -1950,6 +2023,24 @@ function drawPubFloatLabel(idx, p, pub, now) {
   ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
   ctx.fillStyle = mine ? "#ffd76a" : "#fff";
   ctx.fillText(text, cx, cy + 4.5);
+  if (mine) {
+    /* seta animada apontando para baixo, para a porta/emblema do bar:
+       mostra onde clicar para abrir o menu */
+    const doorX = p.door ? p.door[0] - cam.x : cx;
+    const doorY = p.door ? p.door[1] - cam.y : cy + 60;
+    const tipX = cx + Math.max(-46, Math.min(46, doorX - cx));
+    const bounce = Math.abs(Math.sin(now / 280 + idx * 1.7)) * 5;
+    const tipY = Math.min(doorY - 16, cy + h / 2 + 26) + bounce;
+    const topY = cy + h / 2 + 3 + bounce;
+    ctx.strokeStyle = "#ffb25e"; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.moveTo(cx, topY); ctx.lineTo(tipX, tipY - 9); ctx.stroke();
+    ctx.fillStyle = "#ffb25e";
+    ctx.beginPath();
+    ctx.moveTo(tipX, tipY);
+    ctx.lineTo(tipX - 7, tipY - 11);
+    ctx.lineTo(tipX + 7, tipY - 11);
+    ctx.closePath(); ctx.fill();
+  }
   ctx.restore();
 }
 
@@ -2345,9 +2436,12 @@ requestAnimationFrame(loop);
 /* janela mudou de tamanho/rotação: vista acompanha na hora, sem perder
    câmera (centro mantido), seleção nem estado da partida */
 if (typeof window !== "undefined" && window.addEventListener) {
-  window.addEventListener("resize", () => { if (game.on) resizeCanvas(); });
-  window.addEventListener("orientationchange",
-    () => { if (game.on) resizeCanvas(); });
+  window.addEventListener("resize", () => {
+    applyLayout(); if (game.on) resizeCanvas();
+  });
+  window.addEventListener("orientationchange", () => {
+    applyLayout(); if (game.on) resizeCanvas();
+  });
 }
 if (typeof ResizeObserver !== "undefined") {
   const stageEl = $("stage");
@@ -2366,13 +2460,32 @@ cv.addEventListener("mousemove", e => {
   const p = canvasPos(e);
   game.mouse = { x: p.x, y: p.y, in: true };
   game.hoverBrick = game.on ? brickAt(p.x + game.cam.x, p.y + game.cam.y) : null;
+  game.hoverPub = game.on ? pubHoverAt(p.x + game.cam.x, p.y + game.cam.y) : null;
   if (game.radial) radialHoverAt(p.x, p.y);
   if (game.drag) {
     game.drag.x1 = p.x; game.drag.y1 = p.y;
     if (Math.hypot(p.x - game.drag.x0, p.y - game.drag.y0) > 6) game.drag.moved = true;
   }
 });
-cv.addEventListener("mouseleave", () => { game.mouse.in = false; game.hoverBrick = null; });
+cv.addEventListener("mouseleave", () => {
+  game.mouse.in = false; game.hoverBrick = null; game.hoverPub = null;
+});
+/* pub sob o mouse: área do gráfico do prédio (bb) ou da porta — é o
+   "botão" sobre o qual o texto flutuante + seta aparecem no hover */
+function pubHoverAt(wx, wy) {
+  if (!game.map) return null;
+  let idx = -1, found = null;
+  for (const p of game.map.props) {
+    if (p.t !== "pub") continue;
+    idx++;
+    const bb = p.bb || p.base;
+    if (bb && wx >= bb[0] && wx <= bb[2] && wy >= bb[1] && wy <= bb[3])
+      found = idx;
+    else if (p.door && Math.hypot(p.door[0] - wx, (p.door[1] - wy) * 2) <= 34)
+      found = idx;
+  }
+  return found;
+}
 function brickAt(wx, wy) {
   if (!game.map || !game.map.bricks) return null;
   let best = null, bd = 1e18;

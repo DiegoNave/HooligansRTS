@@ -138,6 +138,7 @@ globalThis.document = {
     : sel === ".sfxToggle" ? [document.getElementById("btnSfx"),
                                document.getElementById("btnSfxGame")] : []),
   activeElement: el("body"),
+  body: el("body"),
   execCommand: () => true,
 };
 globalThis.window = globalThis;
@@ -181,7 +182,7 @@ const code = ["data/maps.js", "data/sprites.js", "data/shirts.js",
   " get menuPanel() { return menuPanel; }, get menuOptions() { return menuOptions; }," +
   " get myShirt() { return myShirt; }, setMenuPanel, profile," +
   " updateHud, toggleHud, renderRecruit, openShopRadial, closeShopRadial," +
-  " chooseRadial, brickRadialState, renderNetMode, setNetMode, resizeCanvas, canvasPos," +
+  " chooseRadial, brickRadialState, renderNetMode, setNetMode, resizeCanvas, canvasPos, applyLayout," +
   " get view() { return { W, H, viewDpr }; } };";
 eval(code);
 const app = globalThis.__app;
@@ -412,10 +413,19 @@ ok(!!capturingEmblem && capturingEmblem.globalAlpha > 0.6 && capturingEmblem.glo
   const rival = app.game.players.find(p => p.id === "p2");
   const rivalTeam = rival.team;
   app.game.snap.pubs[0] = ["p1", null, 0, 1];
+  app.game.hoverPub = null;
+  drawCalls.length = 0;
+  app.draw();
+  ok(!drawCalls.some(c => c.k === "fillText" && c.args[0] === "Clique para abrir") &&
+     !drawCalls.some(c => c.k === "fill" && c.fillStyle === "#ffb25e"),
+    "sem hover, texto flutuante e seta não aparecem");
+  app.game.hoverPub = 0;
   drawCalls.length = 0;
   app.draw();
   ok(drawCalls.some(c => c.k === "fillText" && c.args[0] === "Clique para abrir"),
     "pub próprio capturado mostra texto flutuante Clique para abrir");
+  ok(drawCalls.some(c => c.k === "fill" && c.fillStyle === "#ffb25e"),
+    "texto flutuante do pub próprio tem seta apontando para a porta");
   app.game.pubPopup = 0;
   drawCalls.length = 0;
   app.draw();
@@ -424,13 +434,21 @@ ok(!!capturingEmblem && capturingEmblem.globalAlpha > 0.6 && capturingEmblem.glo
   app.game.pubPopup = null;
   rival.team = "Torcida Rival Muito Longa Demais";
   app.game.snap.pubs[0] = ["p2", null, 0, 1];
+  app.game.hoverPub = null;
+  drawCalls.length = 0;
+  app.draw();
+  ok(!drawCalls.some(c => c.k === "fillText" && c.args[0] === "Torcida Rival Muit"),
+    "nome da torcida rival também só aparece no hover");
+  app.game.hoverPub = 0;
   drawCalls.length = 0;
   app.draw();
   ok(drawCalls.some(c => c.k === "fillText" && c.args[0] === "Torcida Rival Muit") &&
-     !drawCalls.some(c => c.k === "fillText" && c.args[0] === "Clique para abrir"),
-    "pub rival mostra o nome da torcida dona flutuando (limitado a 18)");
+     !drawCalls.some(c => c.k === "fillText" && c.args[0] === "Clique para abrir") &&
+     !drawCalls.some(c => c.k === "fill" && c.fillStyle === "#ffb25e"),
+    "pub rival mostra o nome da torcida dona flutuando (limitado a 18), sem seta");
   rival.team = rivalTeam;
   app.game.snap.pubs[0] = [null, null, 0, 1];
+  app.game.hoverPub = 0;
   drawCalls.length = 0;
   app.draw();
   ok(!drawCalls.some(c => c.k === "fillText" &&
@@ -799,8 +817,21 @@ document.getElementById("optDebugger").dispatch("change");
      app.host.game.players[0].cash >= cashBefore - 200 &&
      app.host.game.units.filter(u => u.owner === "p1").length === unitsBefore + 1 &&
      app.game.pubPopup === pubIdx && popupEl.hidden === false &&
-     popupBody.innerHTML.includes("€" + Math.floor(app.host.game.players[0].cash)),
+     Number(popupBody.dataset.cash) === Math.floor(app.host.game.players[0].cash),
     "recrutar no popup cria a unidade, debita €200 e atualiza o caixa ao vivo");
+  // regressão botões mortos: snapshots chegando não trocam os botões
+  // entre mousedown e mouseup (DOM estável, só textos atualizam)
+  const ratBtn = popupBody.querySelectorAll("[data-recruit]")
+    .find(b => b.dataset.recruit === "rat");
+  for (let i = 0; i < 5; i++) app.pushSnap(app.host.tick(0.05));
+  ok(popupBody.querySelectorAll("[data-recruit]")
+       .find(b => b.dataset.recruit === "rat") === ratBtn,
+    "botões do popup são os mesmos elementos entre snapshots (clique completa)");
+  const cashCool = app.host.game.players[0].cash;
+  ratBtn.click(); // dentro do intervalo de recrutamento: recusa com aviso
+  ok(app.host.game.players[0].cash === cashCool &&
+     String(popupBody._pubFeedback || "").includes("Não deu para recrutar"),
+    "recrutar recusado mostra o motivo no popup, sem debitar");
   popupBody.querySelector("[data-select-all-pub]").click();
   ok(app.game.sel.size >= 6, "SELECIONAR TODOS do popup seleciona quem está na porta");
   document.getElementById("btnPubPopupClose").click();
@@ -898,6 +929,38 @@ document.getElementById("optDebugger").dispatch("change");
   ok(vMobile.width === 378 && vMobile.height === 440 &&
      vMobile.backingWidth === 756 && app.game.cam.x >= 0,
     "mobile: vista estreita com DPR, câmera presa ao mapa");
+  // dois modelos de layout: vertical 9:16 e horizontal, troca automática
+  app.menuOptions.layout = "auto";
+  ok(app.applyLayout(390, 844) === "vertical" &&
+     document.body.dataset.layout === "vertical" &&
+     app.applyLayout(412, 915) === "vertical",
+    "smartphone 9:16 em pé (390×844 e 412×915) usa layout vertical");
+  ok(app.applyLayout(1920, 1080) === "horizontal" &&
+     app.applyLayout(1366, 768) === "horizontal" &&
+     document.body.dataset.layout === "horizontal",
+    "desktop/paisagem usa layout horizontal");
+  const v915 = app.resizeCanvas(400, 540, 2); // palco 412×915 menos HUD
+  ok(v915.width === 400 && v915.height === 540,
+    "412×915: vista vertical preenche o palco acima do HUD");
+  app.menuOptions.layout = "vertical";
+  ok(app.applyLayout(1920, 1080) === "vertical",
+    "Opções força layout vertical mesmo em tela larga");
+  app.menuOptions.layout = "horizontal";
+  ok(app.applyLayout(390, 844) === "horizontal",
+    "Opções força layout horizontal mesmo no smartphone em pé");
+  const optLayoutEl = document.getElementById("optLayout");
+  optLayoutEl.value = "vertical";
+  optLayoutEl.dispatch("change", {});
+  ok(app.menuOptions.layout === "vertical" &&
+     JSON.parse(storageData["hooligans_mp_options_v1"]).layout === "vertical",
+    "seletor de layout em Opções persiste a escolha");
+  app.menuOptions.layout = "auto"; app.applyLayout(1280, 720);
+  ok(styleCss.includes('body[data-layout="vertical"] #bottomBar.hudBar') &&
+     styleCss.includes('body[data-layout="vertical"] .hudButtons button{min-height:42px') &&
+     styleCss.includes('body[data-layout="vertical"] #pubPopupBody button{min-height:44px') &&
+     styleCss.includes('body[data-layout="vertical"] #debugPanel{width:100%;max-height:44%') &&
+     indexHtml.includes('id="optLayout"'),
+    "CSS vertical 9:16: HUD compacto, toque ≥40px, popup/depurador cabem");
   app.resizeCanvas(960, 540, 1); // volta ao tamanho dos testes seguintes
   // radial: segurar direito na loja abre os 3 botões; soltar no meio assalta
   const shopProp = app.game.map.props.find(p2 => p2.t === "shop" && p2.access);
