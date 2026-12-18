@@ -335,6 +335,15 @@ check('main{height:100dvh' in style_css and 'body{overflow:hidden}' in style_css
       and 'function resizeCanvas' in app_js and 'devicePixelRatio' in app_js
       and 'ResizeObserver' in app_js,
       'layout fullscreen 100dvh com HUD na janela e resize do canvas/DPR')
+# menu do pub próprio em popup central com fechar (×/Fechar/Esc)
+check(all(x in index_html for x in
+          ('id="pubPopup"', 'id="pubPopupBody"',
+           'id="btnPubPopupClose"', 'id="btnPubPopupClose2"'))
+      and 'function openPubPopup' in app_js
+      and 'function closePubPopup' in app_js
+      and '#pubPopup{position:absolute;inset:0' in style_css
+      and 'place-items:center' in style_css,
+      'popup central do pub próprio com botões de fechar')
 for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'police'):
     check(kind in sprites['anims'] and 'S4' in sprites['anims'][kind],
           f'animações de {kind}')

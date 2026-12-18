@@ -328,7 +328,7 @@ document.addEventListener("error", function (e) {
                  os dados vêm da cópia original e não devem ser publicados.</p>
               <h3>Controles</h3>
               <dl class="help">
-                <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar). Clique num pub/loja para opções.</dd>
+                <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar). Clique num pub da sua torcida para abrir o menu dele em janela popup no centro (×, Fechar ou Esc volta ao jogo); pub neutro/inimigo e lojas mostram opções no HUD.</dd>
                 <dt>Direito</dt><dd>Mover · atacar · dominar pub · saquear loja · comprar arma · torre no entulho.</dd>
                 <dt>Ctrl + direito</dt><dd>Correr.</dd>
                 <dt>Câmera</dt><dd>Bordas da tela, WASD/setas ou minimapa.</dd>
@@ -378,6 +378,23 @@ document.addEventListener("error", function (e) {
             <span>Quebrar</span>
           </button>
           <p id="radialHint" role="status"></p>
+        </div>
+        <!-- menu do pub próprio: janela popup no centro, sobre o mapa;
+             o jogo continua atrás e o HUD inferior fica visível -->
+        <div id="pubPopup" hidden>
+          <div class="pubPopupCard" role="dialog" aria-modal="true"
+               aria-labelledby="pubPopupTitle">
+            <div class="pubPopupHead">
+              <h2 id="pubPopupTitle">🍺 PUB</h2>
+              <button id="btnPubPopupClose" type="button"
+                      aria-label="Fechar o menu do pub e voltar ao jogo"
+                      title="Fechar (Esc)">×</button>
+            </div>
+            <div id="pubPopupBody"></div>
+            <div class="pubPopupFoot">
+              <button id="btnPubPopupClose2" type="button">Fechar</button>
+            </div>
+          </div>
         </div>
         <div id="overlay" hidden>
           <img id="overlayEmblem" alt="" hidden>
@@ -464,7 +481,7 @@ document.addEventListener("error", function (e) {
       </section>
     </div>
     <dl class="help">
-      <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar retângulo). Clique num pub/loja/loja de armas 🔫 para ver opções.</dd>
+      <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar retângulo). Clique num <b>pub da sua torcida</b> para abrir o menu dele em <b>janela popup no centro</b> (recrutar/SELECIONAR TODOS; ×, Fechar ou Esc volta ao jogo, sem pausar a partida); pub neutro/inimigo, loja e loja de armas 🔫 mostram opções no infobox do HUD.</dd>
       <dt>Direito</dt><dd>Mover · atacar inimigo · dominar pub (ficar na porta) · clique rápido numa loja assalta (quebra, entra e saqueia; as unidades desaparecem lá dentro até o dinheiro acabar; clique na loja para mandar sair antes). <b>Segurar o direito numa loja</b> abre o menu radial laranja: <b>jogar tijolo</b> (só perto de pilha de tijolos), <b>assaltar €</b> (padrão, no meio) e <b>quebrar sem assaltar</b> (punho); solte sobre o botão para executar, fora dele ou Esc cancela. No toque, segure o dedo na loja e toque no botão. Prédios, muros, grades, containers e o rio têm colisão: os bonecos dão a volta (pontes atravessam). Loja/pub com a fachada sobreposta, sem piso plano à frente, é só cenário: <b>sem acesso</b>, não saqueia nem domina.</dd>
       <dt>Armas 🔫</dt><dd>Direito numa <b>loja de armas</b> (marcador 🔫): as unidades entram e desaparecem lá dentro. Clique na loja para comprar a arma de cada um (líder pistola, rat faca, raver cassetete, hooligan explosivos, biker corrente, bulch clava — 3 níveis, dano/preço do original; munição €666) e usar <b>Sair da loja</b>. Mover/X também faz sair. Vários times podem estar dentro ao mesmo tempo.</dd>
       <dt>Entulho 🧱</dt><dd>Direito numa pilha de tijolos/entulho = <b>torre de tijolos</b>: as unidades ficam posicionadas na área, não se movem sozinhas e arremessam tijolos nos rivais ao alcance. Direito fora da área = sair da torre e ir. X também sai da postura. (Small Brawl não tem pilhas no mapa original.)</dd>

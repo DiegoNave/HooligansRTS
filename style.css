@@ -316,6 +316,40 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
   display:flex;align-items:flex-end}
 .pubVisual span{width:100%;background:rgba(0,0,0,.72);color:#fff;text-align:center;
   font-weight:900;font-size:12px;padding:3px}
+/* menu do pub próprio: popup central sobre o mapa (HUD continua visível
+   abaixo do palco); a camada captura cliques para nada virar ordem */
+#pubPopup{position:absolute;inset:0;z-index:9;display:grid;place-items:center;
+  background:rgba(5,6,8,.38);padding:12px}
+#pubPopup[hidden]{display:none}
+.pubPopupCard{display:flex;flex-direction:column;width:min(680px,100%);max-height:100%;
+  background:#050607;border:3px solid #8b98a8;border-radius:4px;
+  box-shadow:inset 0 0 0 1px #1c242e,0 14px 44px rgba(0,0,0,.75)}
+.pubPopupHead{display:flex;align-items:center;justify-content:space-between;
+  gap:10px;padding:7px 10px;border-bottom:2px solid #2c3644;
+  background:linear-gradient(#ffb25e,#e8892b 55%,#b45f12)}
+.pubPopupHead h2{margin:0;color:#101216;font-size:20px;letter-spacing:.08em}
+#btnPubPopupClose{width:38px;height:38px;flex:none;padding:0;font-size:24px;
+  line-height:1;font-weight:900;color:#101216;border:2px solid #2c3644;
+  border-radius:3px;background:linear-gradient(#aeb9c6,#6d7b8c)}
+#btnPubPopupClose:hover{border-color:#fff}
+#pubPopupBody{padding:12px;overflow:auto;min-height:0}
+#pubPopupBody .pubPanel{grid-template-columns:minmax(0,1fr) 190px}
+#pubPopupBody .pubVisual{min-height:150px}
+#pubPopupBody .status{color:#cfd6df}
+#pubPopupBody button{background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
+  border:2px solid #2c3644;border-radius:3px;font-weight:700;padding:6px 10px}
+#pubPopupBody button:hover:not(:disabled){border-color:#ffb25e}
+#pubPopupBody button:disabled{opacity:.5;cursor:not-allowed}
+.pubPopupFoot{display:flex;justify-content:flex-end;padding:0 12px 12px}
+#btnPubPopupClose2{background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
+  border:2px solid #2c3644;border-radius:3px;font-weight:900;padding:7px 22px}
+#btnPubPopupClose2:hover{border-color:#ffb25e}
+@media(max-width:560px){
+  #pubPopup{padding:8px}
+  #pubPopupBody{padding:9px}
+  #pubPopupBody .pubPanel{grid-template-columns:1fr}
+  #pubPopupBody .pubVisual{min-height:84px}
+}
 .hudRight{display:grid;grid-template-columns:minmax(0,1fr) 152px;gap:7px}
 #chatBox{margin:0;min-width:0;display:flex;flex-direction:column}
 #chatLog{flex:1;min-height:0;overflow:auto;font-size:12.5px;color:#cfd6df;

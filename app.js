@@ -912,7 +912,7 @@ const cv = $("cv"), ctx = cv.getContext("2d");
 const game = {
   on: false, map: null, players: [], cam: { x: 0, y: 0 },
   snapPrev: null, snap: null, snapPrevAt: 0, snapAt: 0,
-  sel: new Set(), selPub: null, selShop: null, selWeapon: null,
+  sel: new Set(), selPub: null, selShop: null, selWeapon: null, pubPopup: null,
   drag: null, keys: new Set(), mouse: { x: 0, y: 0, in: false },
   hoverBrick: null, showCollision: false,
   debugOpen: false, debugTool: "home", debugWidth: 1,
@@ -960,6 +960,7 @@ function enterGame(map, players, debugLines) {
   game.on = true; game.map = map; game.players = players;
   game.snap = game.snapPrev = null; game.sel.clear();
   game.selPub = game.selShop = game.selWeapon = null; game.overShown = false;
+  closePubPopup(false);
   game.feed = []; game.markers = []; game.drag = null; game.keys.clear();
   game.hoverBrick = null; game.acc = 0;
   game.hudCollapsed = false; game.leadersCollapsed = false;
@@ -1019,6 +1020,7 @@ function clearGameScreen() {
   game.on = false; game.map = null; game.players = [];
   game.snap = game.snapPrev = null; game.snapAt = game.snapPrevAt = 0;
   game.sel.clear(); game.selPub = game.selShop = game.selWeapon = null;
+  closePubPopup(false);
   game.drag = null; game.keys.clear(); game.mouse.in = false;
   game.hoverBrick = null; game.feed = []; game.markers = [];
   game.radial = null; game.pendingRight = null; game.touchHold = null;
@@ -1351,6 +1353,7 @@ function pushSnap(snap) {
   updateHud(snap);
   if (snap.over && !game.overShown) {
     game.overShown = true;
+    closePubPopup(false);
     const w = game.players.find(p => p.id === snap.winner);
     showOverlay(snap.winner === myId ? "Vitória!" : "Fim da partida",
       w ? w.team + " (" + w.name + ") é o último de pé em " + game.map.title + "."
@@ -1514,9 +1517,140 @@ function updateHud(snap) {
   updateSelInfo(units);
   renderRecruit(snap);
 }
+
+/* Menu do pub próprio: janela popup no centro da página, sobre o mapa.
+   O jogo continua atrás (sem pausar, solo ou LAN) e o HUD inferior fica
+   visível. Fecha pelo ×, pelo botão Fechar ou Esc; clicar fora é
+   capturado pela camada do popup e nunca vira ordem de movimento. */
+function openPubPopup(idx) {
+  if (idx === null || idx === undefined) return;
+  game.pubPopup = idx;
+  game.selPub = idx; game.selShop = game.selWeapon = null;
+  $("pubPopup").hidden = false;
+  sfx.uiClick();
+  if (game.snap) renderRecruit(game.snap);
+  const b = $("btnPubPopupClose");
+  if (b && b.focus) b.focus();
+}
+function closePubPopup(refocus) {
+  const wasOpen = game.pubPopup !== null && game.pubPopup !== undefined;
+  game.pubPopup = null;
+  const pop = $("pubPopup");
+  if (pop) pop.hidden = true;
+  const body = $("pubPopupBody");
+  if (body) body.innerHTML = "";
+  if (wasOpen && refocus !== false && game.on) cv.focus();
+}
+$("btnPubPopupClose").onclick = () => { sfx.uiClick(); closePubPopup(); };
+$("btnPubPopupClose2").onclick = () => { sfx.uiClick(); closePubPopup(); };
+/* camada do popup captura o mouse: clique fora do cartão não chega ao
+   canvas, então não seleciona nem manda mover por acidente */
+$("pubPopup").addEventListener("mousedown", e => e.stopPropagation());
+$("pubPopup").addEventListener("contextmenu", e => {
+  e.preventDefault(); e.stopPropagation();
+});
+function renderPubPanel(box, snap, idx, visualW) {
+  const pub = snap.pubs[idx];
+  const me = snap.players.find(x => x.id === myId);
+  const cash = me ? Number(me.cash) || 0 : 0;
+  const prop = propByIndex("pub", idx);
+  const owner = pub && pub[0] ? game.players.find(p => p.id === pub[0]) : null;
+  const capturing = pub && pub[1] ? game.players.find(p => p.id === pub[1]) : null;
+  const disputed = !!(owner && owner.id === myId && capturing &&
+    capturing.id !== myId && Number(pub[2]) > 0);
+  const state = !pub ? "—"
+    : pub[3] === 0 ? "sem acesso"
+    : disputed ? "dominado — sendo disputado"
+    : owner ? "dominado"
+    : capturing && Number(pub[2]) > 0 ? "sendo dominado"
+    : "livre";
+  const nearMine = prop ? viewUnits().filter(u =>
+    u.owner === myId && !u.dead && u.insideShop === null &&
+    u.insideWeapon === null &&
+    SIM.dist2(u.x, u.y, prop.door[0], prop.door[1]) <= SIM.PUB_RADIUS) : [];
+  let html = '<div class="pubPanel"><div>' +
+    "<h3>PUB</h3>" +
+    '<div class="pubName"></div>' +
+    '<div class="pubIcon" aria-hidden="true">🍺</div>' +
+    '<div class="pubFacts">Renda: <b>€300/min</b> para o dono<br>' +
+    "Estado: <b>" + state + "</b>" +
+    (capturing && Number(pub[2]) > 0
+      ? " · captura " + Math.round(Number(pub[2]) * 100) + "%" : "") +
+    "<br>Seu caixa: <b>€" + cash + "</b>" +
+    "<br>Suas unidades na porta: <b>" + nearMine.length + "</b></div>" +
+    '<div class="row"><button data-select-all-pub="1">SELECIONAR TODOS</button></div>';
+  if (!pub || pub[3] === 0) {
+    html += '<span class="status">Pub sem acesso (fachada sobreposta) — ' +
+      "é só cenário, não dá para dominar nem recrutar.</span>";
+  } else if (pub[0] !== myId) {
+    html += '<span class="status">' +
+      (owner ? "Pub de outro jogador — fique na porta sem contestação para tomar."
+             : "Pub livre — fique na porta com suas unidades para dominar.") +
+      "</span>";
+  } else {
+    if (disputed)
+      html += '<span class="status">⚠ Rival na porta disputando este pub — ' +
+        "defenda ou ele muda de dono.</span>";
+    html += '<span class="status">Recrutar neste pub:</span><div class="row">' +
+      Object.entries(SIM.TYPES)
+        .filter(([k]) => k !== "police")
+        .map(([k, t]) => '<button data-recruit="' + k + '"' +
+          (cash < t.price ? " disabled" : "") + ">" + t.name +
+          " €" + t.price + "</button>")
+        .join("") + "</div>";
+  }
+  html += '</div><div class="pubVisual"><span>AAAH... VAMOS TOMAR UMA CERVEJA?</span></div></div>';
+  const scroll = box.scrollTop || 0;
+  box.innerHTML = html;
+  box.scrollTop = scroll; // atualização ao vivo sem pular a rolagem
+  const pubName = box.querySelector(".pubName");
+  if (pubName) pubName.textContent = owner
+    ? "“" + owner.team + "”"
+    : capturing ? "“disputado por " + capturing.team + "”" : "“pub livre”";
+  const visual = box.querySelector(".pubVisual");
+  if (visual && prop && game.map) {
+    // recorte real do pub a partir do fundo do mapa
+    const w = visualW || 150;
+    const scaleX = w / Math.max(1, prop.bb[2] - prop.bb[0]);
+    visual.style.backgroundImage = "url(data/" + game.map.prev + ")";
+    visual.style.backgroundSize =
+      Math.round(game.map.map_px[0] * scaleX) + "px auto";
+    visual.style.backgroundPosition =
+      Math.round(-prop.bb[0] * scaleX) + "px " +
+      Math.round(-prop.bb[1] * scaleX) + "px";
+  }
+  const selectAll = box.querySelector("[data-select-all-pub]");
+  if (selectAll) selectAll.onclick = () => {
+    const chosen = nearMine.length ? nearMine
+      : viewUnits().filter(u => u.owner === myId && !u.dead);
+    game.sel = new Set(chosen.map(u => u.id));
+    updateSelInfo(viewUnits());
+    selectVoice(chosen);
+    if (game.snap) updateHud(game.snap);
+  };
+  box.querySelectorAll("[data-recruit]").forEach(b => b.onclick = () => {
+    sfx.uiClick();
+    sendCommand({ t: "recruit", pub: idx, kind: b.dataset.recruit });
+  });
+}
+/* popup ao vivo: dinheiro/renda/recrutamento atualizam a cada snapshot;
+   se o pub deixar de ser seu, fecha avisando em vez de recrutar no vazio */
+function renderPubPopup(snap) {
+  if (game.pubPopup === null || game.pubPopup === undefined) return;
+  const pub = snap.pubs[game.pubPopup];
+  if (!pub || pub[0] !== myId || pub[3] === 0) {
+    closePubPopup();
+    feed("🍺 Você perdeu o pub — menu fechado.");
+    return;
+  }
+  $("pubPopup").hidden = false;
+  renderPubPanel($("pubPopupBody"), snap, game.pubPopup, 190);
+}
+
 function renderRecruit(snap) {
   const box = $("recruitBox");
   if (!snap) { box.innerHTML = ""; return; }
+  renderPubPopup(snap); // popup do pub próprio, atualizado ao vivo
   if (game.selWeapon !== null && game.selWeapon !== undefined) {
     // painel da loja de armas: quem está dentro compra e sai por aqui
     const ws = (snap.weaponShops || [])[game.selWeapon];
@@ -1659,78 +1793,21 @@ function renderRecruit(snap) {
     return;
   }
   const pub = snap.pubs[game.selPub];
-  const me = snap.players.find(x => x.id === myId);
-  const prop = propByIndex("pub", game.selPub);
-  const owner = pub && pub[0] ? game.players.find(p => p.id === pub[0]) : null;
-  const capturing = pub && pub[1] ? game.players.find(p => p.id === pub[1]) : null;
-  const state = !pub ? "—"
-    : pub[3] === 0 ? "sem acesso"
-    : owner ? "dominado"
-    : capturing && Number(pub[2]) > 0 ? "sendo dominado"
-    : "livre";
-  const nearMine = prop ? viewUnits().filter(u =>
-    u.owner === myId && !u.dead && u.insideShop === null &&
-    u.insideWeapon === null &&
-    SIM.dist2(u.x, u.y, prop.door[0], prop.door[1]) <= SIM.PUB_RADIUS) : [];
-  let html = '<div class="pubPanel"><div>' +
-    "<h3>PUB</h3>" +
-    '<div class="pubName"></div>' +
-    '<div class="pubIcon" aria-hidden="true">🍺</div>' +
-    '<div class="pubFacts">Renda: <b>€300/min</b> para o dono<br>' +
-    "Estado: <b>" + state + "</b>" +
-    (capturing && Number(pub[2]) > 0
-      ? " · captura " + Math.round(Number(pub[2]) * 100) + "%" : "") +
-    "<br>Suas unidades na porta: <b>" + nearMine.length + "</b></div>" +
-    '<div class="row"><button data-select-all-pub="1">SELECIONAR TODOS</button></div>';
-  if (!pub || pub[3] === 0) {
-    html += '<span class="status">Pub sem acesso (fachada sobreposta) — ' +
-      "é só cenário, não dá para dominar nem recrutar.</span>";
-  } else if (pub[0] !== myId) {
-    html += '<span class="status">' +
-      (owner ? "Pub de outro jogador — fique na porta sem contestação para tomar."
-             : "Pub livre — fique na porta com suas unidades para dominar.") +
-      "</span>";
-  } else {
-    html += '<span class="status">Recrutar neste pub:</span><div class="row">' +
-      Object.entries(SIM.TYPES)
-        .filter(([k]) => k !== "police")
-        .map(([k, t]) => '<button data-recruit="' + k + '"' +
-          (me && me.cash < t.price ? " disabled" : "") + ">" + t.name +
-          " €" + t.price + "</button>")
-        .join("") + "</div>";
+  if (pub && pub[0] === myId && pub[3] !== 0) {
+    // pub seu: o menu completo vive no popup central; aqui só o atalho
+    box.innerHTML = '<span class="status">🍺 <b>Seu pub</b> — renda ' +
+      "<b>€300/min</b>. " +
+      (game.pubPopup === game.selPub
+        ? "Menu aberto no centro da tela (×, Fechar ou Esc volta ao jogo)."
+        : "Clique no pub para abrir o menu e recrutar.") + "</span>" +
+      (game.pubPopup === game.selPub ? ""
+        : '<button data-open-pub="1">Abrir menu do pub</button>');
+    const openBtn = box.querySelector("[data-open-pub]");
+    if (openBtn) openBtn.onclick = () => openPubPopup(game.selPub);
+    return;
   }
-  html += '</div><div class="pubVisual"><span>AAAH... VAMOS TOMAR UMA CERVEJA?</span></div></div>';
-  box.innerHTML = html;
-  const pubName = box.querySelector(".pubName");
-  if (pubName) pubName.textContent = owner
-    ? "“" + owner.team + "”"
-    : capturing ? "“disputado por " + capturing.team + "”" : "“pub livre”";
-  const visual = box.querySelector(".pubVisual");
-  if (visual && prop && game.map) {
-    // recorte real do pub a partir do fundo do mapa
-    const bg = mapImg(game.map, true);
-    const scaleX = 150 / Math.max(1, prop.bb[2] - prop.bb[0]);
-    visual.style.backgroundImage = "url(data/" + game.map.prev + ")";
-    visual.style.backgroundSize =
-      Math.round(game.map.map_px[0] * scaleX) + "px auto";
-    visual.style.backgroundPosition =
-      Math.round(-prop.bb[0] * scaleX) + "px " +
-      Math.round(-prop.bb[1] * scaleX) + "px";
-    void bg;
-  }
-  const selectAll = box.querySelector("[data-select-all-pub]");
-  if (selectAll) selectAll.onclick = () => {
-    const chosen = nearMine.length ? nearMine
-      : viewUnits().filter(u => u.owner === myId && !u.dead);
-    game.sel = new Set(chosen.map(u => u.id));
-    updateSelInfo(viewUnits());
-    selectVoice(chosen);
-    if (game.snap) updateHud(game.snap);
-  };
-  box.querySelectorAll("[data-recruit]").forEach(b => b.onclick = () => {
-    sfx.uiClick();
-    sendCommand({ t: "recruit", pub: game.selPub, kind: b.dataset.recruit });
-  });
+  // pub neutro/inimigo/sem acesso: informação no infobox, sem popup
+  renderPubPanel(box, snap, game.selPub, 150);
 }
 /* unidades interpoladas para render/input */
 function viewUnits() {
@@ -2475,6 +2552,11 @@ cv.addEventListener("mouseup", e => {
         game.selPub = game.selShop = game.selWeapon = null;
       } else {
         game.selPub = pub; game.selShop = shop; game.selWeapon = weapon;
+        // esquerdo num pub da sua torcida: abre o menu popup no centro
+        if (pub !== null && pubAccess && game.snap &&
+            game.snap.pubs[pub] && game.snap.pubs[pub][0] === myId)
+          openPubPopup(pub);
+        else if (game.pubPopup !== null) closePubPopup(false);
       }
       if (pub === null && shop === null && weapon === null && !d.shift)
         game.sel.clear();
@@ -2580,6 +2662,20 @@ function updateSelInfo(units) {
     : "Selecione suas unidades com o botão esquerdo.";
 }
 window.addEventListener("keydown", e => {
+  // popup do pub aberto: Esc fecha e volta ao jogo; as outras teclas de
+  // ordem/câmera ficam seguradas para nada acontecer por acidente atrás
+  if (game.on && game.pubPopup !== null && game.pubPopup !== undefined) {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      closePubPopup();
+      return;
+    }
+    if (e.key !== "Tab" && String(e.key).toLowerCase() !== "m") {
+      if ([" ", "arrowup", "arrowdown", "arrowleft", "arrowright"]
+          .includes(String(e.key).toLowerCase())) e.preventDefault();
+      return; // ordem/câmera seguradas com o popup aberto
+    }
+  }
   // Atalho do depurador sem clicar em botões: F2 ou Ctrl+Shift+D.
   // Funciona com o foco no jogo e mesmo se a opção "abrir ao entrar"
   // estiver desligada nas Opções.

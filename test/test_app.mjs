@@ -721,19 +721,85 @@ document.getElementById("optDebugger").dispatch("change");
     ctrlKey: false, preventDefault() {} });
   ok(mine.some(u => u.order && u.order.t === "move"),
     "clique direito no minimapa manda a seleção mover");
-  // painel do pub estilo print: estado/renda reais + SELECT ALL + recrutar
+  // menu do pub próprio: popup central ao clicar, recrutar dentro,
+  // fechar por ×/Esc; pub neutro fica só no infobox, sem popup
   const pub = app.game.map.props.find(p2 => p2.t === "pub" && p2.access);
   const pubIdx = app.game.map.props.filter(p2 => p2.t === "pub").indexOf(pub);
   app.host.game.pubs[pubIdx].owner = "p1";
+  app.host.game.players[0].cash = 1000;
   mine.forEach((u, i) => { u.x = pub.door[0] + i * 10 - 20;
     u.y = pub.door[1] + 8; u.path = []; u.order = null; });
-  app.game.selPub = pubIdx; app.game.selShop = null; app.game.selWeapon = null;
+  const clickPub = () => {
+    app.game.cam.x = (pub.base[0] + pub.base[2]) / 2 - 480;
+    app.game.cam.y = (pub.base[1] + pub.base[3]) / 2 - 270;
+    const cvEl = document.getElementById("cv");
+    cvEl.dispatch("mousedown", { button: 0, clientX: 480, clientY: 270,
+      shiftKey: false, preventDefault() {} });
+    cvEl.dispatch("mouseup", { button: 0, clientX: 480, clientY: 270,
+      shiftKey: false, preventDefault() {} });
+  };
+  app.pushSnap(app.host.tick(0.05));
+  clickPub();
+  const popupEl = document.getElementById("pubPopup");
+  const popupBody = document.getElementById("pubPopupBody");
+  ok(app.game.pubPopup === pubIdx && popupEl.hidden === false &&
+     popupBody.innerHTML.includes("PUB") &&
+     popupBody.innerHTML.includes("SELECIONAR TODOS") &&
+     popupBody.innerHTML.includes("€300/min") &&
+     popupBody.innerHTML.includes("data-recruit") &&
+     popupBody.innerHTML.includes("Seu caixa") &&
+     !popupBody.innerHTML.includes("GOODS") &&
+     !document.getElementById("recruitBox").innerHTML.includes("data-recruit"),
+    "esquerdo no pub próprio abre popup central com renda/caixa/SELECIONAR TODOS/recrutar");
+  ok(indexHtml.includes('id="pubPopup"') &&
+     indexHtml.includes('id="btnPubPopupClose"') &&
+     indexHtml.includes('id="btnPubPopupClose2"') &&
+     styleCss.includes("#pubPopup{position:absolute;inset:0") &&
+     styleCss.includes("place-items:center"),
+    "popup do pub centralizado sobre o mapa com × e botão Fechar");
+  // recrutar dentro do popup debita e atualiza ao vivo, sem fechar
+  const cashBefore = app.host.game.players[0].cash;
+  const unitsBefore = app.host.game.units.filter(u => u.owner === "p1").length;
+  popupBody.querySelectorAll("[data-recruit]")
+    .find(b => b.dataset.recruit === "rat").click();
+  app.pushSnap(app.host.tick(0.05));
+  ok(app.host.game.players[0].cash <= cashBefore - 195 &&
+     app.host.game.players[0].cash >= cashBefore - 200 &&
+     app.host.game.units.filter(u => u.owner === "p1").length === unitsBefore + 1 &&
+     app.game.pubPopup === pubIdx && popupEl.hidden === false &&
+     popupBody.innerHTML.includes("€" + Math.floor(app.host.game.players[0].cash)),
+    "recrutar no popup cria a unidade, debita €200 e atualiza o caixa ao vivo");
+  popupBody.querySelector("[data-select-all-pub]").click();
+  ok(app.game.sel.size >= 6, "SELECIONAR TODOS do popup seleciona quem está na porta");
+  document.getElementById("btnPubPopupClose").click();
+  ok(app.game.pubPopup === null && popupEl.hidden === true,
+    "botão × fecha o popup e volta ao jogo");
   app.renderRecruit(app.host.tick(0.05));
-  const pubHtml = document.getElementById("recruitBox").innerHTML;
-  ok(pubHtml.includes("PUB") && pubHtml.includes("SELECIONAR TODOS") &&
-     pubHtml.includes("€300/min") && pubHtml.includes("data-recruit") &&
-     !pubHtml.includes("GOODS"),
-    "painel do pub mostra estado/renda reais, SELECT ALL e recrutar (sem €500 inventado)");
+  document.getElementById("recruitBox")
+    .querySelector("[data-open-pub]").click();
+  ok(app.game.pubPopup === pubIdx && popupEl.hidden === false,
+    "atalho no infobox reabre o menu do pub próprio");
+  keydown({ key: "Escape", preventDefault() {} });
+  ok(app.game.pubPopup === null && popupEl.hidden === true,
+    "Esc fecha o popup do pub");
+  // pub neutro: informação no infobox, nenhum popup de recrutamento
+  app.host.game.pubs[pubIdx].owner = null;
+  app.pushSnap(app.host.tick(0.05));
+  clickPub();
+  ok(app.game.pubPopup === null && popupEl.hidden === true &&
+     document.getElementById("recruitBox").innerHTML.includes("Pub livre") &&
+     !document.getElementById("recruitBox").innerHTML.includes("data-recruit"),
+    "pub neutro clicado fica no infobox, sem popup nem recrutamento");
+  // perder o pub com o popup aberto fecha avisando
+  app.host.game.pubs[pubIdx].owner = "p1";
+  app.pushSnap(app.host.tick(0.05));
+  clickPub();
+  app.host.game.pubs[pubIdx].owner = "p2";
+  app.pushSnap(app.host.tick(0.05));
+  ok(app.game.pubPopup === null && popupEl.hidden === true,
+    "pub perdido com popup aberto fecha o menu");
+  app.host.game.pubs[pubIdx].owner = "p1";
+  app.game.sel = new Set(mine.map(u => u.id));
   // Espaço recolhe/mostra a barra inferior
   keydown({ key: " " });
   ok(app.game.hudCollapsed && document.getElementById("bottomBar").hidden === true,
