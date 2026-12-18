@@ -40,7 +40,8 @@ O que já funciona:
   (líder pistola, rat faca, raver cassetete, hooligan explosivos, biker
   corrente, bulch clava), com dano e preços dos registros do jogo.
 - Colisões do mapa (prédios, muros, grades, containers e rio bloqueiam) e
-  depurador com ferramenta de linha de colisão (**F2** ou **Ctrl+Shift+D**).
+  depurador com ferramenta de linha de colisão (botão **🛠 Depurador** no
+  HUD, **F2** ou **Ctrl+Shift+D**), para editar colisões jogando.
 - SFX originais pontuais, sem música de fundo. Polícia neutra opcional e CPU
   para jogar sozinho ou preencher a sala.
 - Rede P2P: **LAN** ou **internet direta com STUN público**, sempre com
@@ -115,8 +116,9 @@ Não há servidor nem conta: a ligação é feita trocando dois códigos de text
 por fora (chat, e-mail, pendrive), uma vez por jogador. Na **Briga MP**,
 escolha o mesmo modo de rede dos dois lados (**LAN** ou **Internet (STUN)**):
 
-1. Anfitrião: **Criar partida** → mapa/configuração → **Gerar código de
-   convite** → envie o código ao outro jogador.
+1. Anfitrião: mapa/configuração → **Criar partida** — o código de convite
+   é gerado automaticamente e a tela rola até ele. Copie e envie ao
+   outro jogador. (3º/4º jogador: **Gerar outro convite**.)
 2. Convidado: **Entrar numa partida** → cole o convite → **Gerar código de
    resposta** → devolva o código ao anfitrião.
 3. Anfitrião cola a resposta → **Conectar**. O convidado marca **Estou

@@ -17,7 +17,12 @@ const ctxStub = new Proxy({}, {
   get: (t, k) => {
     if (k === "measureText") return () => ({ width: 10 });
     if (k === "createLinearGradient") return () => ({ addColorStop() {} });
-    if (k === "getImageData") return (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h });
+    if (k === "getImageData") return (x, y, w, h) => {
+      // file:// no Chrome: canvas com imagem local fica "tainted" e
+      // getImageData lança SecurityError (regressão dos prédios pretos)
+      if (globalThis.__taintCanvas) throw new Error("SecurityError: tainted canvas");
+      return { data: new Uint8ClampedArray(w * h * 4), width: w, height: h };
+    };
     if (["drawImage", "ellipse", "fill", "stroke", "setLineDash",
          "fillRect", "strokeRect", "fillText"].includes(k))
       return (...args) => drawCalls.push({ k, args, fillStyle: t.fillStyle, globalAlpha: t.globalAlpha });
@@ -29,7 +34,12 @@ const ctxStub = new Proxy({}, {
 function el(tag) {
   const e = {
     tagName: (tag || "div").toUpperCase(), style: {}, children: [], dataset: {},
-    classList: { toggle() {}, add() {}, remove() {} },
+    classList: { _set: new Set(),
+      toggle(c, force) { if (force === undefined ? !this._set.has(c) : force) this._set.add(c); else this._set.delete(c); },
+      add(c) { this._set.add(c); }, remove(c) { this._set.delete(c); },
+      contains(c) { return this._set.has(c); } },
+    scrolled: false,
+    scrollIntoView() { this.scrolled = true; },
     _attrs: {}, _html: "", textContent: "", value: "", hidden: false,
     checked: true, disabled: false, width: 960, height: 540,
     complete: true, naturalWidth: 98, naturalHeight: 98,
@@ -135,6 +145,16 @@ globalThis.addEventListener = (type, fn) => {
   (windowListeners[type] ??= []).push(fn);
 };
 globalThis.Image = class { constructor() { this.complete = true; this.naturalWidth = 98; } set src(v) { this._src = v; } get src() { return this._src; } };
+globalThis.RTCPeerConnection = class {
+  constructor() { this.iceGatheringState = "complete"; this.localDescription = null; }
+  createDataChannel() { return { readyState: "connecting", send() {}, close() {} }; }
+  async createOffer() { return { type: "offer", sdp: "v=0\r\na=candidate:1 1 udp 1 192.168.0.2 5000 typ host\r\n" }; }
+  async createAnswer() { return { type: "answer", sdp: "v=0\r\na=candidate:1 1 udp 1 192.168.0.3 5000 typ host\r\n" }; }
+  async setLocalDescription(d) { this.localDescription = d; }
+  async setRemoteDescription() {}
+  addEventListener() {}
+  close() {}
+};
 let rafCb = null;
 globalThis.requestAnimationFrame = cb => { rafCb = cb; };
 // valores iniciais do formulário
@@ -265,14 +285,35 @@ tabButtons.find(b => b.dataset.mode === "host").click();
 ok(document.getElementById("hostPanel").hidden === false &&
    document.getElementById("inviteBox").hidden === false,
   "Briga MP: criar partida LAN mostra convite/resposta");
+await new Promise(r => setTimeout(r, 10));
+ok(document.getElementById("offerCode").value.startsWith("HMP1.") &&
+   /Convite pronto/.test(document.getElementById("modeFlow").textContent) &&
+   document.getElementById("inviteBox").scrolled === true,
+  "Criar partida gera o convite sozinho, rola até ele e instrui o próximo passo");
+ok(/Esperando jogadores|Tudo pronto/.test(document.getElementById("startHint").textContent),
+  "Começar partida explica o motivo quando ainda espera jogadores");
+// sem WebRTC: erro vira aviso claro, nunca silêncio
+const savedRtc = globalThis.RTCPeerConnection;
+delete globalThis.RTCPeerConnection;
+document.getElementById("btnInvite").click();
+await new Promise(r => setTimeout(r, 10));
+ok(/WebRTC indisponível/.test(document.getElementById("modeFlow").textContent) &&
+   document.getElementById("modeFlow").classList.contains("error") &&
+   /Jogar sozinho/.test(document.getElementById("modeFlow").textContent),
+  "sem WebRTC, criar partida avisa o problema e o que fazer");
+globalThis.RTCPeerConnection = savedRtc;
 tabButtons.find(b => b.dataset.mode === "client").click();
 ok(document.getElementById("clientPanel").hidden === false &&
-   document.getElementById("hostPanel").hidden === true,
-  "Briga MP: entrar LAN mostra painel do cliente");
+   document.getElementById("hostPanel").hidden === true &&
+   /cole abaixo o código de convite/.test(document.getElementById("modeFlow").textContent) &&
+   document.getElementById("clientPanel").scrolled === true,
+  "Briga MP: entrar LAN mostra painel do cliente com instrução e rolagem");
 tabButtons.find(b => b.dataset.mode === "solo").click();
 ok(document.getElementById("hostPanel").hidden === false &&
-   document.getElementById("inviteBox").hidden === true && app.host.canStart(),
-  "Briga MP: voltar ao solo mantém a sala pronta");
+   document.getElementById("inviteBox").hidden === true && app.host.canStart() &&
+   /Começar partida/.test(document.getElementById("modeFlow").textContent) &&
+   document.getElementById("startRow").scrolled === true,
+  "Briga MP: solo leva direto ao Começar partida com instrução");
 
 // Opções: SFX liga/desliga e volume persistido (sem música)
 menuButtons.find(b => b.dataset.menuPanel === "opcoes").click();
@@ -310,6 +351,39 @@ ok(app.game.snap && app.game.snap.tick >= 190, "host simulou e gerou snapshots (
   (app.game.snap ? app.game.snap.tick : 0) + " ticks)");
 const units = app.viewUnits();
 ok(units.length >= 18, "render tem as unidades interpoladas (" + units.length + ")");
+// Regressão 18 dez 2026 (print no zip jogável, Small Brawl,
+// câmera ~29,194): prédios do centro/inferior sumiam e sobrava a pegada
+// preta do fundo. Causa: em file://, recolorir a camisa lia pixels do
+// atlas local (getImageData) e o SecurityError abortava o draw() no meio
+// da ordenação por Y — tudo depois da unidade (prédios) não desenhava.
+{
+  const snapUnit = app.game.snap.units.find(u => u[1] !== "p1" && u[1] !== "police");
+  const prevUnit = app.game.snapPrev &&
+    app.game.snapPrev.units.find(u => u[0] === snapUnit[0]);
+  const savedSnap = snapUnit.slice();
+  const savedPrev = prevUnit ? prevUnit.slice() : null;
+  // supporter ainda não foi recolorido: força a leitura de pixels
+  for (const u of [snapUnit, prevUnit].filter(Boolean)) {
+    u[2] = "supporter"; u[3] = 500; u[4] = 550; u[6] = "idle"; u[7] = 0;
+  }
+  app.game.cam.x = 29; app.game.cam.y = 194; // região exata do print
+  globalThis.__taintCanvas = true;
+  drawCalls.length = 0;
+  let drawError = null;
+  try { app.draw(); } catch (e) { drawError = e; }
+  globalThis.__taintCanvas = false;
+  ok(!drawError,
+    "file:// (canvas tainted) não aborta o desenho" +
+    (drawError ? " — " + drawError.message : ""));
+  // HomeH066-galerijwoning110 (ax 510, ay 575): camada em 481,330 na tela
+  ok(drawCalls.some(c => c.k === "drawImage" && c.args.length === 9 &&
+       c.args[5] === 481 && c.args[6] === 330),
+    "prédio depois da unidade desenha inteiro sob câmera deslocada (sem pegada preta)");
+  ok(drawCalls.filter(c => c.k === "drawImage" && c.args.length === 9).length > 40,
+    "props/prédios do viewport inteiro desenham mesmo sem ler pixels");
+  snapUnit.splice(0, snapUnit.length, ...savedSnap);
+  if (prevUnit && savedPrev) prevUnit.splice(0, prevUnit.length, ...savedPrev);
+}
 // pub dominado: logo da torcida na frente, sem a elipse colorida antiga
 const pubProp = app.game.map.props.find(p => p.t === "pub");
 app.game.cam.x = pubProp.door[0] - 480;
@@ -673,6 +747,21 @@ document.getElementById("optDebugger").dispatch("change");
     "Ctrl+Shift+D abre o depurador sem clicar em botões");
   keydown({ key: "D", ctrlKey: true, shiftKey: true });
   ok(!app.game.debugOpen, "Ctrl+Shift+D fecha o depurador");
+  // botão visível do depurador no HUD (editar jogando)
+  ok(indexHtml.includes('id="btnDebugger"') &&
+     indexHtml.includes("🛠 Depurador"),
+    "HUD tem botão visível do depurador junto de Parar/SFX/Voltar");
+  document.getElementById("btnDebugger").click();
+  ok(app.game.debugOpen &&
+     document.getElementById("debugPanel").hidden === false &&
+     document.getElementById("btnDebugger").getAttribute("aria-pressed") === "true" &&
+     document.getElementById("btnDebugger").textContent.includes("aberto"),
+    "botão Depurador abre a paleta e marca estado ativo");
+  document.getElementById("btnDebugger").click();
+  ok(!app.game.debugOpen &&
+     document.getElementById("debugPanel").hidden === true &&
+     document.getElementById("btnDebugger").getAttribute("aria-pressed") === "false",
+    "botão Depurador fecha a paleta e desmarca o estado");
   // radial: segurar direito na loja abre os 3 botões; soltar no meio assalta
   const shopProp = app.game.map.props.find(p2 => p2.t === "shop" && p2.access);
   const shopIdx = app.game.map.props.filter(p2 => p2.t === "shop").indexOf(shopProp);

@@ -319,6 +319,8 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
 .hudButtons{display:grid;gap:4px}
 .hudButtons button{background:linear-gradient(#aeb9c6,#6d7b8c);color:#101216;
   border:2px solid #2c3644;border-radius:3px;font-weight:700;padding:3px 6px}
+.hudButtons button[aria-pressed="true"]{background:linear-gradient(#ffb25e,#e8892b);
+  border-color:#ffb25e;color:#101216;box-shadow:inset 0 0 0 1px #7a3d05}
 @media(max-width:900px){
   #bottomBar.hudBar{grid-template-columns:150px minmax(0,1fr)}
   .hudRight{grid-column:1/-1;min-height:104px}
@@ -342,3 +344,9 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
   .radialBtn{width:58px;height:58px}
   .radialBtn img{width:50px;height:50px}
 }
+
+/* fluxo da Briga MP: próximo passo sempre visível junto dos modos */
+.flowStatus{display:none;margin:10px 0;padding:10px 12px;border:2px solid #8f1218;border-radius:4px;background:#fff3d6;color:#4a3200;font-weight:700}
+.flowStatus.show{display:block}
+.flowStatus.error{background:#ffe1e1;color:#6b0d12}
+#inviteBox,#clientPanel,#startRow{scroll-margin-top:12px}

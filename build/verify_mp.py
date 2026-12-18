@@ -316,6 +316,16 @@ check('stun:stun.l.google.com:19302' in net_js and
 atlas = Image.open(os.path.join(ROOT, 'data/sprites.png'))
 check(atlas.size[0] == 4096 and len(sprites['frames']) > 1000,
       f"atlas {atlas.size}, {len(sprites['frames'])} quadros")
+# atlas embutido (data URI): recolorizar em file:// sem canvas tainted,
+# que abortava o desenho e deixava prédios como pegada preta
+atlas_uri = sprites.get('img', '')
+atlas_raw = (base64.b64decode(atlas_uri.split(',', 1)[1])
+             if atlas_uri.startswith('data:image/png;base64,') else b'')
+check(atlas_raw == open(os.path.join(ROOT, 'data/sprites.png'), 'rb').read()
+      and 'SPR.img' in app_js and 'recolorUnavailable' in app_js,
+      'atlas embutido em sprites.js e recolorização blindada (file://)')
+check('id="btnDebugger"' in index_html and 'btnDebugger' in app_js,
+      'botão visível do depurador no HUD (editar colisões jogando)')
 for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'police'):
     check(kind in sprites['anims'] and 'S4' in sprites['anims'][kind],
           f'animações de {kind}')

@@ -37,7 +37,8 @@ let host = null;                   // NET.HostSession (solo/host)
 let client = null;                 // NET.ClientSession (client)
 let myId = "p1";
 let lobbyPlayers = [];             // última lista conhecida (host ou cliente)
-let pendingPeers = [];             // convites gerados aguardando resposta/conexão
+let pendingPeers = [];             // convites aguardando resposta
+let inviteGenerating = false, lastInviteMode = null;
 let clientPeer = null;
 let clientLeaving = false;         // saída voluntária: não mostrar "conexão perdida"
 let ready = false;
@@ -73,19 +74,34 @@ function storedDebugLines(mapId) {
     ({ id: l.id, mode: l.mode, width: l.width, points: l.points.map(pt => [...pt]) }));
 }
 
-/* ---------------- imagens ---------------- */
-const atlasImg = new Image(); if (HAS_DATA) atlasImg.src = "data/sprites.png";
+/* ---------------- imagens ----------------
+   O atlas vai embutido em data/sprites.js (SPR.img, data URI) para a
+   recolorização da camisa poder ler pixels também em file:// — com
+   src="data/sprites.png" o Chrome marca o canvas como tainted e o
+   getImageData lança SecurityError, abortando o desenho no meio. */
+const atlasImg = new Image();
+if (HAS_DATA) atlasImg.src = SPR.img || "data/sprites.png";
 const shirtImgs = SHIRTS.map(s => { const im = new Image(); if (s.img) im.src = s.img; return im; });
 const emblemImgs = EMBLEMS.map(e => { const im = new Image(); if (e.img) im.src = e.img; return im; });
 const shirtPixels = new Array(24).fill(null);
+let recolorUnavailable = false; // leitura de pixels bloqueada (file://)
 function getShirtPixels(i) {
-  if (shirtPixels[i]) return shirtPixels[i];
+  if (shirtPixels[i]) return shirtPixels[i] === false ? null : shirtPixels[i];
+  if (recolorUnavailable) return null;
   const im = shirtImgs[i];
   if (!im.complete || !im.naturalWidth) return null;
-  const c = document.createElement("canvas"); c.width = c.height = 98;
-  const x = c.getContext("2d", { willReadFrequently: true });
-  x.drawImage(im, 0, 0);
-  shirtPixels[i] = x.getImageData(0, 0, 98, 98);
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 98;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(im, 0, 0);
+    shirtPixels[i] = x.getImageData(0, 0, 98, 98);
+  } catch (e) {
+    // Nunca deixar a recolorização derrubar o render: sem ler pixels,
+    // desenha o sprite original e os prédios continuam aparecendo.
+    recolorUnavailable = true;
+    shirtPixels[i] = false;
+    return null;
+  }
   return shirtPixels[i];
 }
 const bgImgs = {}, prevImgs = {};
@@ -98,24 +114,35 @@ function mapImg(map, prev) {
 /* cache de quadros recoloridos: kind|shirt|frame -> canvas */
 const recolorCache = new Map();
 function frameCanvas(kind, shirt, frameIdx) {
-  if (kind === "police" || shirt === null || shirt === undefined) return null;
+  if (kind === "police" || shirt === null || shirt === undefined ||
+      recolorUnavailable) return null;
   const key = kind + "|" + shirt + "|" + frameIdx;
   if (recolorCache.has(key)) return recolorCache.get(key);
   const sp = getShirtPixels(shirt);
   if (!sp || !atlasImg.complete || !atlasImg.naturalWidth) return null;
-  const [sx, sy, w, h] = SPR.frames[frameIdx];
-  const c = document.createElement("canvas"); c.width = w; c.height = h;
-  const x = c.getContext("2d", { willReadFrequently: true });
-  x.drawImage(atlasImg, sx, sy, w, h, 0, 0, w, h);
-  const img = x.getImageData(0, 0, w, h);
-  REC.recolorImageData(img, kind, sp);
-  x.putImageData(img, 0, 0);
-  if (recolorCache.size > 4000) recolorCache.clear();
-  recolorCache.set(key, c);
-  return c;
+  const frame = SPR.frames[frameIdx];
+  if (!frame) return null;
+  const [sx, sy, w, h] = frame;
+  try {
+    const c = document.createElement("canvas"); c.width = w; c.height = h;
+    const x = c.getContext("2d", { willReadFrequently: true });
+    x.drawImage(atlasImg, sx, sy, w, h, 0, 0, w, h);
+    const img = x.getImageData(0, 0, w, h); // SecurityError em file://
+    REC.recolorImageData(img, kind, sp);
+    x.putImageData(img, 0, 0);
+    if (recolorCache.size > 4000) recolorCache.clear();
+    recolorCache.set(key, c);
+    return c;
+  } catch (e) {
+    recolorUnavailable = true;
+    recolorCache.clear();
+    return null; // sprite original, sem abortar o resto do desenho
+  }
 }
 function blitFrame(ctx, frameIdx, x, y, kind, shirt) {
-  const [sx, sy, w, h] = SPR.frames[frameIdx];
+  const frame = SPR.frames[frameIdx];
+  if (!frame || !atlasImg.complete || !atlasImg.naturalWidth) return;
+  const [sx, sy, w, h] = frame;
   const rc = kind ? frameCanvas(kind, shirt, frameIdx) : null;
   if (rc) ctx.drawImage(rc, Math.round(x), Math.round(y));
   else ctx.drawImage(atlasImg, sx, sy, w, h, Math.round(x), Math.round(y), w, h);
@@ -295,6 +322,12 @@ function setNetMode(netMode) {
   menuOptions.netMode = NET.normalizeNetMode(netMode);
   saveMenuOptions();
   renderNetMode();
+  if (mode === "host" && $("offerCode").value &&
+      lastInviteMode && lastInviteMode !== menuOptions.netMode)
+    flowMsg("Você trocou o modo de rede: o convite gerado era do modo " +
+      "anterior e não vale mais. Clique em Criar partida de novo para " +
+      "gerar um convite no modo " +
+      (menuOptions.netMode === "internet" ? "Internet (STUN)." : "LAN."), true);
   return menuOptions.netMode;
 }
 document.querySelectorAll("[data-net-mode]").forEach(b => {
@@ -502,9 +535,11 @@ function renderHostLobby() {
   });
   const can = host.canStart();
   $("btnStart").disabled = !can;
-  $("startHint").textContent = can ? "" :
-    (lobbyPlayers.length < 2 ? "Adicione uma CPU ou convide um jogador." :
-     "Aguardando todos ficarem prontos.");
+  $("startHint").textContent = can
+    ? "Tudo pronto: clique em Começar partida."
+    : (lobbyPlayers.length < 2
+      ? "Esperando jogadores: envie o convite acima ou adicione uma CPU."
+      : "Aguardando todos os jogadores marcarem pronto.");
 }
 function renderClientLobby() {
   if (!client || !client.lobby) return;
@@ -591,14 +626,46 @@ $("btnStart").onclick = () => {
   enterGame(map, host.lobbyState().players);
 };
 
-/* convites P2P (LAN ou Internet com STUN, código manual) */
-$("btnInvite").onclick = async () => {
+/* convites P2P (LAN ou Internet com STUN, código manual).
+   Fluxo: clicar em "Criar partida" já gera o convite e rola até ele —
+   nenhum clique extra escondido abaixo dos mapas. */
+function flowMsg(text, isError) {
+  const el = $("modeFlow");
+  if (!el) return;
+  el.textContent = text || "";
+  el.classList.toggle("show", !!text);
+  el.classList.toggle("error", !!isError);
+}
+function scrollToEl(el) {
+  if (el && el.scrollIntoView)
+    el.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function webRtcProblem() {
+  if (typeof RTCPeerConnection !== "undefined" && RTCPeerConnection) return null;
+  return "WebRTC indisponível neste navegador/contexto, então não dá para " +
+    "criar a conexão P2P. Abra o jogo pelo arquivo local (index.html), " +
+    "por http://localhost ou por uma página https — não por " +
+    "http://IP-da-LAN. Enquanto isso, o modo Jogar sozinho (CPU) funciona.";
+}
+async function generateInvite() {
   if (!HAS_DATA) { applyDataState(); return; }
+  if (inviteGenerating) return;
   ensureHost();
+  const problem = webRtcProblem();
+  if (problem) {
+    $("inviteStatus").textContent = "⚠ " + problem;
+    flowMsg(problem, true);
+    scrollToEl($("inviteBox"));
+    return;
+  }
+  inviteGenerating = true;
   const netMode = renderNetMode();
-  $("inviteStatus").textContent = netMode === "internet"
-    ? "descobrindo endereço público (STUN)…"
-    : "a gerar convite…";
+  const waiting = netMode === "internet"
+    ? "Partida criada. Descobrindo endereço público (STUN) para gerar o convite…"
+    : "Partida criada. Gerando o código de convite…";
+  $("inviteStatus").textContent = waiting;
+  flowMsg(waiting);
+  scrollToEl($("inviteBox"));
   try {
     const peer = await NET.createHostPeer({
       mode: netMode,
@@ -618,6 +685,8 @@ $("btnInvite").onclick = async () => {
         pp.joined = !!p;
         if (!p) peer.close();
         renderHostLobby();
+        if (p) flowMsg(p.name + " entrou na sala. Quando todos estiverem " +
+          "prontos, clique em Começar partida (abaixo dos jogadores).");
       } else if (pp.joined) host.handle(clientId, msg);
     };
     peer.onclose = () => {
@@ -625,28 +694,60 @@ $("btnInvite").onclick = async () => {
       pendingPeers = pendingPeers.filter(x => x !== pp);
       renderHostLobby();
     };
-    peer.onstate = s => {
-      if (["failed", "disconnected", "closed"].includes(s))
-        $("connectStatus").textContent = "conexão: " + s;
+    peer.onstate = st => {
+      if (["failed", "disconnected", "closed"].includes(st)) {
+        const msg = "Conexão: " + st + ". Se o jogador não entrar, gere " +
+          "outro convite e repita a troca de códigos" +
+          (netMode === "internet"
+            ? " — NAT fechado/CGNAT pode impedir a ligação direta (TURN ainda não implementado)."
+            : " — confirme que os dois estão na mesma rede local.");
+        $("connectStatus").textContent = msg;
+        flowMsg(msg, st === "failed");
+      }
     };
     $("offerCode").value = peer.offerCode;
-    $("inviteStatus").textContent = (peer.warning ? "⚠ " + peer.warning + " " : "") +
-      "Convite gerado (" + (netMode === "internet" ? "Internet/STUN" : "LAN") +
-      "). Envie ao outro jogador e cole a resposta dele abaixo.";
+    lastInviteMode = netMode;
+    const done = (peer.warning ? "⚠ " + peer.warning + " " : "") +
+      "Convite pronto (" + (netMode === "internet" ? "Internet/STUN" : "LAN") +
+      "): copie o código abaixo e envie ao outro jogador. Depois cole a " +
+      "resposta dele e clique em Conectar.";
+    $("inviteStatus").textContent = done;
+    flowMsg(done, !!peer.warning);
+    scrollToEl($("inviteBox"));
+    $("btnCopyOffer").focus && $("btnCopyOffer").focus();
   } catch (e) {
-    $("inviteStatus").textContent = "Erro: " + e.message;
+    const msg = "Não consegui gerar o convite: " + e.message +
+      " Tente de novo; se continuar, abra o jogo pelo arquivo local, " +
+      "http://localhost ou https, ou jogue sozinho contra a CPU.";
+    $("inviteStatus").textContent = "⚠ " + msg;
+    flowMsg(msg, true);
+    scrollToEl($("inviteBox"));
+  } finally {
+    inviteGenerating = false;
   }
-};
+}
+$("btnInvite").onclick = () => generateInvite();
 $("btnConnect").onclick = async () => {
   const pp = pendingPeers.find(x => !x.joined && !x.answered);
-  if (!pp) { $("connectStatus").textContent = "Gere um convite primeiro."; return; }
+  if (!pp) {
+    const msg = "Nenhum convite aguardando resposta: clique em Criar partida " +
+      "(ou Gerar outro convite) e envie o código primeiro.";
+    $("connectStatus").textContent = msg; flowMsg(msg, true);
+    scrollToEl($("inviteBox")); return;
+  }
   try {
     await pp.peer.acceptAnswer($("answerCode").value);
     pp.answered = true;
     $("answerCode").value = "";
     $("connectStatus").textContent = "A ligar… o jogador aparece na sala quando conectar.";
+    flowMsg("Resposta aceita, ligando… o jogador aparece em Jogadores na sala. " +
+      "Quando estiver pronto, clique em Começar partida.");
+    scrollToEl($("startRow"));
   } catch (e) {
-    $("connectStatus").textContent = "Erro: " + e.message;
+    const msg = "Não consegui conectar com esse código de resposta: " +
+      e.message + " Confira se colou o código inteiro e se os dois estão " +
+      "no mesmo modo de rede (LAN ou Internet).";
+    $("connectStatus").textContent = "⚠ " + msg; flowMsg(msg, true);
   }
 };
 async function copyText(id, btn) {
@@ -664,6 +765,17 @@ $("btnCopyAnswer").onclick = e => copyText("joinAnswer", e.target);
 /* ---------------- sessão cliente ---------------- */
 $("btnJoin").onclick = async () => {
   if (!HAS_DATA) { applyDataState(); return; }
+  const problem = webRtcProblem();
+  if (problem) {
+    $("joinStatus").textContent = "⚠ " + problem;
+    flowMsg(problem, true); scrollToEl($("clientPanel")); return;
+  }
+  if (!$("joinOffer").value.trim()) {
+    const msg = "Cole primeiro o código de convite que o anfitrião enviou, " +
+      "aí clique em Gerar código de resposta.";
+    $("joinStatus").textContent = msg; flowMsg(msg, true);
+    $("joinOffer").focus && $("joinOffer").focus(); return;
+  }
   const netMode = renderNetMode();
   $("joinStatus").textContent = netMode === "internet"
     ? "descobrindo endereço público (STUN)…"
@@ -712,6 +824,10 @@ $("btnJoin").onclick = async () => {
     };
     clientPeer.onstate = s => {
       if (["failed", "disconnected"].includes(s) && !client.yourId)
+        flowMsg("Conexão falhou (" + s + "). " +
+            (netMode === "internet"
+              ? "NAT fechado/CGNAT pode impedir a ligação direta (TURN seria o plano B). Peça um convite novo ao anfitrião."
+              : "Confirme que estão na mesma rede e peça um convite novo ao anfitrião."), true);
         $("joinStatus").textContent = "Conexão falhou (" + s + "). " +
           (netMode === "internet"
             ? "NAT fechado/CGNAT pode impedir a ligação direta (TURN seria o plano B). Tente de novo com um convite novo."
@@ -722,8 +838,13 @@ $("btnJoin").onclick = async () => {
       ? "⚠ " + clientPeer.warning + " " : "") +
       "Resposta gerada (" + (netMode === "internet" ? "Internet/STUN" : "LAN") +
       "). Devolva o código ao anfitrião e aguarde ele conectar.";
+    flowMsg($("joinStatus").textContent, !!clientPeer.warning);
+    scrollToEl($("clientPanel"));
   } catch (e) {
-    $("joinStatus").textContent = "Erro: " + e.message;
+    const msg = "Não consegui gerar a resposta: " + e.message +
+      " Confira se colou o convite inteiro e se os dois estão no mesmo " +
+      "modo de rede (LAN ou Internet).";
+    $("joinStatus").textContent = "⚠ " + msg; flowMsg(msg, true);
   }
 };
 $("btnReady").onclick = () => {
@@ -734,8 +855,9 @@ $("btnReady").onclick = () => {
 };
 
 /* modos */
-document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
-function setMode(m) {
+document.querySelectorAll(".tabs button").forEach(b =>
+  b.onclick = () => setMode(b.dataset.mode, true));
+function setMode(m, fromClick) {
   mode = m;
   document.querySelectorAll(".tabs button").forEach(b =>
     b.setAttribute("aria-pressed", b.dataset.mode === m ? "true" : "false"));
@@ -752,6 +874,32 @@ function setMode(m) {
     }
   } else if (!HAS_DATA) {
     applyDataState();
+  }
+  if (!fromClick || !HAS_DATA) return;
+  /* clique no modo já anda o fluxo: nada de ação escondida abaixo da dobra */
+  if (m === "host") {
+    const netMode = renderNetMode();
+    const hasUsableInvite = $("offerCode").value &&
+      lastInviteMode === netMode &&
+      pendingPeers.some(x => !x.joined && !x.answered);
+    if (hasUsableInvite) {
+      flowMsg("Partida criada e convite já gerado abaixo: copie e envie ao " +
+        "outro jogador, depois cole a resposta dele e clique em Conectar.");
+      scrollToEl($("inviteBox"));
+    } else {
+      generateInvite(); // gera sozinho, rola até o convite e instrui
+    }
+  } else if (m === "solo") {
+    flowMsg("Modo solo pronto: escolha o mapa acima (se quiser trocar) e " +
+      "clique em Começar partida, aqui embaixo.");
+    scrollToEl($("startRow"));
+    $("btnStart").focus && $("btnStart").focus();
+  } else if (m === "client") {
+    flowMsg("Para entrar: cole abaixo o código de convite do anfitrião e " +
+      "clique em Gerar código de resposta. Devolva a resposta a ele e " +
+      "aguarde conectar; depois marque Estou pronto.");
+    scrollToEl($("clientPanel"));
+    $("joinOffer").focus && $("joinOffer").focus();
   }
 }
 
@@ -968,10 +1116,17 @@ function setDebugTool(tool) {
   game.debugTool = tool;
   updateDebugPanel();
 }
+function renderDebuggerButton() {
+  const b = $("btnDebugger");
+  if (!b) return;
+  b.setAttribute("aria-pressed", game.debugOpen ? "true" : "false");
+  b.textContent = game.debugOpen ? "🛠 Depurador aberto" : "🛠 Depurador";
+}
 function updateDebugPanel() {
   const panel = $("debugPanel");
   if (!panel) return;
   panel.hidden = !game.debugOpen;
+  renderDebuggerButton();
   const canEdit = debugCanEdit();
   $("debugRole").textContent = !game.map ? "" : canEdit
     ? "Você é o anfitrião: as linhas valem na hora para todos" +
@@ -2345,6 +2500,8 @@ $("btnStop").onclick = () => {
   if (game.sel.size) sendCommand({ t: "stop", units: [...game.sel] });
   cv.focus();
 };
+/* botão visível do depurador no HUD: editar o mapa jogando, sem atalho */
+$("btnDebugger").onclick = () => { toggleDebugger(); sfx.uiClick(); };
 function updateSelInfo(units) {
   const sel = units.filter(u => game.sel.has(u.id));
   const inside = sel.filter(u => u.insideShop !== null).length;

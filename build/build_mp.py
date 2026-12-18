@@ -920,9 +920,17 @@ def main():
             f"excluídos {len(excluded)}")
 
     frames, sheet_size = atlas.pack(os.path.join(OUT, 'sprites.png'))
+    # Atlas também embutido como data URI: em file:// (zip jogável), ler
+    # pixels de imagem local para recolorir a camisa lança SecurityError
+    # (canvas tainted) e abortava o desenho dos prédios. Data URI não
+    # contamina o canvas, igual às camisas/emblemas já embutidos.
+    with open(os.path.join(OUT, 'sprites.png'), 'rb') as fh:
+        atlas_uri = ('data:image/png;base64,' +
+                     base64.b64encode(fh.read()).decode())
     with open(os.path.join(OUT, 'sprites.js'), 'w') as f:
         f.write('const MP_SPRITES=' + json.dumps(
-            dict(frames=frames, anims=anims), separators=(',', ':')) + ';\n')
+            dict(frames=frames, anims=anims, img=atlas_uri),
+            separators=(',', ':')) + ';\n')
     with open(os.path.join(OUT, 'maps.js'), 'w') as f:
         f.write('const MP_MAPS=' + json.dumps(maps, separators=(',', ':')) + ';\n')
     log(f'atlas: {len(frames)} quadros {sheet_size} '
