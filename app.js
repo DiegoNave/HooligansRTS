@@ -2710,11 +2710,13 @@ function pubShopAt(wx, wy) {
            pubAccess, shopAccess, weaponAccess };
 }
 /* Menu radial da loja: clique direito abre na hora os 3 botões
-   laranja (25% menores) — jogar tijolo, assaltar € e quebrar sem
-   assaltar. Clicar num botão executa; clique fora/Esc cancela.
-   Ctrl+direito assalta direto. Toque longo abre no mobile. */
+   laranja (25% menores, depois mais 10%) — jogar tijolo, assaltar €
+   e quebrar sem assaltar. Clicar num botão executa; clique fora/Esc
+   cancela. Ctrl+direito assalta direto. Toque longo abre no mobile.
+   O menu de contexto do navegador é suprimido em toda a área do
+   jogo (canvas, radial/ícones, popups, HUD, minimapa, retratos). */
 const RADIAL_CENTERS = {
-  brick: [-42, -36], loot: [0, 0], thrash: [-36, 36],
+  brick: [-38, -33], loot: [0, 0], thrash: [-33, 32],
 };
 function brickRadialState(shopIdx, unitIds, weapon) {
   const prop = propByIndex(weapon ? "weapon" : "shop", shopIdx);
@@ -2741,8 +2743,8 @@ function openShopRadial(shopIdx, unitIds, run, sx, sy, weapon) {
   game.radial = { shop: shopIdx, weapon: !!weapon, units: [...unitIds],
                   run: !!run, x: sx, y: sy, hover: null,
                   brickEnabled: brickState.enabled };
-  menu.style.left = (clamp(sx, 72, W - 72) / W * 100) + "%";
-  menu.style.top = (clamp(sy, 72, H - 84) / H * 100) + "%";
+  menu.style.left = (clamp(sx, 65, W - 65) / W * 100) + "%";
+  menu.style.top = (clamp(sy, 65, H - 76) / H * 100) + "%";
   menu.hidden = false;
   document.querySelectorAll("[data-radial]").forEach(b => {
     b.classList.remove("hover");
@@ -2763,9 +2765,9 @@ function closeShopRadial() {
 }
 function radialHoverAt(sx, sy) {
   if (!game.radial) return null;
-  const cx = clamp(game.radial.x, 72, W - 72);
-  const cy = clamp(game.radial.y, 72, H - 84);
-  let best = null, bd = 36;
+  const cx = clamp(game.radial.x, 65, W - 65);
+  const cy = clamp(game.radial.y, 65, H - 76);
+  let best = null, bd = 32;
   for (const [key, [dx, dy]] of Object.entries(RADIAL_CENTERS)) {
     if (key === "brick" && !game.radial.brickEnabled) continue;
     const d = Math.hypot(sx - (cx + dx), sy - (cy + dy));
@@ -2794,6 +2796,28 @@ function chooseRadial(action) {
 }
 document.querySelectorAll("[data-radial]").forEach(b => {
   b.onclick = () => chooseRadial(b.dataset.radial);
+  // direito sobre o botão/ícone do radial nunca abre o menu do navegador
+  b.addEventListener("contextmenu", e => e.preventDefault());
+  b.addEventListener("mousedown", e => {
+    if (e.button === 2) e.preventDefault();
+  });
+  const im = b.querySelector ? b.querySelector("img") : null;
+  if (im) {
+    im.draggable = false;
+    im.addEventListener("contextmenu", e => e.preventDefault());
+    im.addEventListener("dragstart", e => e.preventDefault());
+  }
+});
+/* Menu de contexto do navegador suprimido em toda a área do jogo:
+   canvas, radial e ícones, popups, HUD, minimapa e retratos. O clique
+   direito de ordem/radial continua funcionando (mousedown), só o
+   menu do Chrome não aparece por cima. */
+$("game").addEventListener("contextmenu", e => e.preventDefault());
+$("bottomBar").addEventListener("contextmenu", e => e.preventDefault());
+$("leaderBar").addEventListener("contextmenu", e => e.preventDefault());
+$("radialMenu").addEventListener("contextmenu", e => e.preventDefault());
+$("radialMenu").addEventListener("mousedown", e => {
+  if (e.button === 2) e.preventDefault();
 });
 cv.addEventListener("mousedown", e => {
   cv.focus();
@@ -2846,7 +2870,7 @@ cv.addEventListener("mousedown", e => {
         // quebrada/dono defendendo: radial de saque na hora
         openShopRadial(weapon, sel, run, p.x, p.y, true);
       } else {
-        // intacta: direito continua mandando entrar para comprar
+        // intacta: direito manda entrar para comprar
         sendCommand({ t: "enterWeapon", units: sel, shop: weapon, run });
       }
       return;

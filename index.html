@@ -372,17 +372,17 @@ document.addEventListener("error", function (e) {
         <div id="radialMenu" hidden role="menu" aria-label="Comandos da loja">
           <button type="button" class="radialBtn radialBrick" data-radial="brick"
                   role="menuitem" title="Jogar tijolo (só perto de pilha de tijolos)">
-            <img data-fallback-hide src="data/hud/icon-brick.png" alt="">
+            <img draggable="false" data-fallback-hide src="data/hud/icon-brick.png" alt="">
             <span>Jogar tijolo</span>
           </button>
           <button type="button" class="radialBtn radialLoot" data-radial="loot"
                   role="menuitem" title="Assaltar: quebrar, entrar e saquear">
-            <img data-fallback-hide src="data/hud/icon-loot.png" alt="">
+            <img draggable="false" data-fallback-hide src="data/hud/icon-loot.png" alt="">
             <span>Assaltar €</span>
           </button>
           <button type="button" class="radialBtn radialThrash" data-radial="thrash"
                   role="menuitem" title="Quebrar sem assaltar">
-            <img data-fallback-hide src="data/hud/icon-thrash.png" alt="">
+            <img draggable="false" data-fallback-hide src="data/hud/icon-thrash.png" alt="">
             <span>Quebrar</span>
           </button>
           <p id="radialHint" role="status"></p>

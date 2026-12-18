@@ -897,7 +897,7 @@ document.getElementById("optDebugger").dispatch("change");
     "Ctrl+Shift+D abre o depurador sem clicar em botões");
   keydown({ key: "D", ctrlKey: true, shiftKey: true });
   ok(!app.game.debugOpen, "Ctrl+Shift+D fecha o depurador");
-  // botão visível do depurador no HUD (pedido do usuário: editar jogando)
+  // botão visível do depurador no HUD (pedido do Diego: editar jogando)
   ok(indexHtml.includes('id="btnDebugger"') &&
      indexHtml.includes("🛠 Depurador"),
     "HUD tem botão visível do depurador junto de Parar/SFX/Voltar");
@@ -982,7 +982,9 @@ document.getElementById("optDebugger").dispatch("change");
      indexHtml.includes('id="optLayout"'),
     "CSS vertical 9:16: HUD compacto, toque ≥40px, popup/depurador cabem");
   app.resizeCanvas(960, 540, 1); // volta ao tamanho dos testes seguintes
-  // radial: clique direito abre na hora; clicar no botão executa
+  // radial: clique direito abre na hora; clicar no botão executa.
+  // Menu de contexto do navegador suprimido em toda a área do jogo
+  // (regressão: Chrome abria "Salvar imagem como…" sobre o radial).
   const shopProp = app.game.map.props.find(p2 => p2.t === "shop" && p2.access);
   const shopIdx = app.game.map.props.filter(p2 => p2.t === "shop").indexOf(shopProp);
   const shop = app.host.game.shops[shopIdx];
@@ -1000,10 +1002,31 @@ document.getElementById("optDebugger").dispatch("change");
      document.getElementById("radialMenu").hidden === false &&
      radialButtons.length === 3 && mine.every(u => !u.order),
     "clique direito abre o radial na hora, sem segurar");
-  ok(styleCss.includes("width:132px;height:132px") &&
-     styleCss.includes(".radialBtn{position:absolute;width:48px") &&
+  ok(styleCss.includes("width:119px;height:119px") &&
+     styleCss.includes(".radialBtn{position:absolute;width:43px") &&
      styleCss.includes("width:min(510px,100%)"),
-    "radial e popups 25% menores (132/48/510px)");
+    "radial mais 10% menor (119/43px) e popups 510px");
+  const ctxPrevented = elx => {
+    let prevented = false;
+    elx.dispatch("contextmenu", { preventDefault() { prevented = true; },
+      stopPropagation() {} });
+    return prevented;
+  };
+  ok(ctxPrevented(document.getElementById("game")) &&
+     ctxPrevented(document.getElementById("radialMenu")) &&
+     ctxPrevented(radialButtons[0]) &&
+     ctxPrevented(document.getElementById("cv")) &&
+     ctxPrevented(document.getElementById("bottomBar")) &&
+     ctxPrevented(document.getElementById("minimap")) &&
+     ctxPrevented(document.getElementById("pubPopup")) &&
+     ctxPrevented(document.getElementById("weaponPopup")),
+    "contextmenu suprimido em jogo/radial/botão/canvas/HUD/minimapa/popups");
+  ok(styleCss.includes(".radialBtn img{width:38px;height:38px") &&
+     styleCss.includes("pointer-events:none;-webkit-user-drag:none") &&
+     styleCss.includes("#game img{-webkit-user-drag:none") &&
+     indexHtml.includes('draggable="false" data-fallback-hide src="data/hud/icon-brick.png"'),
+    "ícones do radial sem arrastar nem menu de imagem do navegador");
+  ok(!!app.game.radial, "contextmenu suprimido não fecha o radial aberto");
   const brickBtn = radialButtons.find(b => b.dataset.radial === "brick");
   ok(brickBtn.disabled === true && /pilha de tijolos/.test(brickBtn.title),
     "botão tijolo desabilitado longe de pilha, com o motivo");

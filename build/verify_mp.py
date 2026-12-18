@@ -356,12 +356,16 @@ check(all(x in index_html for x in
            'id="btnWeaponPopupClose"', 'id="btnWeaponPopupClose2"'))
       and 'function openWeaponPopup' in app_js
       and 'renderWeaponPanel' in app_js
-      and 'width:132px;height:132px' in style_css
-      and '.radialBtn{position:absolute;width:48px;height:48px' in style_css
+      and 'width:119px;height:119px' in style_css
+      and '.radialBtn{position:absolute;width:43px;height:43px' in style_css
       and 'width:min(510px,100%)' in style_css
       and 'Ctrl+direito' in index_html
-      and 'segurar o direito' not in index_html,
-      'menus 25% menores, radial no clique direito e popup da loja de armas')
+      and 'segurar o direito' not in index_html
+      and 'draggable="false"' in index_html
+      and '-webkit-user-drag:none' in style_css
+      and '$("game").addEventListener("contextmenu"' in app_js
+      and '$("radialMenu").addEventListener("contextmenu"' in app_js,
+      'menus menores (radial -10%), radial no clique direito, contextmenu suprimido')
 sim_js = open(os.path.join(ROOT, 'sim.js')).read()
 check('shopowner' in sim_js and 'OWNER_SHOT_DMG = 100' in sim_js
       and 'PROTECT_RADIUS' in sim_js and 'mnshirt00' in app_js
