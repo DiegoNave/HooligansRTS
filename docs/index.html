@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hooligans: Storm Over Europe — alfa multiplayer (só código)</title>
+<meta name="description" content="Recriação de fã, em alfa, do multiplayer de Hooligans: Storm Over Europe (2002). Repositório só com código: nenhum asset do jogo original é distribuído; você gera os dados da sua própria cópia.">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="topo">
+  <p class="selo">Projeto de fã · alfa · só código</p>
+  <h1>HOOLIGANS</h1>
+  <p class="subtitulo">STORM OVER EUROPE</p>
+  <p class="chamada">Recriação do multiplayer do clássico de 2002, rodando no navegador,
+  com ligação P2P direta entre os jogadores — sem servidor de jogo.</p>
+</header>
+
+<main class="palco">
+  <nav class="botoes" aria-label="Seções da página">
+    <a class="pilula" href="#sobre"><span class="icone" aria-hidden="true">●</span>Sobre o alfa</a>
+    <a class="pilula" href="#baixar"><span class="icone" aria-hidden="true">●</span>Baixar o código</a>
+    <a class="pilula" href="#jogar"><span class="icone" aria-hidden="true">●</span>Como jogar</a>
+    <a class="pilula" href="#multiplayer"><span class="icone" aria-hidden="true">●</span>LAN e internet</a>
+    <a class="pilula" href="#legal"><span class="icone" aria-hidden="true">●</span>Aviso legal</a>
+  </nav>
+
+  <div class="escudo">
+    <section id="sobre">
+      <h2>Sobre o alfa</h2>
+      <p>Este é um <strong>alfa só-código</strong>: o repositório contém apenas o código-fonte
+      da recriação, os extratores, os testes e a documentação. <strong>Nenhum asset do jogo
+      original é distribuído</strong> — nada de mapas, sprites, sons, imagens ou arquivos
+      <code>.x13</code>. Por isso <strong>não dá para jogar direto neste site</strong>: você
+      baixa o código, usa a <strong>sua própria cópia original</strong> do jogo e gera todos
+      os dados localmente, na sua máquina.</p>
+      <p>O que já funciona: menu no layout do original (Torcida, História, Briga MP, Opções e
+      Sobre), <strong>Last Man Standing</strong> nos 7 mapas multiplayer originais para
+      2–4 jogadores, cor e emblema da torcida, HUD no estilo do original, pubs capturáveis,
+      lojas saqueáveis, loja de armas, torre de tijolos, colisões do mapa, depurador e rede
+      P2P em LAN ou pela internet. Ainda faltam os outros modos de jogo, o modo História
+      jogável e vários sistemas do original — é um alfa, não o jogo pronto.</p>
+    </section>
+
+    <section id="baixar">
+      <h2>Baixar o código</h2>
+      <p>O código está no GitHub:</p>
+      <p><a class="botao-repo" href="https://github.com/DiegoNave/HooligansRTS">DiegoNave/HooligansRTS</a></p>
+      <p>Pré-requisitos: a sua cópia original de <em>Hooligans: Storm Over Europe</em>,
+      Python 3.9+ com Pillow e NumPy, ffmpeg e um navegador moderno com WebRTC.</p>
+      <ol>
+        <li>Clone o repositório:
+          <pre><code>git clone https://github.com/DiegoNave/HooligansRTS.git</code></pre>
+        </li>
+        <li>Copie da sua instalação original para uma pasta <code>game/</code> na raiz do
+          repositório, mantendo esta estrutura:
+          <pre><code>game/
+  Hooligans.x13
+  resource.x13
+  MPlevel/        (os 7 mapas multiplayer .x13)
+  Logos/          (team00.bmp … team21.bmp)</code></pre>
+        </li>
+        <li>Instale as dependências e rode o build — ele gera os dados
+          (<code>data/</code>) localmente a partir da sua cópia:
+          <pre><code>pip install -r requirements.txt
+python3 build/build_mp.py</code></pre>
+        </li>
+      </ol>
+      <p>A pasta <code>game/</code> e os dados gerados ficam fora do git. Não redistribua
+      os dados gerados.</p>
+    </section>
+
+    <section id="jogar">
+      <h2>Como jogar</h2>
+      <p>Depois do build, abra o <code>index.html</code> direto do disco ou sirva a pasta:</p>
+      <pre><code>python3 -m http.server 8000
+# abra http://localhost:8000/</code></pre>
+      <p>Para multiplayer, cada jogador abre a sua cópia por <code>file://</code> ou
+      <code>http://localhost</code> — não por <code>http://IP-da-LAN</code>, porque o
+      navegador só libera WebRTC em contexto seguro. Dá para jogar sozinho contra a CPU
+      para conhecer os mapas antes de chamar alguém.</p>
+    </section>
+
+    <section id="multiplayer">
+      <h2>LAN e internet (P2P direto)</h2>
+      <p>Não há servidor nem conta: a ligação é feita trocando dois códigos de texto por fora
+      (chat, e-mail, pendrive), uma vez por jogador. Na <strong>Briga MP</strong>, os dois
+      lados escolhem o mesmo modo de rede:</p>
+      <ol>
+        <li><strong>LAN</strong>: os aparelhos na mesma rede local, conexão direta sem
+          nenhum servidor.</li>
+        <li><strong>Internet (STUN)</strong>: servidores STUN públicos ajudam cada aparelho a
+          descobrir o próprio endereço público, que vai dentro do código que você mesmo
+          envia ao outro jogador. Nenhum dado do jogo passa por servidor. NAT muito fechado
+          ou CGNAT pode impedir a ligação direta — hoje não há relay de reserva.</li>
+      </ol>
+      <ol>
+        <li>Anfitrião: <strong>Criar partida</strong> → mapa e configuração →
+          <strong>Gerar código de convite</strong> → envie o código ao outro jogador.</li>
+        <li>Convidado: <strong>Entrar numa partida</strong> → cole o convite →
+          <strong>Gerar código de resposta</strong> → devolva o código ao anfitrião.</li>
+        <li>Anfitrião cola a resposta → <strong>Conectar</strong>. O convidado marca
+          <strong>Estou pronto</strong>. Repita para o 3º/4º jogador e/ou adicione CPU.</li>
+        <li>Anfitrião clica <strong>Começar partida</strong>. Chat no jogo: tecla
+          <strong>T</strong>.</li>
+      </ol>
+    </section>
+
+    <section id="legal">
+      <h2>Aviso legal</h2>
+      <p>Projeto de fã, sem afiliação com os detentores dos direitos de
+      <em>Hooligans: Storm Over Europe</em>. O nome do jogo e todos os assets originais
+      pertencem aos seus respectivos detentores. Este site e o repositório distribuem
+      apenas código-fonte próprio, sob licença MIT; nenhum arquivo do jogo original é
+      hospedado ou redistribuído aqui. Para jogar, você precisa da sua própria cópia
+      original do jogo.</p>
+    </section>
+  </div>
+</main>
+
+<footer class="rodape">
+  <p>Alfa só-código · <a href="https://github.com/DiegoNave/HooligansRTS">github.com/DiegoNave/HooligansRTS</a></p>
+</footer>
+</body>
+</html>

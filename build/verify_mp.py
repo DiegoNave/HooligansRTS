@@ -1,0 +1,316 @@
+#!/usr/bin/env python3
+"""Verifica os dados gerados contra a cópia original em game/:
+7 mapas, dimensões, slots/spawns, máscara KM, pubs/lojas, pilhas de tijolos, camisas, emblemas,
+SFX pontuais sem música/loops, atlas, assets do menu (5 funções)
+e assets do HUD/radial (retratos ifup* e ícones de comando).
+Uso: python3 build/verify_mp.py  (exit != 0 se algo falhar)"""
+import base64, glob, io, json, os, re, sys
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+GAME = os.environ.get('GAME', os.path.join(ROOT, 'game'))
+sys.path.insert(0, os.path.join(ROOT, 'tools'))
+sys.path.insert(0, os.path.join(ROOT, 'build'))
+import x13
+import hgt as hgtmod
+from levelparse import parse_logix_objects
+from build_mp import parse_slots, km_data, walk_components
+from PIL import Image
+
+fails = []
+def check(cond, msg):
+    print(('PASS ' if cond else 'FAIL ') + msg)
+    if not cond:
+        fails.append(msg)
+
+def load_const(file, name):
+    src = open(os.path.join(ROOT, file)).read()
+    assert src.startswith('const ' + name + '=')
+    return json.loads(src[len('const ' + name + '='):].rstrip().rstrip(';'))
+
+maps = load_const('data/maps.js', 'MP_MAPS')
+shirts = load_const('data/shirts.js', 'MP_SHIRTS')
+emblems = load_const('data/emblems.js', 'MP_EMBLEMS')
+sfx = load_const('data/sounds.js', 'MP_SFX')
+sprites = load_const('data/sprites.js', 'MP_SPRITES')
+manifest = json.load(open(os.path.join(ROOT, 'data/manifest.json')))
+
+check(len(maps) == 7, '7 mapas gerados')
+expected = {'mp1': ('MultiMayhem', [3000, 1440]), 'mp2': ('Small Brawl', [2320, 1080]),
+            'mp3': ('River Crossings', [3200, 1960]), 'mp4': ('Violent Forces', [2560, 1800]),
+            'mp5': ('Island Hopping', [3200, 1600]), 'mp6': ('Mixing up', [3200, 1600]),
+            'mp7': ('OperationMarket', [2320, 1160])}
+
+mp_files = {}
+for path in glob.glob(os.path.join(GAME, 'MPlevel', '*.x13')):
+    n = int(re.search(r'(\d+)\.x13$', os.path.basename(path), re.I).group(1))
+    mp_files[n] = path
+check(sorted(mp_files) == [1, 2, 3, 4, 5, 6, 7], '7 arquivos MPlevel na cópia original')
+expected_bricks = {'mp1': 9, 'mp2': 0, 'mp3': 13, 'mp4': 16,
+                   'mp5': 12, 'mp6': 4, 'mp7': 4}
+# acesso à fachada (face para piso plano, sem gráfico sobreposto):
+# acessíveis/total por mapa, auditado visualmente com overlay
+expected_shops_access = {'mp1': (29, 39), 'mp2': (9, 10), 'mp3': (59, 64),
+                         'mp4': (32, 33), 'mp5': (100, 100), 'mp6': (48, 48),
+                         'mp7': (51, 53)}
+expected_pubs_access = {'mp1': (4, 4), 'mp2': (4, 4), 'mp3': (8, 8),
+                        'mp4': (4, 4), 'mp5': (6, 6), 'mp6': (7, 8),
+                        'mp7': (4, 4)}
+# lojas de armas originais HLTWeaponShop: 27 no total; acessíveis pelo
+# mesmo critério de fachada (1 carro de armas em OperationMarket sem acesso)
+expected_weapons = {'mp1': 4, 'mp2': 1, 'mp3': 5, 'mp4': 5,
+                    'mp5': 4, 'mp6': 4, 'mp7': 4}
+expected_weapons_access = {'mp1': (4, 4), 'mp2': (1, 1), 'mp3': (5, 5),
+                           'mp4': (5, 5), 'mp5': (4, 4), 'mp6': (4, 4),
+                           'mp7': (3, 4)}
+resfiles = x13.load(os.path.join(GAME, 'resource.x13'))
+hg = {n[:-4].lower(): hgtmod.parse_hgt(b)
+      for n, b in resfiles.items() if n.lower().endswith('.hgt')}
+g13names = {n[:-4].lower() for n in resfiles if n.lower().endswith('.g13')}
+bmpnames = {n[:-4].lower() for n in resfiles if n.lower().endswith('.bmp')}
+del resfiles
+
+for m in maps:
+    title, px = expected[m['id']]
+    check(m['title'] == title and m['map_px'] == px, f"{m['id']} {title} {px}")
+    files = x13.load(mp_files[m['num']])
+    t2, tint, slots = parse_slots(files['Level'])
+    check(t2 == title and len(slots) == 8, f"{m['id']} Level: título e 8 slots (ordem posicional)")
+    check([s['orig'] for s in m['spawns']] ==
+          [[slots[i]['x'], slots[i]['y']] for i in (1, 2, 4, 5)],
+          f"{m['id']} spawns = slots Player1/2/3/4 do original")
+    check(m['police']['orig'] == [slots[3]['x'], slots[3]['y']],
+          f"{m['id']} spawn da polícia = slot Police do original")
+    gw, gh, walk, _ = km_data(files['Logix'])
+    walk_n = sum(r.count('1') for r in walk)
+    check([gw, gh] == [m['grid']['w'], m['grid']['h']] and walk == m['walk'],
+          f"{m['id']} máscara de colisão KM (terreno+setor+sem ocupante) "
+          f"idêntica à do Logix ({walk_n} células, "
+          f"{walk_n / (gw * gh):.0%} do mapa)")
+    comps = walk_components(walk, gw, gh)
+    check(comps == [walk_n],
+          f"{m['id']} máscara com um único componente conexo {comps}")
+    check(all(walk[s['y'] // 10][s['x'] // 20] == '1' for s in m['spawns'] + [m['police']]),
+          f"{m['id']} spawns andáveis (ajustes: {[s['adj'] for s in m['spawns']]})")
+    pubs = [p for p in m['props'] if p['t'] == 'pub']
+    shops = [p for p in m['props'] if p['t'] == 'shop']
+    weapons = [p for p in m['props'] if p['t'] == 'weapon']
+    check(len(pubs) >= 4 and len(shops) >= 5, f"{m['id']} pubs={len(pubs)} lojas={len(shops)}")
+    check(all(0 <= p['door'][0] < px[0] and 0 <= p['door'][1] < px[1]
+              for p in pubs + shops + weapons),
+          f"{m['id']} portas dentro do mapa")
+    shops_acc = sum(1 for p in shops if p.get('access'))
+    pubs_acc = sum(1 for p in pubs if p.get('access'))
+    check((shops_acc, len(shops)) == expected_shops_access[m['id']],
+          f"{m['id']} lojas acessíveis {shops_acc}/{len(shops)} "
+          f"(face para piso plano; resto é cenário sem acesso)")
+    check((pubs_acc, len(pubs)) == expected_pubs_access[m['id']],
+          f"{m['id']} pubs acessíveis {pubs_acc}/{len(pubs)}")
+    weapons_acc = sum(1 for p in weapons if p.get('access'))
+    check((weapons_acc, len(weapons)) == expected_weapons_access[m['id']] and
+          len(weapons) == expected_weapons[m['id']],
+          f"{m['id']} lojas de armas acessíveis {weapons_acc}/{len(weapons)} "
+          f"(HLTWeaponShop do original)")
+    check(all(walk[p['door'][1] // 10][p['door'][0] // 20] == '1'
+              for p in pubs + shops + weapons if p.get('access')),
+          f"{m['id']} portas acessíveis em célula andável da máscara nova")
+    check(all(p.get('access_seg', 0) >= 32
+              for p in pubs + shops + weapons if p.get('access')) and
+          all(p.get('access_seg', 99) < 32
+              for p in pubs + shops + weapons if not p.get('access')),
+          f"{m['id']} segmento livre de fachada separa acessível (>=32px) de sem acesso")
+    table = hgtmod.logix_resource_table(files['Logix'])
+    rdefs = hgtmod.resource_defs(files['ResourceSet'])
+    objs = parse_logix_objects(files['Logix'], table, hg, rdefs, g13names, bmpnames)
+    orig_weapons = sum(1 for o in objs if o['cls'] == 'HLTWeaponShop')
+    check(orig_weapons == expected_weapons[m['id']] == len(weapons),
+          f"{m['id']} HLTWeaponShop no Logix = geradas ({orig_weapons})")
+    orig_bricks = sorted(
+        (o['res'], o['gx'] * 20 + 10, o['gy'] * 10 + 5)
+        for o in objs if re.fullmatch(r'BrickB701-bricks2[0-7]', str(o.get('res', ''))))
+    gen_bricks = sorted((b['res'], b['x'], b['y']) for b in m.get('bricks', []))
+    check(gen_bricks == orig_bricks and len(gen_bricks) == expected_bricks[m['id']],
+          f"{m['id']} pilhas de tijolos = original ({len(gen_bricks)}; "
+          f"esperado {expected_bricks[m['id']]})")
+    check(all(b.get('r') == 56 and len(b.get('bb', [])) == 4 and
+              (not b.get('playable') or
+               (0 <= b['x'] < px[0] and 0 <= b['y'] < px[1]))
+              for b in m.get('bricks', [])),
+          f"{m['id']} pilhas jogáveis com bbox/raio de área válidos "
+          f"({sum(1 for b in m.get('bricks', []) if b.get('playable'))} jogáveis)")
+    for rel in (m['bg'], m['prev']):
+        p = os.path.join(ROOT, 'data', rel)
+        check(os.path.getsize(p) > 10000, f"{m['id']} {rel} ({os.path.getsize(p)//1024} KB)")
+    bg = Image.open(os.path.join(ROOT, 'data', m['bg']))
+    check(list(bg.size) == px, f"{m['id']} fundo nas dimensões do mapa {bg.size}")
+    # todos os quadros referenciados existem no atlas
+    refs = [f for p in m['props'] for f, _, _ in p['L'] + p.get('S', [])]
+    check(all(0 <= f < len(sprites['frames']) for f in refs),
+          f"{m['id']} {len(refs)} referências de quadro válidas")
+
+check(len(shirts) == 24 and len({s['family'] for s in shirts}) == 6,
+      '24 camisas, 6 famílias de cor')
+main_pack = x13.load(os.path.join(GAME, 'Hooligans.x13'))
+check(all(f'mnshirt{i:02d}.bmp' in main_pack for i in range(24)),
+      'mnshirt00..23.bmp existem no Hooligans.x13 original')
+check(all(s['img'].startswith('data:image/png;base64,') for s in shirts),
+      'imagens das camisas embutidas')
+check(len(emblems) == 22, '22 emblemas originais gerados')
+check(all(os.path.exists(os.path.join(GAME, 'Logos', f'team{i:02d}.bmp'))
+          for i in range(22)),
+      'team00..21.bmp existem em game/Logos')
+def png_of(data_uri):
+    return Image.open(io.BytesIO(base64.b64decode(data_uri.split(',', 1)[1])))
+emb_ok = True
+for e in emblems:
+    im = png_of(e['img']).convert('RGBA')
+    opaque_magenta = any(a > 0 and (r, g, b) == (255, 0, 255)
+                         for r, g, b, a in im.getdata())
+    transparent = any(a == 0 for _, _, _, a in im.getdata())
+    if im.size != (98, 98) or opaque_magenta:
+        emb_ok = False
+    e['_transparent'] = transparent
+check(emb_ok, 'emblemas 98x98 sem magenta opaco (transparência correta)')
+check(sum(1 for e in emblems if e['_transparent']) >= 20,
+      'magenta virou transparente nos emblemas que o tinham')
+check(os.path.getsize(os.path.join(ROOT, 'data/emblems_check.png')) > 10000,
+      'emblems_check.png existe')
+BANNED = {'audioloop', 'fightloop', 'stadium1', 'stadium3', 'mnvictory',
+          'mndefeat', 'mnvictoryloop', 'mndefeatloop', 'mnpubsplash', 'defeat'}
+check(not (set(sfx) & BANNED), 'nenhuma música/loop no pacote SFX')
+check(not any(re.fullmatch(r'crowd\d+', sid) for sid in sfx),
+      'sem crowd/ambiente contínuo no pacote SFX')
+required_sfx = ['hs01select0', 'hs01move0', 'hs02enter0', 'hs07loot0',
+                'hs09fight0', 'hs10select0', 'hs12die0', 'hs00die0', 'hs05die0',
+                'u001p', 'u002k', 'u005p', 'u007h', 'u009f', 'u010p', 'u012k',
+                'alarm', 'bell', 'brick1', 'mnbtclick2', 'mnbtclick3',
+                'obstglass1', 'spb1', 'spc1', 'spd1', 'polkick1',
+                'shotgun', 'explode', 'bomb', 'molotov']
+check(all(sid in sfx for sid in required_sfx),
+      f'SFX essenciais presentes ({len(sfx)} no pacote)')
+check(all(len(v) > 1000 for v in sfx.values()), 'SFX em mp3/base64 não vazios')
+check(manifest.get('emblems') == 22 and manifest.get('sfx', {}).get('count') == len(sfx),
+      'manifest registra emblemas e SFX')
+check({m['id']: m.get('bricks') for m in manifest['maps']} == expected_bricks and
+      sum(expected_bricks.values()) == 58,
+      'manifest registra 58 pilhas de tijolos (nenhuma em Small Brawl)')
+expected_playable = dict(expected_bricks, mp4=14)
+check({m['id']: m.get('bricks_playable') for m in manifest['maps']} == expected_playable,
+      'manifest registra pilhas jogáveis (2 fora do mapa em Violent Forces)')
+check({m['id']: (m.get('shops_accessible'), m.get('shops'))
+       for m in manifest['maps']} == expected_shops_access and
+      {m['id']: (m.get('pubs_accessible'), m.get('pubs'))
+       for m in manifest['maps']} == expected_pubs_access and
+      {m['id']: (m.get('weapons_accessible'), m.get('weapons'))
+       for m in manifest['maps']} == expected_weapons_access,
+      'manifest registra acessíveis por mapa (328/347 lojas, 37/38 pubs, '
+      '26/27 lojas de armas)')
+check(all(m.get('walk_components') == [m.get('walk_cells')]
+          for m in manifest['maps']),
+      'manifest registra máscara de colisão com componente único nos 7 mapas')
+# Menu no layout original: assets gerados dos arquivos de menu do jogo,
+# exatamente 5 funções em português e nenhum controle removido.
+menu = manifest.get('menu') or {}
+check(menu.get('labels') == ['Torcida', 'História', 'Briga MP', 'Opções', 'Sobre'],
+      'manifest registra as 5 funções do menu em português')
+check(all(src in main_pack for src in menu.get('sources', [])) and
+      len(menu.get('sources', [])) >= 14,
+      'fontes do menu existem no Hooligans.x13 original '
+      '(mnback/mnbt*/máscaras .a13/mncredits)')
+menu_files = []
+def collect_menu_files(obj):
+    if isinstance(obj, dict):
+        for v in obj.values():
+            collect_menu_files(v)
+    elif isinstance(obj, str):
+        menu_files.append(obj)
+collect_menu_files(menu.get('files', {}))
+check(len(menu_files) == 19 and
+      all(os.path.getsize(os.path.join(ROOT, rel)) > 1000 for rel in menu_files),
+      f'19 assets de menu gerados em data/menu/ ({len(menu_files)} no manifest)')
+expected_menu_size = {
+    'background.jpg': (1024, 768), 'title.png': (820, 168),
+    'shield.png': (710, 760),
+}
+for key in ('torcida', 'historia', 'briga', 'opcoes', 'sobre'):
+    expected_menu_size[f'button-{key}-normal.png'] = (526, 108)
+    expected_menu_size[f'button-{key}-active.png'] = (526, 108)
+    expected_menu_size[f'panel-{key}.png'] = (710, 520)
+check(all(Image.open(os.path.join(ROOT, 'data/menu', name)).size == size
+          for name, size in expected_menu_size.items()),
+      'dimensões dos assets do menu (fundo/título/escudo/botões/painéis)')
+index_html = open(os.path.join(ROOT, 'index.html')).read()
+style_css = open(os.path.join(ROOT, 'style.css')).read()
+check(re.findall(r'data-menu-panel="([^"]+)"', index_html) ==
+      ['torcida', 'historia', 'briga', 'opcoes', 'sobre'],
+      'menu com exatamente Torcida/História/Briga MP/Opções/Sobre, nesta ordem')
+check(all(f'src="data/menu/{name}"' in index_html
+          for name in expected_menu_size),
+      'index referencia fundo, título, escudo, botões e artes por <img> '
+      '(caminho que o empacotador reescreve para assets/data/menu/)')
+# Regressão 18 dez 2026: botões clicáveis mas invisíveis na página
+# empacotada — dependiam só de background-image do CSS. Rótulo em texto
+# visível + <img> sempre; CSS do menu sem url() para data/menu.
+check(all(f'<span class="menuBtnLabel">{label}</span>' in index_html
+          for label in menu.get('labels', [])) and
+      'class="menuBtn"><span class="srOnly">' not in index_html and
+      not re.search(r'url\(\s*"?data/menu/', style_css),
+      'botões do menu com rótulo em texto visível, sem depender de '
+      'background-image do CSS')
+check(not re.search(r'game\s*speed|scroll\s*speed', index_html, re.I),
+      'sem controle de velocidade de jogo/rolagem no menu')
+check('id="optVolume"' in index_html and 'id="btnProfileConfirm"' in index_html and
+      'id="storyList"' in index_html and 'Last Man Standing' in index_html,
+      'menu tem Confirmar da Torcida, lista da História, Briga MP e volume SFX')
+
+# HUD dentro do jogo + radial da loja: retratos e ícones originais.
+hud = manifest.get('hud') or {}
+check(all(src in main_pack for src in hud.get('sources', [])) and
+      len(hud.get('sources', [])) == 14,
+      'fontes do HUD existem no Hooligans.x13 original '
+      '(ifup01/02/03/05/07/09/10/12 + brck/loot/att e versões claras)')
+hud_files = []
+collect_menu_files(hud.get('files', {}))
+# collect_menu_files acumula em menu_files; separa os de HUD pelo caminho
+hud_files = [rel for rel in menu_files if rel.startswith('data/hud/')]
+check(len(hud_files) == 15 and
+      all(os.path.getsize(os.path.join(ROOT, rel)) > 500 for rel in hud_files),
+      f'15 assets de HUD gerados em data/hud/ ({len(hud_files)} no manifest)')
+check(all(Image.open(os.path.join(ROOT, 'data/hud', f'portrait-{kind}.png')).size == (42, 42)
+          for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch',
+                       'supporter', 'police')) and
+      all(Image.open(os.path.join(ROOT, 'data/hud', f'icon-{name}.png')).size == (29, 29)
+          for name in ('brick', 'brick-light', 'loot', 'loot-light',
+                       'thrash', 'thrash-light')),
+      'retratos do HUD 42x42 e ícones radiais originais 29x29')
+app_js = open(os.path.join(ROOT, 'app.js')).read()
+net_js = open(os.path.join(ROOT, 'net.js')).read()
+check(re.findall(r'data-radial="([^"]+)"', index_html) ==
+      ['brick', 'loot', 'thrash'] and
+      all(f'data/hud/icon-{name}.png' in index_html
+          for name in ('brick', 'loot', 'thrash')) and
+      'data/hud/portrait-' in app_js,
+      'radial com tijolo/assaltar/quebrar e retratos referenciados no HUD')
+check(all(x in index_html for x in
+          ('id="leaderBar"', 'id="bottomBar"', 'id="minimap"',
+           'id="unitPortraits"', 'id="fragsValue"', 'id="unitsValue"',
+           'data-net-mode="lan"', 'data-net-mode="internet"')) and
+      'Ctrl+Shift+D' in index_html and 'Ctrl+Shift+D' in app_js,
+      'HUD com líderes/minimapa/infobox/FRAGS/#UNITS, seletor LAN/Internet '
+      'e atalho Ctrl+Shift+D documentado')
+check('stun:stun.l.google.com:19302' in net_js and
+      'iceServersForMode' in net_js and 'srflx' in net_js,
+      'Internet com STUN público e candidato srflx no código manual')
+
+atlas = Image.open(os.path.join(ROOT, 'data/sprites.png'))
+check(atlas.size[0] == 4096 and len(sprites['frames']) > 1000,
+      f"atlas {atlas.size}, {len(sprites['frames'])} quadros")
+for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'police'):
+    check(kind in sprites['anims'] and 'S4' in sprites['anims'][kind],
+          f'animações de {kind}')
+check(os.path.getsize(os.path.join(ROOT, 'data/recolor_check.png')) > 10000,
+      'recolor_check.png existe')
+excluded = {m['id']: m['excluded_playable'] for m in manifest['maps'] if m['excluded_playable']}
+print('  objetos jogáveis fora do mapa excluídos:', excluded or 'nenhum')
+
+print(f"\n{len(fails)} falhas" if fails else "\nTudo confere.")
+sys.exit(1 if fails else 0)

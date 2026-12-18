@@ -1,0 +1,25 @@
+# Cópia original do jogo (nunca commitar)
+game/
+
+# Dados gerados localmente pelo build a partir da cópia original
+data/
+work/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Node / testes
+node_modules/
+
+# Temporários e sistema
+*.tmp
+*.log
+.DS_Store
+Thumbs.db
+
+# Registros de sincronização locais
+*.sync-record
+.sync/

@@ -1,0 +1,742 @@
+// Teste de fumaça da interface: carrega dados + sim/recolor/net + app.js com
+// stubs de DOM/canvas, monta o lobby, começa uma partida solo contra a CPU,
+// avança frames (host simula + renderiza) e exercita comandos.
+// Uso: node test/test_app.mjs
+import fs from "fs";
+import path from "path";
+import { fileURLToPath } from "url";
+
+const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+const read = f => fs.readFileSync(path.join(ROOT, f), "utf8");
+let pass = 0, fail = 0;
+const ok = (c, m) => { if (c) { pass++; console.log("PASS", m); } else { fail++; console.log("FAIL", m); } };
+
+const drawCalls = [];
+const ctxStub = new Proxy({}, {
+  get: (t, k) => {
+    if (k === "measureText") return () => ({ width: 10 });
+    if (k === "createLinearGradient") return () => ({ addColorStop() {} });
+    if (k === "getImageData") return (x, y, w, h) => ({ data: new Uint8ClampedArray(w * h * 4), width: w, height: h });
+    if (["drawImage", "ellipse", "fill", "stroke", "setLineDash",
+         "fillRect", "strokeRect", "fillText"].includes(k))
+      return (...args) => drawCalls.push({ k, args, fillStyle: t.fillStyle, globalAlpha: t.globalAlpha });
+    if (typeof t[k] !== "undefined") return t[k];
+    return () => {};
+  },
+  set: (t, k, v) => { t[k] = v; return true; },
+});
+function el(tag) {
+  const e = {
+    tagName: (tag || "div").toUpperCase(), style: {}, children: [], dataset: {},
+    classList: { toggle() {}, add() {}, remove() {} },
+    _attrs: {}, _html: "", textContent: "", value: "", hidden: false,
+    checked: true, disabled: false, width: 960, height: 540,
+    complete: true, naturalWidth: 98, naturalHeight: 98,
+    setAttribute(k, v) { this._attrs[k] = v; },
+    getAttribute(k) { return this._attrs[k]; },
+    _listeners: {},
+    addEventListener(type, fn) { (this._listeners[type] ??= []).push(fn); },
+    removeEventListener() {},
+    dispatch(type, ev) {
+      (this._listeners[type] || []).forEach(fn => fn(ev || {}));
+    },
+    appendChild(c) { this.children.push(c); return c; },
+    append(...cs) { cs.forEach(c => this.children.push(c)); },
+    prepend(c) { this.children.unshift(c); },
+    _btns: {},
+    _dataButtons() {
+      // botões data-* do innerHTML viram elementos clicáveis (cache por html)
+      const key = this._html;
+      if (this._btnKey !== key) {
+        this._btnKey = key; this._btns = {};
+        for (const m of key.matchAll(/<button data-([a-z-]+)="([^"]*)"/g)) {
+          const b = el("button");
+          const camel = m[1].replace(/-([a-z])/g, (_, c) => c.toUpperCase());
+          b.dataset[camel] = m[2];
+          (this._btns[m[1]] ??= []).push(b);
+        }
+      }
+      return this._btns;
+    },
+    querySelector(sel) {
+      const m = /^\[data-([a-z-]+)\]$/.exec(sel || "");
+      if (m) return (this._dataButtons()[m[1]] || [])[0] || null;
+      return el();
+    },
+    querySelectorAll(sel) {
+      const m = /^\[data-([a-z-]+)\]$/.exec(sel || "");
+      if (m) return this._dataButtons()[m[1]] || [];
+      return [];
+    },
+    getContext: () => ctxStub,
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 960, height: 540 }),
+    focus() {}, select() {}, click() { if (this.onclick) this.onclick(); },
+    remove() {},
+  };
+  Object.defineProperty(e, "innerHTML", {
+    get() { return this._html; },
+    set(v) { this._html = v; if (!v) this.children = []; },
+  });
+  Object.defineProperty(e, "firstChild", { get() { return this.children[0] || el(); } });
+  return e;
+}
+const elements = {};
+const tabButtons = ["solo", "host", "client"].map(m => {
+  const b = el("button"); b.dataset.mode = m; return b;
+});
+const debugToolButtons = ["home", "block", "free", "erase"].map(t => {
+  const b = el("button"); b.dataset.debugTool = t; return b;
+});
+const debugLayerButtons = ["shops", "bars", "bricks", "weapons"].map(t => {
+  const b = el("button"); b.dataset.debugLayer = t; return b;
+});
+const menuButtons = ["torcida", "historia", "briga", "opcoes", "sobre"].map(t => {
+  const b = el("button"); b.dataset.menuPanel = t; return b;
+});
+const netModeButtons = ["lan", "internet"].map(t => {
+  const b = el("button"); b.dataset.netMode = t; return b;
+});
+const radialButtons = ["brick", "loot", "thrash"].map(t => {
+  const b = el("button"); b.dataset.radial = t; return b;
+});
+const menuSections = ["torcida", "historia", "briga", "opcoes", "sobre"].map(t => {
+  const section = el("section");
+  section.dataset.menuSection = t;
+  section.hidden = t !== "briga";
+  return section;
+});
+const windowListeners = {};
+const storageData = {
+  hooligans_mp_profile_v1: JSON.stringify(
+    { name: "Restaurado", team: "Torcida Salva", shirt: 5, emblem: 3 }),
+};
+globalThis.localStorage = {
+  getItem: k => storageData[k] ?? null,
+  setItem: (k, v) => { storageData[k] = String(v); },
+};
+globalThis.document = {
+  getElementById: id => (elements[id] ??= el()),
+  createElement: tag => el(tag),
+  querySelectorAll: sel => (sel === ".tabs button" ? tabButtons
+    : sel === "[data-debug-tool]" ? debugToolButtons
+    : sel === "[data-debug-layer]" ? debugLayerButtons
+    : sel === "[data-menu-panel]" ? menuButtons
+    : sel === "[data-menu-section]" ? menuSections
+    : sel === "[data-net-mode]" ? netModeButtons
+    : sel === "[data-radial]" ? radialButtons
+    : sel === ".sfxToggle" ? [document.getElementById("btnSfx"),
+                               document.getElementById("btnSfxGame")] : []),
+  activeElement: el("body"),
+  execCommand: () => true,
+};
+globalThis.window = globalThis;
+globalThis.addEventListener = (type, fn) => {
+  (windowListeners[type] ??= []).push(fn);
+};
+globalThis.Image = class { constructor() { this.complete = true; this.naturalWidth = 98; } set src(v) { this._src = v; } get src() { return this._src; } };
+let rafCb = null;
+globalThis.requestAnimationFrame = cb => { rafCb = cb; };
+// valores iniciais do formulário
+document.getElementById("inName").value = "Jogador Teste";
+document.getElementById("inTeam").value = "Minha torcida";
+document.getElementById("cfgLeaders").value = "1";
+document.getElementById("cfgCash").value = "1000";
+document.getElementById("cfgSlots").value = "4";
+document.getElementById("cfgPolice").checked = true;
+document.getElementById("cfgGameType").value = "last-man-standing";
+document.getElementById("optVolume").value = "90";
+document.getElementById("optCollision").checked = false;
+document.getElementById("optDebugger").checked = false;
+
+const code = ["data/maps.js", "data/sprites.js", "data/shirts.js",
+  "data/emblems.js", "data/sounds.js",
+  "sim.js", "audio.js", "recolor.js", "net.js", "app.js"].map(read).join("\n;\n") +
+  "\n;globalThis.__app = { get host() { return host; }, get game() { return game; }," +
+  " get sfx() { return sfx; }, get myEmblem() { return myEmblem; }," +
+  " get emblemImgs() { return emblemImgs; }," +
+  " setMode, sendCommand, viewUnits, viewProjectiles, brickAt, pubShopAt, returnToLobby, enterGame, pushSnap, draw," +
+  " toggleDebugger, setDebugTool, finishDebugDraft, undoDebugLines, debugCanvasMouse," +
+  " get debugStore() { return debugStore; }," +
+  " get menuPanel() { return menuPanel; }, get menuOptions() { return menuOptions; }," +
+  " get myShirt() { return myShirt; }, setMenuPanel, profile," +
+  " updateHud, toggleHud, renderRecruit, openShopRadial, closeShopRadial," +
+  " chooseRadial, brickRadialState, renderNetMode, setNetMode };";
+eval(code);
+const app = globalThis.__app;
+
+ok(document.getElementById("shirtGrid").children.length === 24, "lobby mostra as 24 camisas");
+ok(document.getElementById("emblemGrid").children.length === 22, "lobby mostra os 22 emblemas");
+ok(app.host && new Set(app.host.players.map(p => p.emblem)).size === app.host.players.length,
+  "emblemas distintos na sala (anfitrião + CPU)");
+ok(app.sfx && typeof app.sfx.toggleMuted === "function" &&
+   Object.keys(app.sfx.sounds).length > 100,
+  "player de SFX carregado com o pacote original (sem música)");
+ok(document.getElementById("mapGrid").children.length === 7, "lobby mostra os 7 mapas");
+ok(app.host && app.host.players.length === 2, "modo solo já traz uma CPU na sala");
+ok(app.host.canStart(), "solo pode começar (anfitrião + CPU prontos)");
+// menu principal: exatamente 5 funções, troca de painel com aria-pressed
+const indexHtml = read("index.html");
+ok(menuButtons.map(b => b.dataset.menuPanel).join(",") ===
+   "torcida,historia,briga,opcoes,sobre" &&
+   app.menuPanel === "briga" &&
+   menuSections.find(x => x.dataset.menuSection === "briga").hidden === false,
+  "menu abre em Briga MP com Torcida/História/Briga MP/Opções/Sobre");
+for (const panel of ["torcida", "historia", "opcoes", "sobre", "briga"]) {
+  menuButtons.find(b => b.dataset.menuPanel === panel).click();
+  ok(app.menuPanel === panel &&
+     menuButtons.find(b => b.dataset.menuPanel === panel)
+       .getAttribute("aria-pressed") === "true" &&
+     menuSections.filter(x => !x.hidden).length === 1 &&
+     menuSections.find(x => x.dataset.menuSection === panel).hidden === false,
+    "painel " + panel + " abre sozinho e marca aria-pressed");
+}
+ok(!/game\s*speed|scroll\s*speed/i.test(indexHtml),
+  "sem controle de velocidade de jogo/rolagem no HTML do menu");
+ok(indexHtml.includes("HOOLIGANS") &&
+   indexHtml.includes('src="data/menu/shield.png"') &&
+   indexHtml.includes('src="data/menu/button-sobre-active.png"') &&
+   indexHtml.includes('src="data/menu/background.jpg"'),
+  "menu referencia título, escudo, fundo e botões por <img> no HTML");
+// regressão 18 dez 2026: botões clicáveis mas invisíveis na página
+// empacotada — dependiam só de background-image do CSS, cujo url() quebra
+// quando o CSS é servido/embutido com outra base. Rótulo em texto visível
+// + imagem por <img> (caminho reescrito pelo empacotador) sempre.
+const styleCss = read("style.css");
+const menuLabels = { torcida: "Torcida", historia: "História",
+  briga: "Briga MP", opcoes: "Opções", sobre: "Sobre" };
+ok(Object.entries(menuLabels).every(([key, label]) =>
+     indexHtml.includes('<span class="menuBtnLabel">' + label + "</span>") &&
+     indexHtml.includes('src="data/menu/button-' + key + '-normal.png"') &&
+     indexHtml.includes('src="data/menu/button-' + key + '-active.png"')),
+  "5 botões do menu com rótulo em texto visível e imagens normal/ativo por <img>");
+ok(!/url\(\s*"?data\/menu\//.test(styleCss) &&
+   styleCss.includes(".menuBtnLabel") &&
+   styleCss.includes("min-height:54px"),
+  "menu não depende de background-image do CSS e botão tem altura mínima visível");
+
+// Torcida: perfil salvo restaura ao abrir; Confirmar salva e sincroniza
+ok(document.getElementById("inName").value === "Restaurado" &&
+   document.getElementById("inTeam").value === "Torcida Salva" &&
+   app.myShirt === 5 && app.myEmblem === 3,
+  "perfil salvo é restaurado ao abrir (nick/time/camisa/emblema)");
+ok(document.getElementById("profilePlayerPreview").textContent === "Restaurado" &&
+   document.getElementById("profileTeamPreview").textContent === "Torcida Salva" &&
+   document.getElementById("profileShirtPreview").src &&
+   document.getElementById("profileEmblemPreview").src,
+  "prévia grande da Torcida mostra jogador, time, camisa e emblema");
+document.getElementById("inName").value = "Jogador Teste";
+document.getElementById("inTeam").value = "Minha torcida";
+document.getElementById("shirtGrid").children[0].click();
+document.getElementById("emblemGrid").children[0].click();
+document.getElementById("btnProfileConfirm").click();
+const savedProfile = JSON.parse(storageData.hooligans_mp_profile_v1);
+ok(savedProfile.name === "Jogador Teste" && savedProfile.team === "Minha torcida" &&
+   savedProfile.shirt === 0 && savedProfile.emblem === 0 &&
+   app.host.players[0].name === "Jogador Teste" &&
+   app.host.players[0].team === "Minha torcida",
+  "Confirmar da Torcida salva o perfil e sincroniza com a sala");
+
+// História: 11 fases originais, só a 1 existente no single-player
+menuButtons.find(b => b.dataset.menuPanel === "historia").click();
+const storyButtons = document.getElementById("storyList").children
+  .map(li => li.children[0]);
+ok(storyButtons.length === 11 &&
+   storyButtons[0].children[0].textContent.includes("Going Dutch") &&
+   storyButtons[9].children[0].textContent.includes("City's Blowback") &&
+   storyButtons[10].children[0].textContent.includes("Fase 11"),
+  "História lista as 11 fases originais (fase 11 sem título no arquivo)");
+ok(storyButtons[0].children[1].textContent.includes("single-player") &&
+   storyButtons.slice(1).every(b =>
+     b.children[1].textContent.includes("bloqueada")) &&
+   document.getElementById("btnStoryRumble").disabled === true,
+  "só a fase 1 marcada como existente; 2–11 em breve/bloqueadas e RUMBLE off");
+storyButtons[1].click();
+ok(document.getElementById("storyBriefing").textContent.includes("France") &&
+   document.getElementById("storyBriefing").textContent.includes("bloqueada"),
+  "selecionar fase bloqueada mostra briefing honesto, sem fingir que joga");
+
+// Briga MP: modos solo/host/cliente continuam no painel-escudo
+menuButtons.find(b => b.dataset.menuPanel === "briga").click();
+ok(document.getElementById("cfgGameType").value === "last-man-standing" &&
+   document.getElementById("mapGrid").children[0].children[1].children.length >= 0,
+  "Briga MP mostra tipo de jogo Last Man Standing e níveis MP1–MP7");
+tabButtons.find(b => b.dataset.mode === "host").click();
+ok(document.getElementById("hostPanel").hidden === false &&
+   document.getElementById("inviteBox").hidden === false,
+  "Briga MP: criar partida LAN mostra convite/resposta");
+tabButtons.find(b => b.dataset.mode === "client").click();
+ok(document.getElementById("clientPanel").hidden === false &&
+   document.getElementById("hostPanel").hidden === true,
+  "Briga MP: entrar LAN mostra painel do cliente");
+tabButtons.find(b => b.dataset.mode === "solo").click();
+ok(document.getElementById("hostPanel").hidden === false &&
+   document.getElementById("inviteBox").hidden === true && app.host.canStart(),
+  "Briga MP: voltar ao solo mantém a sala pronta");
+
+// Opções: SFX liga/desliga e volume persistido (sem música)
+menuButtons.find(b => b.dataset.menuPanel === "opcoes").click();
+document.getElementById("optVolume").value = "35";
+document.getElementById("optVolume").dispatch("input");
+ok(Math.abs(app.sfx.volume - 0.35) < 1e-9 &&
+   storageData.hooligans_mp_sfx_volume === "0.35" &&
+   document.getElementById("optVolumeValue").textContent === "35%",
+  "volume dos SFX ajusta e persiste");
+document.getElementById("btnSfx").click();
+ok(app.sfx.muted === true && storageData.hooligans_mp_sfx_muted === "1" &&
+   document.getElementById("btnSfx").getAttribute("aria-pressed") === "false",
+  "Opções desliga os SFX e persiste");
+document.getElementById("btnSfx").click();
+ok(app.sfx.muted === false && storageData.hooligans_mp_sfx_muted === "0",
+  "Opções religa os SFX");
+
+// Sobre: abre, explica o projeto e não tem sair/fechar
+menuButtons.find(b => b.dataset.menuPanel === "sobre").click();
+ok(app.menuPanel === "sobre" && indexHtml.includes("Recriação de fã") &&
+   !/id="btn(Exit|Sair|Close)"/.test(indexHtml),
+  "Sobre abre com créditos/estado e sem botão de sair");
+menuButtons.find(b => b.dataset.menuPanel === "briga").click();
+
+
+// começa a partida pelo botão
+document.getElementById("btnStart").click();
+ok(app.game.on && app.game.map.id === "mp2", "partida solo começou em Small Brawl");
+ok(app.host.game && app.host.game.units.length === 18, "12 hardcore + 6 polícia em campo");
+
+// avança ~10 s de frames (host simula a 20 Hz + renderiza)
+let ts = 0;
+for (let i = 0; i < 200; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
+ok(app.game.snap && app.game.snap.tick >= 190, "host simulou e gerou snapshots (" +
+  (app.game.snap ? app.game.snap.tick : 0) + " ticks)");
+const units = app.viewUnits();
+ok(units.length >= 18, "render tem as unidades interpoladas (" + units.length + ")");
+// pub dominado: logo da torcida na frente, sem a elipse colorida antiga
+const pubProp = app.game.map.props.find(p => p.t === "pub");
+app.game.cam.x = pubProp.door[0] - 480;
+app.game.cam.y = pubProp.door[1] - 270;
+app.game.snap.pubs[0] = ["p1", null, 0];
+drawCalls.length = 0;
+app.draw();
+const pubEmblem = drawCalls.find(c => c.k === "drawImage" &&
+  c.args[0] === app.emblemImgs[app.myEmblem] && c.args[3] === 34 && c.args[4] === 34);
+ok(!!pubEmblem && Math.abs(pubEmblem.args[1] + 17 - 480) < 1,
+  "pub dominado mostra o emblema da torcida na frente da porta");
+ok(!drawCalls.some(c => c.k === "ellipse" && c.args[2] === 16 && c.args[3] === 7),
+  "marcação elíptica colorida antiga saiu da frente do bar");
+// pub neutro sendo dominado: emblema do time aparece semitransparente
+app.game.snap.pubs[0] = [null, "p1", 0.5];
+drawCalls.length = 0;
+app.draw();
+const capturingEmblem = drawCalls.find(c => c.k === "drawImage" &&
+  c.args[0] === app.emblemImgs[app.myEmblem] && c.args[3] === 34);
+ok(!!capturingEmblem && capturingEmblem.globalAlpha > 0.6 && capturingEmblem.globalAlpha < 0.75,
+  "captura de pub neutro mostra o emblema semitransparente");
+const cpu = units.filter(u => u.owner !== "p1" && u.owner !== "police");
+const cpuSpawn = app.game.map.spawns[1];
+ok(cpu.some(u => Math.hypot(u.x - cpuSpawn.x, u.y - cpuSpawn.y) > 60),
+  "CPU saiu do spawn a 0,5x (não ficou parada)");
+
+// comando do jogador local pela mesma via da interface
+const mine = units.filter(u => u.owner === "p1").map(u => u.id);
+const before = units.find(u => u.owner === "p1");
+app.sendCommand({ t: "move", units: mine, x: before.x + 300, y: before.y, run: true });
+for (let i = 0; i < 120; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
+const after = app.viewUnits().find(u => u.id === before.id);
+ok(Math.hypot(after.x - before.x, after.y - before.y) > 80,
+  "unidade do jogador obedeceu ao comando a 0,5x");
+ok(app.viewUnits().every(u => u.insideShop === null || Number.isInteger(u.insideShop)),
+  "viewUnits expõe insideShop para não renderizar quem está dentro");
+
+// loja de armas na interface: direito entra, painel compra, botão sai
+{
+  const wprop = app.game.map.props.find(p => p.t === "weapon");
+  const hitW = app.pubShopAt((wprop.base[0] + wprop.base[2]) / 2,
+    (wprop.base[1] + wprop.base[3]) / 2);
+  ok(hitW.weapon === 0 && hitW.weaponAccess === true,
+    "clique reconhece a loja de armas acessível de Small Brawl");
+  const hg = app.host.game;
+  const rat = hg.units.find(u => u.owner === "p1" && u.kind === "rat");
+  const biker = hg.units.find(u => u.owner === "p1" && u.kind === "biker");
+  [rat, biker].forEach((u, i) => {
+    u.x = wprop.door[0] + (i - 0.5) * 18; u.y = wprop.door[1] + 16;
+    u.path = []; u.order = null;
+  });
+  hg.players.find(p => p.id === "p1").cash = 1000;
+  app.game.sel = new Set([rat.id, biker.id]);
+  app.game.cam.x = Math.max(0, (wprop.base[0] + wprop.base[2]) / 2 - 480);
+  app.game.cam.y = Math.max(0, (wprop.base[1] + wprop.base[3]) / 2 - 270);
+  drawCalls.length = 0;
+  app.draw();
+  ok(drawCalls.some(c => c.k === "fillText" && String(c.args[0]).includes("🔫")),
+    "marcador 🔫 na porta da loja de armas");
+  document.getElementById("cv").dispatch("mousedown", {
+    button: 2,
+    clientX: (wprop.base[0] + wprop.base[2]) / 2 - app.game.cam.x,
+    clientY: (wprop.base[1] + wprop.base[3]) / 2 - app.game.cam.y,
+  });
+  ok(app.game.selWeapon === 0, "direito na loja de armas abre o painel dela");
+  for (let i = 0; i < 160 && rat.insideWeapon === null; i++) {
+    ts += 50; const cb = rafCb; rafCb = null; cb(ts);
+  }
+  ok(rat.insideWeapon === 0 && biker.insideWeapon === 0,
+    "direito mandou entrar: desapareceram dentro da loja de armas");
+  ok(app.viewUnits().find(u => u.id === rat.id).insideWeapon === 0,
+    "viewUnits expõe insideWeapon (não renderiza quem está dentro)");
+  const box = document.getElementById("recruitBox");
+  ok(box.innerHTML.includes("Loja de armas") &&
+     box.innerHTML.includes("Comprar Faca nv1 (dano 10) €25") &&
+     box.innerHTML.includes("Comprar Corrente nv1 (dano 15) €50") &&
+     box.innerHTML.includes("Sair da loja"),
+    "painel lista quem está dentro com Comprar por tipo e Sair da loja");
+  const buyBtn = box.querySelectorAll("[data-buy-weapon]")
+    .find(b => Number(b.dataset.buyWeapon) === rat.id);
+  ok(!!buyBtn && typeof buyBtn.onclick === "function",
+    "botão Comprar da faca existe e é clicável");
+  buyBtn.click();
+  for (let i = 0; i < 10; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
+  ok(rat.weapon === 1 && hg.players.find(p => p.id === "p1").cash === 975,
+    "comprar pelo painel: faca nível 1, €25 debitados");
+  ok(app.viewUnits().find(u => u.id === rat.id).weapon === 1,
+    "snapshot/viewUnits expõe nível da arma para os pips");
+  const leaveBtn = box.querySelector("[data-leave-weapon]");
+  ok(!!leaveBtn, "botão Sair da loja existe no painel");
+  leaveBtn.click();
+  for (let i = 0; i < 10; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
+  ok(rat.insideWeapon === null && biker.insideWeapon === null,
+    "Sair da loja devolve todo mundo para fora");
+}
+
+// Voltar ao lobby durante a partida (barra inferior), sem reload
+const playersBefore = app.host.players.map(p => [p.id, p.shirt, p.emblem]);
+document.getElementById("btnBackGame").click();
+ok(document.getElementById("lobby").hidden === false &&
+   document.getElementById("game").hidden === true && !app.game.on,
+  "Voltar ao lobby no solo: lobby visível, jogo escondido, sem reload");
+ok(app.menuPanel === "briga" &&
+   menuSections.find(x => x.dataset.menuSection === "briga").hidden === false,
+  "Voltar ao lobby cai no painel Briga MP");
+ok(app.host.game === null && app.host.canStart() &&
+   JSON.stringify(app.host.players.map(p => [p.id, p.shirt, p.emblem])) ===
+     JSON.stringify(playersBefore),
+  "sala preservada após voltar (jogadores/CPU prontos para reiniciar)");
+document.getElementById("btnStart").click();
+ok(app.game.on && app.host.game, "dá para começar outra partida depois de voltar");
+// mesmo botão no overlay de fim de partida
+document.getElementById("overlay").hidden = false;
+document.getElementById("btnBack").click();
+ok(document.getElementById("lobby").hidden === false &&
+   document.getElementById("game").hidden === true &&
+   document.getElementById("overlay").hidden === true,
+  "Voltar ao lobby do overlay também funciona sem reload");
+// torre de tijolos na interface: mapa com pilhas, hover e postura
+app.host.setConfig({ mapId: "mp1" });
+document.getElementById("btnStart").click();
+ok(app.game.on && app.game.map.id === "mp1" && app.game.map.bricks.length === 9,
+  "MultiMayhem tem 9 pilhas de tijolos na interface");
+const brick0 = app.game.map.bricks[0];
+ok(app.brickAt(brick0.x, brick0.y) === 0, "clique na pilha/área reconhece a torre");
+app.game.cam.x = Math.max(0, brick0.x - 480);
+app.game.cam.y = Math.max(0, brick0.y - 270);
+app.game.hoverBrick = 0;
+drawCalls.length = 0;
+app.draw();
+ok(drawCalls.some(c => c.k === "ellipse" && c.args[2] === 56 && c.args[3] === 28),
+  "hover mostra a área discreta da pilha de tijolos");
+const myIds = app.host.game.units.filter(u => u.owner === "p1").slice(0, 2).map(u => u.id);
+app.host.game.units.filter(u => myIds.includes(u.id)).forEach((u, i) => {
+  u.x = brick0.x + 40 + i * 14; u.y = brick0.y + 12; u.path = []; u.order = null;
+});
+app.sendCommand({ t: "turret", units: myIds, brick: 0, run: true });
+for (let i = 0; i < 160; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
+ok(app.viewUnits().filter(u => myIds.includes(u.id))
+    .every(u => u.turret === 0 && u.state === "turret"),
+  "viewUnits expõe postura de torre para marcador/render");
+ok(Array.isArray(app.viewProjectiles()), "viewProjectiles expõe tijolos em voo");
+// colisão + acesso na interface: overlay C e loja sem acesso não clicável
+const noAccess = app.game.map.props.find(p => p.t === "shop" && p.access === false);
+ok(!!noAccess, "MultiMayhem tem loja sem acesso marcada nos dados");
+const hit = app.pubShopAt((noAccess.base[0] + noAccess.base[2]) / 2,
+  (noAccess.base[1] + noAccess.base[3]) / 2);
+ok(hit.shop !== null && hit.shopAccess === false,
+  "clique na fachada sobreposta reconhece loja sem acesso");
+ok(app.game.showCollision === false, "overlay de colisão desligado por padrão");
+app.game.cam.x = Math.max(0, noAccess.base[0] - 400);
+app.game.cam.y = Math.max(0, noAccess.base[1] - 240);
+app.game.showCollision = true;
+drawCalls.length = 0;
+app.draw();
+ok(drawCalls.filter(c => c.k === "fillRect" &&
+    String(c.fillStyle).includes("255,40,40")).length > 100,
+  "overlay C desenha células de colisão translúcidas");
+ok(drawCalls.some(c => c.k === "fillText" &&
+    String(c.args[0]).includes("sem acesso")),
+  "overlay C marca loja sem acesso");
+app.game.showCollision = false;
+document.getElementById("btnBackGame").click();
+ok(!app.game.on && document.getElementById("lobby").hidden === false,
+  "volta ao lobby também depois da partida com torre");
+
+// depurador F2: paleta, linha de colisão, prévia, Esc, apagar, persistência
+document.getElementById("btnStart").click(); // mp1 (mapa atual da sala)
+ok(app.game.on && app.game.map.id === "mp1", "partida para testar o depurador");
+const keydown = ev => (windowListeners.keydown || [])
+  .forEach(fn => fn({ preventDefault() {}, ...ev }));
+const cvEl = document.getElementById("cv");
+const mouse = (button, x, y) => cvEl.dispatch("mousedown",
+  { button, clientX: x, clientY: y, ctrlKey: false, shiftKey: false });
+ok(document.getElementById("debugPanel").hidden !== false || !app.game.debugOpen,
+  "depurador fechado por padrão");
+keydown({ key: "F2" });
+ok(app.game.debugOpen && document.getElementById("debugPanel").hidden === false,
+  "F2 abre o depurador com a paleta ao lado do canvas");
+const blockBtn = debugToolButtons.find(b => b.dataset.debugTool === "block");
+blockBtn.click();
+ok(app.game.debugTool === "block" && blockBtn.getAttribute("aria-pressed") === "true",
+  "ferramenta Colisões ativa e marcada (aria-pressed)");
+// desenha uma linha com cliques: prévia mostra os quadrados vermelhos
+app.game.cam.x = 1000; app.game.cam.y = 500;
+app.game.mouse = { x: 300, y: 200, in: true };
+mouse(0, 100, 100);
+mouse(0, 300, 100);
+ok(app.game.debugDraft && app.game.debugDraft.points.length === 2,
+  "cliques marcam os pontos da linha");
+drawCalls.length = 0;
+app.draw();
+ok(drawCalls.some(c => c.k === "fillRect" &&
+    String(c.fillStyle).includes("255,30,30")),
+  "prévia mostra os quadrados vermelhos que a linha vai bloquear");
+keydown({ key: "Enter" });
+ok(!app.game.debugDraft && app.game.debugLines.length === 1 &&
+   app.game.debugLines[0].mode === "block",
+  "Enter termina a linha e aplica a colisão");
+const lineCells = app.game.debugWalk[60][60]; // célula da linha (1200,600)
+ok(app.host.game.debugLines.length === 1 &&
+   !app.host.game.nav.walkableAt(1200, 600) && lineCells === "0",
+  "linha vale na simulação do anfitrião (quadrado vermelho bloqueia)");
+ok(JSON.parse(storageData.hooligans_mp_debug_lines_v1).maps.mp1.length === 1,
+  "linha salva por mapa no localStorage");
+// Esc cancela rascunho sem aplicar
+mouse(0, 120, 140);
+ok(!!app.game.debugDraft, "nova linha em rascunho");
+keydown({ key: "Escape" });
+ok(!app.game.debugDraft && app.game.debugLines.length === 1,
+  "Esc cancela a linha sem aplicar");
+// direito tira o último ponto
+mouse(0, 120, 140); mouse(0, 220, 140);
+mouse(2, 220, 140);
+ok(app.game.debugDraft && app.game.debugDraft.points.length === 1,
+  "botão direito remove o último ponto");
+keydown({ key: "Escape" });
+// apagar linhas clicando nela + desfazer
+debugToolButtons.find(b => b.dataset.debugTool === "erase").click();
+mouse(0, 200, 100); // em cima da linha desenhada (mundo 1200,600)
+ok(app.game.debugLines.length === 0 && app.host.game.nav.walkableAt(1200, 600) ===
+   (app.game.map.walk[60][60] === "1"),
+  "Apagar linhas: clique na linha apaga ela inteira e libera a máscara");
+keydown({ key: "z", ctrlKey: true });
+ok(app.game.debugLines.length === 1, "Ctrl+Z desfaz o apagar");
+// exportar/importar JSON pela caixa do painel
+document.getElementById("btnDebugExport").click();
+const exportedJson = JSON.parse(document.getElementById("debugJson").value);
+ok(exportedJson.version === 1 && exportedJson.maps.mp1.length === 1,
+  "exportar JSON preenche a caixa com as linhas por mapa");
+document.getElementById("debugJson").value = JSON.stringify(
+  { version: 1, maps: { mp1: [] } });
+document.getElementById("btnDebugImport").click();
+ok(app.game.debugLines.length === 0, "importar JSON aplica as linhas importadas");
+keydown({ key: "z", ctrlKey: true });
+ok(app.game.debugLines.length === 1, "desfazer também vale após importar");
+// camadas ligam/desligam
+const shopsLayer = debugLayerButtons.find(b => b.dataset.debugLayer === "shops");
+shopsLayer.click();
+ok(app.game.debugLayers.shops === false &&
+   shopsLayer.getAttribute("aria-pressed") === "false",
+  "camada Lojas alterna no depurador");
+shopsLayer.click();
+// solo pausa com o depurador aberto
+const tickPaused = app.host.game.tick;
+for (let i = 0; i < 20; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
+ok(app.host.game.tick === tickPaused,
+  "solo: simulação pausa com o depurador aberto");
+keydown({ key: "F2" });
+ok(!app.game.debugOpen && document.getElementById("debugPanel").hidden === true,
+  "F2 fecha o depurador");
+for (let i = 0; i < 20; i++) { ts += 50; const cb = rafCb; rafCb = null; cb(ts); }
+ok(app.host.game.tick > tickPaused, "fechar o depurador retoma a simulação");
+// voltar ao lobby e reiniciar preserva as linhas do mapa
+document.getElementById("btnBackGame").click();
+document.getElementById("btnStart").click();
+ok(app.game.on && app.game.debugLines.length === 1 &&
+   app.host.game.debugLines.length === 1,
+  "voltar ao lobby e reiniciar preserva as linhas do mapa");
+document.getElementById("btnBackGame").click();
+
+// Opções reais de entrada: overlay de colisão + depurador abertos ao entrar
+document.getElementById("optCollision").checked = true;
+document.getElementById("optCollision").dispatch("change");
+document.getElementById("optDebugger").checked = true;
+document.getElementById("optDebugger").dispatch("change");
+ok(JSON.parse(storageData.hooligans_mp_options_v1).collision === true &&
+   JSON.parse(storageData.hooligans_mp_options_v1).debugger === true,
+  "opções de colisão/depurador persistem");
+document.getElementById("btnStart").click();
+ok(app.game.on && app.game.showCollision === true && app.game.debugOpen === true &&
+   document.getElementById("debugPanel").hidden === false,
+  "entrar na partida aplica overlay de colisão e depurador das Opções");
+keydown({ key: "F2" });
+document.getElementById("btnBackGame").click();
+document.getElementById("optCollision").checked = false;
+document.getElementById("optCollision").dispatch("change");
+document.getElementById("optDebugger").checked = false;
+document.getElementById("optDebugger").dispatch("change");
+
+
+/* ---------- HUD + radial da loja + atalho + seletor LAN/Internet ---------- */
+{
+  // seletor de rede persiste e explica privacidade do STUN
+  netModeButtons.find(b => b.dataset.netMode === "internet").click();
+  ok(app.menuOptions.netMode === "internet" &&
+     JSON.parse(storageData.hooligans_mp_options_v1).netMode === "internet" &&
+     netModeButtons.find(b => b.dataset.netMode === "internet")
+       .getAttribute("aria-pressed") === "true" &&
+     /endereço público/.test(document.getElementById("netModeHint").textContent) &&
+     /Nenhum dado do jogo passa por servidor/.test(
+       document.getElementById("netModeHint").textContent),
+    "seletor Internet (STUN) persiste e avisa privacidade/NAT");
+  netModeButtons.find(b => b.dataset.netMode === "lan").click();
+  ok(app.menuOptions.netMode === "lan",
+    "seletor volta para LAN (sem STUN)");
+
+  document.getElementById("btnStart").click(); // mp1
+  ok(app.game.on && app.game.map.id === "mp1", "partida para testar o HUD");
+  const mine = app.host.game.units.filter(u => u.owner === "p1");
+  app.game.sel = new Set(mine.map(u => u.id));
+  app.host.game.players[0].frags = 3;
+  app.pushSnap(app.host.tick(0.05));
+  app.updateHud(app.game.snap);
+  ok(/€/.test(document.getElementById("cashBox").textContent) &&
+     document.getElementById("fragsValue").textContent === "0003" &&
+     document.getElementById("unitsValue").textContent === "0006",
+    "HUD mostra dinheiro, FRAGS e #UNITS em LED verde");
+  ok(document.getElementById("leaderPortraits").children.length === 1 &&
+     document.getElementById("unitPortraits").children.length === 6,
+    "HUD mostra retrato do líder e retratos das selecionadas");
+  ok(document.getElementById("minimap").width === 176 &&
+     document.getElementById("bottomBar").hidden === false,
+    "minimapa do HUD presente com a barra inferior visível");
+  // retrato do líder seleciona líder+grupo
+  app.game.sel = new Set([mine[1].id]);
+  document.getElementById("leaderPortraits").children[0].click();
+  ok(app.game.sel.size === 6,
+    "clique no retrato do líder seleciona líder+grupo");
+  // Ctrl+clique num retrato tira da seleção
+  app.updateHud(app.host.tick(0.05));
+  const portraitBtn = document.getElementById("unitPortraits").children[0];
+  portraitBtn.onclick({ ctrlKey: true, metaKey: false });
+  ok(app.game.sel.size === 5, "Ctrl+clique no retrato tira da seleção");
+  // minimapa: esquerdo centraliza, direito manda mover
+  const mini = document.getElementById("minimap");
+  mini.dispatch("mousedown", { button: 0, clientX: 480, clientY: 270,
+    ctrlKey: false, preventDefault() {} });
+  const camAfterMini = { ...app.game.cam };
+  ok(camAfterMini.x > 0 && camAfterMini.y >= 0,
+    "clique esquerdo no minimapa centraliza a câmera");
+  app.game.sel = new Set(mine.map(u => u.id));
+  mini.dispatch("mousedown", { button: 2, clientX: 20, clientY: 20,
+    ctrlKey: false, preventDefault() {} });
+  ok(mine.some(u => u.order && u.order.t === "move"),
+    "clique direito no minimapa manda a seleção mover");
+  // painel do pub estilo print: estado/renda reais + SELECT ALL + recrutar
+  const pub = app.game.map.props.find(p2 => p2.t === "pub" && p2.access);
+  const pubIdx = app.game.map.props.filter(p2 => p2.t === "pub").indexOf(pub);
+  app.host.game.pubs[pubIdx].owner = "p1";
+  mine.forEach((u, i) => { u.x = pub.door[0] + i * 10 - 20;
+    u.y = pub.door[1] + 8; u.path = []; u.order = null; });
+  app.game.selPub = pubIdx; app.game.selShop = null; app.game.selWeapon = null;
+  app.renderRecruit(app.host.tick(0.05));
+  const pubHtml = document.getElementById("recruitBox").innerHTML;
+  ok(pubHtml.includes("PUB") && pubHtml.includes("SELECIONAR TODOS") &&
+     pubHtml.includes("€300/min") && pubHtml.includes("data-recruit") &&
+     !pubHtml.includes("GOODS"),
+    "painel do pub mostra estado/renda reais, SELECT ALL e recrutar (sem €500 inventado)");
+  // Espaço recolhe/mostra a barra inferior
+  keydown({ key: " " });
+  ok(app.game.hudCollapsed && document.getElementById("bottomBar").hidden === true,
+    "Espaço recolhe a barra inferior do HUD");
+  keydown({ key: " " });
+  ok(!app.game.hudCollapsed && document.getElementById("bottomBar").hidden === false,
+    "Espaço mostra a barra inferior de novo");
+  // atalho do depurador sem clicar: Ctrl+Shift+D abre e fecha
+  ok(!app.game.debugOpen, "depurador fechado antes do atalho");
+  keydown({ key: "D", ctrlKey: true, shiftKey: true });
+  ok(app.game.debugOpen && document.getElementById("debugPanel").hidden === false,
+    "Ctrl+Shift+D abre o depurador sem clicar em botões");
+  keydown({ key: "D", ctrlKey: true, shiftKey: true });
+  ok(!app.game.debugOpen, "Ctrl+Shift+D fecha o depurador");
+  // radial: segurar direito na loja abre os 3 botões; soltar no meio assalta
+  const shopProp = app.game.map.props.find(p2 => p2.t === "shop" && p2.access);
+  const shopIdx = app.game.map.props.filter(p2 => p2.t === "shop").indexOf(shopProp);
+  const shop = app.host.game.shops[shopIdx];
+  shop.broken = false; shop.hp = shop.maxHp; shop.loot = shop.totalLoot;
+  mine.forEach((u, i) => { u.x = shop.x + i * 10 - 20; u.y = shop.y + 30;
+    u.path = []; u.order = null; u.insideShop = null; });
+  app.game.sel = new Set(mine.map(u => u.id));
+  app.game.selPub = null;
+  app.game.cam.x = Math.max(0, shop.x - 480);
+  app.game.cam.y = Math.max(0, shop.y - 270);
+  const shopScreenX = shop.x - app.game.cam.x;
+  const shopScreenY = shop.y - app.game.cam.y;
+  mouse(2, shopScreenX, shopScreenY);
+  ok(!!app.game.pendingRight && mine.every(u => !u.order),
+    "pressionar direito na loja espera (não assalta na hora)");
+  await new Promise(r => setTimeout(r, 430));
+  ok(!!app.game.radial &&
+     document.getElementById("radialMenu").hidden === false &&
+     radialButtons.length === 3,
+    "segurar direito abre o radial com tijolo/assaltar €/punho");
+  const brickBtn = radialButtons.find(b => b.dataset.radial === "brick");
+  ok(brickBtn.disabled === true && /pilha de tijolos/.test(brickBtn.title),
+    "botão tijolo desabilitado longe de pilha, com o motivo");
+  cvEl.dispatch("mouseup", { button: 2,
+    clientX: Math.max(96, Math.min(864, shopScreenX)),
+    clientY: Math.max(96, Math.min(430, shopScreenY)),
+    ctrlKey: false, shiftKey: false });
+  ok(!app.game.radial && mine.every(u => u.order && u.order.t === "loot"),
+    "soltar sobre assaltar (€) no meio manda assaltar");
+  // clique direito rápido continua assaltando
+  mine.forEach(u => { u.order = null; });
+  mouse(2, shopScreenX, shopScreenY);
+  cvEl.dispatch("mouseup", { button: 2, clientX: shopScreenX,
+    clientY: shopScreenY, ctrlKey: false, shiftKey: false });
+  ok(mine.every(u => u.order && u.order.t === "loot"),
+    "clique direito rápido na loja continua assaltando");
+  // punho pelo botão do radial
+  mine.forEach(u => { u.order = null; });
+  app.openShopRadial(shopIdx, mine.map(u => u.id), false,
+    shopScreenX, shopScreenY);
+  radialButtons.find(b => b.dataset.radial === "thrash").click();
+  ok(mine.every(u => u.order && u.order.t === "thrash"),
+    "botão punho manda quebrar sem assaltar");
+  // Esc cancela o radial sem mandar ordem
+  mine.forEach(u => { u.order = null; });
+  app.openShopRadial(shopIdx, mine.map(u => u.id), false,
+    shopScreenX, shopScreenY);
+  keydown({ key: "Escape" });
+  ok(!app.game.radial && mine.every(u => !u.order),
+    "Esc cancela o radial sem executar");
+  // tijolo perto da pilha: botão habilita e manda brickShop
+  const brick = app.game.map.bricks.find(b => b.id === 931);
+  const brickShop = app.host.game.shops[16];
+  mine.forEach((u, i) => { u.x = brick.x + i * 10 - 20; u.y = brick.y + 6;
+    u.path = []; u.order = null; });
+  app.pushSnap(app.host.tick(0.05));
+  app.pushSnap(app.host.tick(0.05));
+  app.openShopRadial(16, mine.map(u => u.id), false, 480, 270);
+  ok(brickBtn.disabled === false, "perto da pilha o botão tijolo habilita");
+  brickBtn.click();
+  ok(mine.some(u => u.order && u.order.t === "brickShop"),
+    "botão tijolo manda jogar tijolo na loja");
+  document.getElementById("btnBackGame").click();
+}
+
+console.log("\n" + pass + " passaram, " + fail + " falharam");
+process.exit(fail ? 1 : 0);

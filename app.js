@@ -1,0 +1,2417 @@
+"use strict";
+/* Interface do multiplayer: lobby (solo/anfitrião/cliente), renderização com
+   interpolação de snapshots, entrada RTS por mouse e chat.
+   A simulação roda só no anfitrião (sim.js); clientes enviam comandos. */
+const $ = id => document.getElementById(id);
+const SIM = window.HMP_SIM, NET = window.HMP_NET, REC = window.HMP_RECOLOR;
+const AUDIO = window.HMP_AUDIO;
+const MAPS = MP_MAPS, SHIRTS = MP_SHIRTS, SPR = MP_SPRITES; // const globais dos data/*.js
+const EMBLEMS = MP_EMBLEMS;
+const sfx = new AUDIO.SfxPlayer({ sounds: MP_SFX }); // só SFX pontuais, sem música
+const W = 960, H = 540;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+let mode = "solo";                 // solo | host | client
+let myShirt = 0;
+let myEmblem = 0;
+let host = null;                   // NET.HostSession (solo/host)
+let client = null;                 // NET.ClientSession (client)
+let myId = "p1";
+let lobbyPlayers = [];             // última lista conhecida (host ou cliente)
+let pendingPeers = [];             // convites gerados aguardando resposta/conexão
+let clientPeer = null;
+let clientLeaving = false;         // saída voluntária: não mostrar "conexão perdida"
+let ready = false;
+
+/* ---------------- depurador F2: linhas de colisão por mapa ----------------
+   A linha desenhada define os quadrados vermelhos (células 20×10).
+   Formato salvo/exportado: {version:1, maps:{mp1:[{id,mode,width,
+   points:[[x,y],...]}]}} — mode "block" bloqueia, "free" libera. */
+const DEBUG_STORAGE_KEY = "hooligans_mp_debug_lines_v1";
+function loadDebugStore() {
+  try {
+    const raw = typeof localStorage !== "undefined" &&
+      localStorage.getItem(DEBUG_STORAGE_KEY);
+    const obj = raw ? JSON.parse(raw) : null;
+    if (obj && obj.version === 1 && obj.maps && typeof obj.maps === "object") {
+      const maps = {};
+      for (const m of MAPS)
+        if (obj.maps[m.id]) maps[m.id] = SIM.validateDebugLines(obj.maps[m.id], m);
+      return { version: 1, maps };
+    }
+  } catch (e) { /* armazenamento indisponível/corrompido: começa vazio */ }
+  return { version: 1, maps: {} };
+}
+let debugStore = loadDebugStore();
+function saveDebugStore() {
+  try {
+    if (typeof localStorage !== "undefined")
+      localStorage.setItem(DEBUG_STORAGE_KEY, JSON.stringify(debugStore));
+  } catch (e) { /* sem persistência neste contexto */ }
+}
+function storedDebugLines(mapId) {
+  return (debugStore.maps[mapId] || []).map(l =>
+    ({ id: l.id, mode: l.mode, width: l.width, points: l.points.map(pt => [...pt]) }));
+}
+
+/* ---------------- imagens ---------------- */
+const atlasImg = new Image(); atlasImg.src = "data/sprites.png";
+const shirtImgs = SHIRTS.map(s => { const im = new Image(); im.src = s.img; return im; });
+const emblemImgs = EMBLEMS.map(e => { const im = new Image(); im.src = e.img; return im; });
+const shirtPixels = new Array(24).fill(null);
+function getShirtPixels(i) {
+  if (shirtPixels[i]) return shirtPixels[i];
+  const im = shirtImgs[i];
+  if (!im.complete || !im.naturalWidth) return null;
+  const c = document.createElement("canvas"); c.width = c.height = 98;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(im, 0, 0);
+  shirtPixels[i] = x.getImageData(0, 0, 98, 98);
+  return shirtPixels[i];
+}
+const bgImgs = {}, prevImgs = {};
+function mapImg(map, prev) {
+  const cache = prev ? prevImgs : bgImgs;
+  if (!cache[map.id]) { const im = new Image(); im.src = "data/" + (prev ? map.prev : map.bg); cache[map.id] = im; }
+  return cache[map.id];
+}
+
+/* cache de quadros recoloridos: kind|shirt|frame -> canvas */
+const recolorCache = new Map();
+function frameCanvas(kind, shirt, frameIdx) {
+  if (kind === "police" || shirt === null || shirt === undefined) return null;
+  const key = kind + "|" + shirt + "|" + frameIdx;
+  if (recolorCache.has(key)) return recolorCache.get(key);
+  const sp = getShirtPixels(shirt);
+  if (!sp || !atlasImg.complete || !atlasImg.naturalWidth) return null;
+  const [sx, sy, w, h] = SPR.frames[frameIdx];
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const x = c.getContext("2d", { willReadFrequently: true });
+  x.drawImage(atlasImg, sx, sy, w, h, 0, 0, w, h);
+  const img = x.getImageData(0, 0, w, h);
+  REC.recolorImageData(img, kind, sp);
+  x.putImageData(img, 0, 0);
+  if (recolorCache.size > 4000) recolorCache.clear();
+  recolorCache.set(key, c);
+  return c;
+}
+function blitFrame(ctx, frameIdx, x, y, kind, shirt) {
+  const [sx, sy, w, h] = SPR.frames[frameIdx];
+  const rc = kind ? frameCanvas(kind, shirt, frameIdx) : null;
+  if (rc) ctx.drawImage(rc, Math.round(x), Math.round(y));
+  else ctx.drawImage(atlasImg, sx, sy, w, h, Math.round(x), Math.round(y), w, h);
+}
+
+/* ---------------- SFX (sem música de fundo) ---------------- */
+function renderSfxButtons() {
+  document.querySelectorAll(".sfxToggle").forEach(b => {
+    b.setAttribute("aria-pressed", sfx.muted ? "false" : "true");
+    b.textContent = sfx.muted ? "🔇 SFX desligado" : "🔊 SFX ligado";
+  });
+}
+function unlockAudio() { sfx.unlock(); }
+window.addEventListener("pointerdown", unlockAudio);
+window.addEventListener("keydown", unlockAudio);
+document.querySelectorAll(".sfxToggle").forEach(b => b.onclick = () => {
+  unlockAudio();
+  sfx.toggleMuted();
+  renderSfxButtons();
+  if (typeof renderOptions === "function") renderOptions();
+  if (!sfx.muted) sfx.uiClick();
+});
+function camCenter() {
+  return { x: game.cam.x + W / 2, y: game.cam.y + H / 2 };
+}
+function voiceFor(kind, type, x, y) {
+  if (kind) sfx.voice(kind, type, x, y, game.on ? camCenter() : null);
+}
+function commandVoice(cmd) {
+  // voz local de quem deu a ordem (host não gera evento: sem duplicar)
+  const units = viewUnits().filter(u => (cmd.units || []).includes(u.id));
+  const first = units[0];
+  if (!first) return;
+  const type = { move: "move", capture: "enter", attack: "fight",
+    loot: "loot", thrashShop: "fight", brickShop: "brick",
+    stop: "select", leaveShop: "move", turret: "brick",
+    enterWeapon: "enter", leaveWeapon: "move" }[cmd.t];
+  if (type) voiceFor(first.kind, type, first.x, first.y);
+}
+function selectVoice(units) {
+  const first = units.find(u => u.owner === myId && !u.dead);
+  if (first) voiceFor(first.kind, "select", first.x, first.y);
+}
+
+/* ---------------- lobby: perfil, camisas e emblemas ---------------- */
+function profile() {
+  return { name: $("inName").value.trim() || "Jogador",
+           team: $("inTeam").value.trim() || "Minha torcida",
+           shirt: myShirt, emblem: myEmblem };
+}
+function buildShirtGrid() {
+  const grid = $("shirtGrid");
+  grid.innerHTML = "";
+  SHIRTS.forEach(s => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", s.id === myShirt ? "true" : "false");
+    b.title = s.name;
+    const im = document.createElement("img"); im.src = s.img; im.alt = s.name;
+    b.appendChild(im);
+    b.onclick = () => { myShirt = s.id; buildShirtGrid(); syncProfile(); sfx.uiClick(); };
+    grid.appendChild(b);
+  });
+  $("shirtName").textContent = "Camisa escolhida: " + SHIRTS[myShirt].name +
+    " (mnshirt" + String(myShirt).padStart(2, "0") + ".bmp do original)";
+  if (typeof updateProfilePreview === "function") updateProfilePreview();
+}
+function buildEmblemGrid() {
+  const grid = $("emblemGrid");
+  grid.innerHTML = "";
+  EMBLEMS.forEach(e => {
+    const b = document.createElement("button");
+    b.type = "button"; b.setAttribute("role", "radio");
+    b.setAttribute("aria-checked", e.id === myEmblem ? "true" : "false");
+    b.title = e.name + " (" + e.file + ")";
+    const im = document.createElement("img"); im.src = e.img; im.alt = e.name;
+    b.appendChild(im);
+    b.onclick = () => { myEmblem = e.id; buildEmblemGrid(); syncProfile(); sfx.uiClick(); };
+    grid.appendChild(b);
+  });
+  $("emblemName").textContent = "Emblema escolhido: " + EMBLEMS[myEmblem].name +
+    " (" + EMBLEMS[myEmblem].file + " do original)";
+  if (typeof updateProfilePreview === "function") updateProfilePreview();
+}
+function syncProfile() {
+  if (host) { host.setHostProfile(profile()); renderHostLobby(); }
+  if (client && client.yourId) client.setProfile(profile());
+}
+$("inName").addEventListener("change", syncProfile);
+$("inTeam").addEventListener("change", syncProfile);
+
+/* ---------------- menu principal: 5 funções ----------------
+   Torcida (I.D.), História (Season), Briga MP (Riot), Opções e Sobre
+   (no lugar do Exit, sem sair). Voltar ao lobby cai em Briga MP. */
+const PROFILE_STORAGE_KEY = "hooligans_mp_profile_v1";
+const OPTIONS_STORAGE_KEY = "hooligans_mp_options_v1";
+let menuPanel = "briga";
+let menuOptions = { collision: false, debugger: false, netMode: "lan" };
+try {
+  const savedOptions = typeof localStorage !== "undefined" &&
+    JSON.parse(localStorage.getItem(OPTIONS_STORAGE_KEY) || "null");
+  if (savedOptions && typeof savedOptions === "object") {
+    menuOptions.collision = !!savedOptions.collision;
+    menuOptions.debugger = !!savedOptions.debugger;
+    menuOptions.netMode = NET.normalizeNetMode(savedOptions.netMode);
+  }
+} catch (e) { /* opções corrompidas: usa o padrão */ }
+function saveMenuOptions() {
+  try {
+    if (typeof localStorage !== "undefined")
+      localStorage.setItem(OPTIONS_STORAGE_KEY, JSON.stringify(menuOptions));
+  } catch (e) { /* sem persistência neste contexto */ }
+}
+function setMenuPanel(panel) {
+  const known = ["torcida", "historia", "briga", "opcoes", "sobre"];
+  menuPanel = known.includes(panel) ? panel : "briga";
+  document.querySelectorAll("[data-menu-panel]").forEach(b =>
+    b.setAttribute("aria-pressed",
+      b.dataset.menuPanel === menuPanel ? "true" : "false"));
+  document.querySelectorAll("[data-menu-section]").forEach(section => {
+    section.hidden = section.dataset.menuSection !== menuPanel;
+  });
+  return menuPanel;
+}
+document.querySelectorAll("[data-menu-panel]").forEach(b => {
+  b.onclick = () => { setMenuPanel(b.dataset.menuPanel); sfx.uiClick(); };
+});
+/* Menu nunca invisível: se uma imagem do menu falhar (caminho quebrado no
+   empacotamento), ela some e fica o fallback desenhado em CSS — botão-pílula
+   com rótulo em texto, fundo vermelho e painel claro. */
+document.querySelectorAll("img[data-fallback-hide]").forEach(img => {
+  const hide = () => { img.hidden = true; };
+  img.addEventListener("error", hide);
+  if (img.complete && img.naturalWidth === 0) hide();
+});
+
+/* Rede da Briga MP: LAN (só candidatos host) ou Internet (STUN público
+   descobre o endereço público e ele vai no código manual; sem TURN).
+   O seletor vale para anfitrião e cliente e fica salvo neste aparelho. */
+function renderNetMode() {
+  const netMode = NET.normalizeNetMode(menuOptions.netMode);
+  document.querySelectorAll("[data-net-mode]").forEach(b =>
+    b.setAttribute("aria-pressed",
+      b.dataset.netMode === netMode ? "true" : "false"));
+  $("netModeStatus").textContent = netMode === "internet"
+    ? "Internet: ligação direta com STUN, código maior."
+    : "LAN: mesma rede local, sem STUN.";
+  $("netModeHint").textContent = netMode === "internet"
+    ? "Ao gerar o código, o STUN descobre o seu endereço público e ele " +
+      "vai dentro do código que você envia ao outro jogador. Nenhum dado " +
+      "do jogo passa por servidor. NAT fechado/CGNAT pode impedir; " +
+      "TURN seria o plano B (ainda não implementado)."
+    : "Na LAN o código só leva endereços da rede local. Para jogar com " +
+      "alguém de outra rede, os dois selecionam Internet (STUN).";
+  return netMode;
+}
+function setNetMode(netMode) {
+  menuOptions.netMode = NET.normalizeNetMode(netMode);
+  saveMenuOptions();
+  renderNetMode();
+  return menuOptions.netMode;
+}
+document.querySelectorAll("[data-net-mode]").forEach(b => {
+  b.onclick = () => { setNetMode(b.dataset.netMode); sfx.uiClick(); };
+});
+
+/* Torcida: prévia grande, Confirmar salva e sincroniza; perfil salvo
+   é restaurado ao abrir (antes de criar a sala). */
+function updateProfilePreview() {
+  const p = profile();
+  $("profileShirtPreview").src = SHIRTS[p.shirt].img;
+  $("profileShirtPreview").alt = "Camisa escolhida: " + SHIRTS[p.shirt].name;
+  $("profileEmblemPreview").src = EMBLEMS[p.emblem].img;
+  $("profileEmblemPreview").alt = "Emblema escolhido: " + EMBLEMS[p.emblem].name;
+  $("profilePlayerPreview").textContent = p.name;
+  $("profileTeamPreview").textContent = p.team;
+}
+function saveProfile() {
+  try {
+    if (typeof localStorage !== "undefined")
+      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(profile()));
+  } catch (e) { /* sem persistência neste contexto */ }
+}
+function loadSavedProfile() {
+  try {
+    const raw = typeof localStorage !== "undefined" &&
+      localStorage.getItem(PROFILE_STORAGE_KEY);
+    const saved = raw ? JSON.parse(raw) : null;
+    if (!saved || typeof saved !== "object") return false;
+    if (typeof saved.name === "string" && saved.name.trim())
+      $("inName").value = saved.name.slice(0, 24);
+    if (typeof saved.team === "string" && saved.team.trim())
+      $("inTeam").value = saved.team.slice(0, 24);
+    if (Number.isInteger(saved.shirt) && SHIRTS[saved.shirt])
+      myShirt = saved.shirt;
+    if (Number.isInteger(saved.emblem) && EMBLEMS[saved.emblem])
+      myEmblem = saved.emblem;
+    return true;
+  } catch (e) { return false; }
+}
+loadSavedProfile();
+$("btnProfileConfirm").onclick = () => {
+  saveProfile();
+  syncProfile();
+  updateProfilePreview();
+  $("profileStatus").textContent =
+    "Perfil confirmado e salvo neste aparelho: " + profile().team +
+    " (" + profile().name + ").";
+  sfx.uiClick();
+};
+["inName", "inTeam"].forEach(id =>
+  $(id).addEventListener("input", updateProfilePreview));
+
+/* História: as 11 fases pelos arquivos originais. Só a fase 1 existe
+   jogável hoje, e fica na página single-player separada — aqui nada
+   finge jogar nem inventa link. */
+const STORY_PHASES = [
+  "Going Dutch", "France", "Contained in England", "Urban Violence",
+  "High Land", "Massive Kill", "Italian Blowups",
+  "La Rue de Grande Vitesse", "Costa del Party", "City's Blowback",
+  "Fase 11",
+];
+let storySelected = 0;
+function renderStory() {
+  const list = $("storyList");
+  list.innerHTML = "";
+  STORY_PHASES.forEach((title, i) => {
+    const li = document.createElement("li");
+    const b = document.createElement("button");
+    b.type = "button";
+    b.dataset.storyPhase = String(i + 1);
+    b.setAttribute("aria-pressed", i === storySelected ? "true" : "false");
+    const label = document.createElement("span");
+    label.textContent = (i + 1) + ". " + title +
+      (i === 10 ? " (sem título no arquivo)" : "");
+    const state = document.createElement("span");
+    state.className = "state";
+    state.textContent = i === 0 ? "existe no single-player" : "em breve · bloqueada";
+    b.append(label, state);
+    b.onclick = () => { storySelected = i; renderStory(); sfx.uiClick(); };
+    li.appendChild(b);
+    list.appendChild(li);
+  });
+  const n = storySelected + 1;
+  $("storyBriefing").textContent = storySelected === 0
+    ? "Fase 1 — Going Dutch: é a fase que já existe jogável hoje, na página " +
+      "single-player separada. Ela não roda dentro desta página multiplayer."
+    : "Fase " + n + " — " + STORY_PHASES[storySelected] +
+      ": ainda não foi recriada. Fica listada como em breve/bloqueada, " +
+      "sem fingir que joga aqui.";
+  $("btnStoryRumble").disabled = true;
+  $("storyStatus").textContent = storySelected === 0
+    ? "RUMBLE desabilitado aqui: abra a página single-player para a fase 1."
+    : "RUMBLE desabilitado: fase ainda bloqueada.";
+}
+renderStory();
+
+/* Opções: som (SFX liga/desliga + volume persistido, tecla M continua,
+   sem música de fundo) e toggles reais de entrada na partida. */
+function renderOptions() {
+  renderSfxButtons();
+  const pct = Math.round(sfx.volume * 100);
+  $("optVolume").value = String(pct);
+  $("optVolumeValue").textContent = pct + "%";
+  $("optCollision").checked = !!menuOptions.collision;
+  $("optDebugger").checked = !!menuOptions.debugger;
+}
+$("optVolume").addEventListener("input", () => {
+  unlockAudio();
+  sfx.setVolume(Number($("optVolume").value) / 100);
+  renderOptions();
+  $("optionsStatus").textContent =
+    "Volume dos SFX: " + Math.round(sfx.volume * 100) + "% (salvo).";
+});
+$("optVolume").addEventListener("change", () => { if (!sfx.muted) sfx.uiClick(); });
+$("optCollision").addEventListener("change", () => {
+  menuOptions.collision = !!$("optCollision").checked;
+  saveMenuOptions();
+  $("optionsStatus").textContent = menuOptions.collision
+    ? "Overlay de colisão vai aparecer ao entrar na partida (C esconde)."
+    : "Overlay de colisão desligado ao entrar (C mostra).";
+});
+$("optDebugger").addEventListener("change", () => {
+  menuOptions.debugger = !!$("optDebugger").checked;
+  saveMenuOptions();
+  $("optionsStatus").textContent = menuOptions.debugger
+    ? "Depurador vai abrir ao entrar na partida (F2 ou Ctrl+Shift+D fecha)."
+    : "Depurador fechado ao entrar (F2 ou Ctrl+Shift+D abre, sem clicar em botões).";
+});
+
+/* ---------------- lobby: mapas e config (anfitrião) ---------------- */
+function buildMapGrid() {
+  const grid = $("mapGrid");
+  grid.innerHTML = "";
+  for (const m of MAPS) {
+    const pubs = m.props.filter(p => p.t === "pub" && p.access !== false).length;
+    const shops = m.props.filter(p => p.t === "shop" && p.access !== false).length;
+    const weapons = m.props.filter(p => p.t === "weapon" && p.access !== false).length;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "mapCard";
+    b.setAttribute("aria-checked", host && host.config.mapId === m.id ? "true" : "false");
+    b.innerHTML = "";
+    const im = document.createElement("img"); im.src = "data/" + m.prev; im.alt = m.title;
+    const meta = document.createElement("div"); meta.className = "meta";
+    meta.innerHTML = "<b></b>" + m.map_px[0] + "×" + m.map_px[1] + " · " + pubs +
+      " pubs · " + shops + " lojas · 🔫 " + weapons + " armas · " +
+      playableBricks(m).length + " pilhas 🧱";
+    meta.querySelector("b").textContent =
+      m.id.toUpperCase() + " — " + m.title;
+    b.append(im, meta);
+    b.onclick = () => { if (host) { host.setConfig({ mapId: m.id }); buildMapGrid(); } };
+    grid.appendChild(b);
+  }
+}
+function syncConfig() {
+  if (!host) return;
+  host.setConfig({
+    leaders: +$("cfgLeaders").value, cash: +$("cfgCash").value,
+    slots: +$("cfgSlots").value, police: $("cfgPolice").checked,
+  });
+  renderHostLobby();
+}
+["cfgLeaders", "cfgCash", "cfgSlots", "cfgPolice"].forEach(id =>
+  $(id).addEventListener("change", syncConfig));
+
+function playerListHtml(players, removable) {
+  return players.map(p => {
+    const tags = [p.host ? "anfitrião" : p.cpu ? "CPU" : "jogador",
+                  p.ready ? "pronto" : "aguardando"]
+      .map((t, i) => '<span class="tag' + (i === 1 && p.ready ? " ready" : "") + '">' + t + "</span>").join(" ");
+    const rm = removable && !p.host
+      ? '<button data-remove="' + p.id + '" title="Remover">✕</button>' : "";
+    return "<li><img class=\"emblem\" src=\"" + EMBLEMS[p.emblem || 0].img + "\" alt=\"\">" +
+      "<img src=\"" + SHIRTS[p.shirt].img + "\" alt=\"\">" +
+      '<div class="who"><b></b><span>' + SHIRTS[p.shirt].name + " · " +
+      EMBLEMS[p.emblem || 0].name + "</span></div>" + tags + rm + "</li>";
+  }).join("");
+}
+function fillPlayerNames(ul, players) {
+  [...ul.querySelectorAll(".who b")].forEach((el, i) => {
+    el.textContent = players[i].team + " (" + players[i].name + ")";
+  });
+}
+function renderHostLobby() {
+  if (!host) return;
+  lobbyPlayers = host.lobbyState().players;
+  const ul = $("playerList");
+  ul.innerHTML = playerListHtml(lobbyPlayers, true);
+  fillPlayerNames(ul, lobbyPlayers);
+  ul.querySelectorAll("[data-remove]").forEach(b => b.onclick = () => {
+    host.removePlayer(b.dataset.remove); renderHostLobby();
+  });
+  const can = host.canStart();
+  $("btnStart").disabled = !can;
+  $("startHint").textContent = can ? "" :
+    (lobbyPlayers.length < 2 ? "Adicione uma CPU ou convide um jogador." :
+     "Aguardando todos ficarem prontos.");
+}
+function renderClientLobby() {
+  if (!client || !client.lobby) return;
+  lobbyPlayers = client.lobby.players;
+  $("clientLobby").hidden = false;
+  const c = client.lobby.config;
+  const map = MAPS.find(m => m.id === c.mapId);
+  $("clientCfg").textContent = "Mapa: " + (map ? map.title : c.mapId) +
+    " · líderes: " + c.leaders + " · dinheiro inicial: " + c.cash +
+    " · slots: " + c.slots + " · polícia: " + (c.police ? "sim" : "não");
+  const ul = $("clientPlayers");
+  ul.innerHTML = playerListHtml(lobbyPlayers, false);
+  fillPlayerNames(ul, lobbyPlayers);
+  const me = lobbyPlayers.find(p => p.id === client.yourId);
+  if (me && me.shirt !== myShirt) { myShirt = me.shirt; buildShirtGrid(); }
+  if (me && (me.emblem || 0) !== myEmblem) { myEmblem = me.emblem || 0; buildEmblemGrid(); }
+}
+function lobbyMsg(text) { $("lobbyMsg").textContent = text || ""; }
+function chatLine(name, shirt, text, emblem) {
+  const log = $("chatLog");
+  const div = document.createElement("div");
+  const b = document.createElement("b");
+  b.textContent = name + ": ";
+  if (shirt !== null && shirt !== undefined) b.style.color = SHIRTS[shirt].primary;
+  if (emblem !== null && emblem !== undefined && EMBLEMS[emblem]) {
+    const im = document.createElement("img");
+    im.src = EMBLEMS[emblem].img; im.alt = "";
+    im.style.cssText = "width:18px;height:18px;vertical-align:-4px;margin-right:4px";
+    div.appendChild(im);
+  }
+  div.append(b, document.createTextNode(text));
+  log.appendChild(div);
+  while (log.children.length > 40) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+
+/* ---------------- sessão anfitrião ---------------- */
+function ensureHost() {
+  if (host) return host;
+  host = new NET.HostSession({
+    host: profile(),
+    debugLinesByMap: debugStore.maps,
+    config: { mapId: "mp2", leaders: 1, cash: 1000, slots: 4, police: true },
+    send: (clientId, msg) => {
+      if (clientId === "host") { onHostLocalMsg(msg); return; }
+      const pp = pendingPeers.find(x => x.clientId === clientId);
+      if (pp) pp.peer.send(msg);
+    },
+    onEvent: ev => {
+      if (ev.t === "returnLobby" && mode !== "client") {
+        showLobbyAfterReturn("Partida encerrada — todos voltaram à sala. Clientes precisam marcar pronto de novo.");
+        return;
+      }
+      if (ev.t === "notice") { lobbyMsg(ev.text); if (game.on) feed(ev.text); }
+      if (ev.t === "chat" && game.on) { chatLine(ev.name, ev.shirt, ev.text, ev.emblem); sfx.chat(); }
+      if (ev.t === "shirtChanged")
+        lobbyMsg("Camisa repetida: " + ev.player.name + " ficou com " + SHIRTS[ev.to].name + ".");
+      if (ev.t === "emblemChanged")
+        lobbyMsg("Emblema repetido: " + ev.player.name + " ficou com " + EMBLEMS[ev.to].name + ".");
+      renderHostLobby();
+    },
+  });
+  myId = "p1";
+  return host;
+}
+function onHostLocalMsg(msg) {
+  if (msg.t === "lobby") renderHostLobby();
+  if (msg.t === "notice") { lobbyMsg(msg.text); if (game.on) feed(msg.text); }
+}
+$("btnAddCpu").onclick = () => {
+  ensureHost();
+  if (!host.addCpu()) lobbyMsg("Sala cheia ou partida já começou.");
+  renderHostLobby();
+};
+$("btnStart").onclick = () => {
+  ensureHost(); syncConfig();
+  const map = MAPS.find(m => m.id === host.config.mapId);
+  host.setDebugLines(map.id, storedDebugLines(map.id), map);
+  const r = host.start(map);
+  if (!r.ok) { lobbyMsg(r.error); return; }
+  enterGame(map, host.lobbyState().players);
+};
+
+/* convites P2P (LAN ou Internet com STUN, código manual) */
+$("btnInvite").onclick = async () => {
+  ensureHost();
+  const netMode = renderNetMode();
+  $("inviteStatus").textContent = netMode === "internet"
+    ? "descobrindo endereço público (STUN)…"
+    : "a gerar convite…";
+  try {
+    const peer = await NET.createHostPeer({
+      mode: netMode,
+      onIceState: state => {
+        if (state === "discovering")
+          $("inviteStatus").textContent = "descobrindo endereço público (STUN)…";
+      },
+    });
+    const clientId = "lan" + Math.random().toString(36).slice(2, 9);
+    const pp = { peer, clientId, joined: false };
+    pendingPeers.push(pp);
+    peer.onmessage = raw => {
+      const msg = NET.parseMsg(raw);
+      if (!msg) return;
+      if (!pp.joined && msg.t === "hello") {
+        const p = host.addClient(clientId, msg);
+        pp.joined = !!p;
+        if (!p) peer.close();
+        renderHostLobby();
+      } else if (pp.joined) host.handle(clientId, msg);
+    };
+    peer.onclose = () => {
+      if (pp.joined) host.disconnect(clientId);
+      pendingPeers = pendingPeers.filter(x => x !== pp);
+      renderHostLobby();
+    };
+    peer.onstate = s => {
+      if (["failed", "disconnected", "closed"].includes(s))
+        $("connectStatus").textContent = "conexão: " + s;
+    };
+    $("offerCode").value = peer.offerCode;
+    $("inviteStatus").textContent = (peer.warning ? "⚠ " + peer.warning + " " : "") +
+      "Convite gerado (" + (netMode === "internet" ? "Internet/STUN" : "LAN") +
+      "). Envie ao outro jogador e cole a resposta dele abaixo.";
+  } catch (e) {
+    $("inviteStatus").textContent = "Erro: " + e.message;
+  }
+};
+$("btnConnect").onclick = async () => {
+  const pp = pendingPeers.find(x => !x.joined && !x.answered);
+  if (!pp) { $("connectStatus").textContent = "Gere um convite primeiro."; return; }
+  try {
+    await pp.peer.acceptAnswer($("answerCode").value);
+    pp.answered = true;
+    $("answerCode").value = "";
+    $("connectStatus").textContent = "A ligar… o jogador aparece na sala quando conectar.";
+  } catch (e) {
+    $("connectStatus").textContent = "Erro: " + e.message;
+  }
+};
+async function copyText(id, btn) {
+  const el = $(id);
+  el.select();
+  try { await navigator.clipboard.writeText(el.value); btn.textContent = "Copiado!"; }
+  catch (e) { document.execCommand("copy"); btn.textContent = "Copiado!"; }
+  setTimeout(() => { btn.textContent = btn.dataset.label; }, 1600);
+}
+$("btnCopyOffer").dataset.label = "Copiar convite";
+$("btnCopyOffer").onclick = e => copyText("offerCode", e.target);
+$("btnCopyAnswer").dataset.label = "Copiar resposta";
+$("btnCopyAnswer").onclick = e => copyText("joinAnswer", e.target);
+
+/* ---------------- sessão cliente ---------------- */
+$("btnJoin").onclick = async () => {
+  const netMode = renderNetMode();
+  $("joinStatus").textContent = netMode === "internet"
+    ? "descobrindo endereço público (STUN)…"
+    : "a gerar resposta…";
+  try {
+    clientLeaving = true;
+    if (clientPeer) clientPeer.close();
+    clientLeaving = false;
+    client = new NET.ClientSession({
+      send: msg => clientPeer && clientPeer.send(msg),
+      onEvent: msg => {
+        if (msg.t === "welcome") {
+          myId = msg.yourId;
+          $("joinStatus").textContent = "Conectado! Você entrou na sala.";
+          renderClientLobby();
+        } else if (msg.t === "lobby") renderClientLobby();
+        else if (msg.t === "notice") { lobbyMsg(msg.text); if (game.on) feed(msg.text); }
+        else if (msg.t === "error") lobbyMsg(msg.text);
+        else if (msg.t === "chat" && game.on) { chatLine(msg.name, msg.shirt, msg.text, msg.emblem); sfx.chat(); }
+        else if (msg.t === "start") {
+          const map = MAPS.find(m => m.id === msg.mapId);
+          enterGame(map, msg.players);
+        } else if (msg.t === "returnLobby") {
+          ready = false;
+          $("btnReady").setAttribute("aria-pressed", "false");
+          $("btnReady").textContent = "Estou pronto";
+          showLobbyAfterReturn("O anfitrião encerrou a partida — todos voltaram à sala. Marque pronto para a próxima.");
+          renderClientLobby();
+        } else if (msg.t === "snap") pushSnap(msg.snap);
+      },
+    });
+    clientPeer = await NET.createClientPeer($("joinOffer").value, {
+      mode: netMode,
+      onIceState: state => {
+        if (state === "discovering")
+          $("joinStatus").textContent = "descobrindo endereço público (STUN)…";
+      },
+    });
+    clientPeer.onopen = () => client.hello(profile());
+    clientPeer.onmessage = raw => client.handle(NET.parseMsg(raw));
+    clientPeer.onclose = () => {
+      if (clientLeaving) return;
+      if (game.on) showOverlay("Conexão perdida",
+        "A ligação ao anfitrião caiu. A partida continua lá (a CPU assumiu o seu time), mas não há reconexão nesta versão.");
+      else $("joinStatus").textContent = "Conexão fechada.";
+    };
+    clientPeer.onstate = s => {
+      if (["failed", "disconnected"].includes(s) && !client.yourId)
+        $("joinStatus").textContent = "Conexão falhou (" + s + "). " +
+          (netMode === "internet"
+            ? "NAT fechado/CGNAT pode impedir a ligação direta (TURN seria o plano B). Tente de novo com um convite novo."
+            : "Confirme que estão na mesma rede e tente de novo com um convite novo.");
+    };
+    $("joinAnswer").value = clientPeer.answerCode;
+    $("joinStatus").textContent = (clientPeer.warning
+      ? "⚠ " + clientPeer.warning + " " : "") +
+      "Resposta gerada (" + (netMode === "internet" ? "Internet/STUN" : "LAN") +
+      "). Devolva o código ao anfitrião e aguarde ele conectar.";
+  } catch (e) {
+    $("joinStatus").textContent = "Erro: " + e.message;
+  }
+};
+$("btnReady").onclick = () => {
+  ready = !ready;
+  $("btnReady").setAttribute("aria-pressed", ready ? "true" : "false");
+  $("btnReady").textContent = ready ? "Pronto ✓ (clique para cancelar)" : "Estou pronto";
+  if (client) client.setReady(ready);
+};
+
+/* modos */
+document.querySelectorAll(".tabs button").forEach(b => b.onclick = () => setMode(b.dataset.mode));
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll(".tabs button").forEach(b =>
+    b.setAttribute("aria-pressed", b.dataset.mode === m ? "true" : "false"));
+  $("hostPanel").hidden = m === "client";
+  $("clientPanel").hidden = m !== "client";
+  $("inviteBox").hidden = m !== "host";
+  if (m !== "client") {
+    ensureHost();
+    if (m === "solo" && host.players.length < 2) host.addCpu();
+    buildMapGrid(); renderHostLobby();
+  }
+}
+
+/* ================= JOGO ================= */
+const cv = $("cv"), ctx = cv.getContext("2d");
+const game = {
+  on: false, map: null, players: [], cam: { x: 0, y: 0 },
+  snapPrev: null, snap: null, snapPrevAt: 0, snapAt: 0,
+  sel: new Set(), selPub: null, selShop: null, selWeapon: null,
+  drag: null, keys: new Set(), mouse: { x: 0, y: 0, in: false },
+  hoverBrick: null, showCollision: false,
+  debugOpen: false, debugTool: "home", debugWidth: 1,
+  debugLayers: { shops: true, bars: true, bricks: true, weapons: true },
+  debugLines: [], debugWalk: null, debugDraft: null, debugUndo: [],
+  feed: [], markers: [], acc: 0, lastTs: 0, overShown: false,
+  hudCollapsed: false, leadersCollapsed: false,
+  radial: null, pendingRight: null, touchHold: null,
+  hudSig: "", leaderSig: "",
+};
+function shirtOf(ownerId) {
+  const p = game.players.find(x => x.id === ownerId);
+  return p ? p.shirt : null;
+}
+function emblemOf(ownerId) {
+  const p = game.players.find(x => x.id === ownerId);
+  return p ? (p.emblem || 0) : null;
+}
+function enterGame(map, players, debugLines) {
+  game.on = true; game.map = map; game.players = players;
+  game.snap = game.snapPrev = null; game.sel.clear();
+  game.selPub = game.selShop = game.selWeapon = null; game.overShown = false;
+  game.feed = []; game.markers = []; game.drag = null; game.keys.clear();
+  game.hoverBrick = null; game.acc = 0;
+  game.hudCollapsed = false; game.leadersCollapsed = false;
+  game.radial = null; game.pendingRight = null; game.touchHold = null;
+  game.hudSig = ""; game.leaderSig = "";
+  $("bottomBar").hidden = false;
+  $("btnHudToggle").setAttribute("aria-pressed", "true");
+  $("btnHudToggle").textContent = "HUD ▾";
+  $("leaderBar").classList.remove("collapsed");
+  $("radialMenu").hidden = true;
+  game.debugOpen = false; game.debugTool = "home"; game.debugDraft = null;
+  game.debugUndo = []; game.showCollision = !!menuOptions.collision;
+  $("debugPanel").hidden = true;
+  setGameDebugLines(debugLines !== undefined ? debugLines
+    : storedDebugLines(map.id), false);
+  if (menuOptions.debugger) toggleDebugger(true);
+  $("lobby").hidden = true; $("game").hidden = false; $("overlay").hidden = true;
+  $("chatLog").innerHTML = "";
+  $("chatInput").value = ""; $("chatInput").hidden = true;
+  const slot = Math.max(0, players.findIndex(p => p.id === myId));
+  const sp = map.spawns[slot % map.spawns.length];
+  game.cam.x = clamp(sp.x - W / 2, 0, Math.max(0, map.map_px[0] - W));
+  game.cam.y = clamp(sp.y - H / 2, 0, Math.max(0, map.map_px[1] - H));
+  mapImg(map); mapImg(map, true);
+  feed("Last Man Standing em " + map.title + ". Domine pubs (300/min), recrute e elimine os hardcore rivais.");
+  cv.focus();
+}
+function messageLine(text) {
+  const log = $("chatLog");
+  if (!log) return;
+  const div = document.createElement("div");
+  div.textContent = text; // mensagem do jogo/peer: nunca via innerHTML
+  log.appendChild(div);
+  while (log.children.length > 40) log.firstChild.remove();
+  log.scrollTop = log.scrollHeight;
+}
+function feed(text) {
+  game.feed.push({ text, t: performance.now() });
+  if (game.feed.length > 5) game.feed.shift();
+  messageLine(text);
+}
+function showOverlay(title, text, emblem) {
+  $("overlayTitle").textContent = title;
+  $("overlayText").textContent = text;
+  const im = $("overlayEmblem");
+  if (emblem !== null && emblem !== undefined && EMBLEMS[emblem]) {
+    im.src = EMBLEMS[emblem].img;
+    im.hidden = false;
+  } else im.hidden = true;
+  $("overlay").hidden = false;
+}
+/* Voltar ao lobby sem reload: solo/anfitrião encerra a partida e traz
+   todos à mesma sala; cliente sai da partida (CPU assume o time lá) e
+   volta ao lobby em modo cliente, pronto para um convite novo. */
+function clearGameScreen() {
+  game.on = false; game.map = null; game.players = [];
+  game.snap = game.snapPrev = null; game.snapAt = game.snapPrevAt = 0;
+  game.sel.clear(); game.selPub = game.selShop = game.selWeapon = null;
+  game.drag = null; game.keys.clear(); game.mouse.in = false;
+  game.hoverBrick = null; game.feed = []; game.markers = [];
+  game.radial = null; game.pendingRight = null; game.touchHold = null;
+  game.hudSig = ""; game.leaderSig = "";
+  game.debugOpen = false; game.debugTool = "home"; game.debugDraft = null;
+  game.debugUndo = []; game.debugLines = []; game.debugWalk = null;
+  game.showCollision = false;
+  $("debugPanel").hidden = true;
+  game.acc = 0; game.overShown = false; game.mini = null;
+  $("overlay").hidden = true;
+  $("chatInput").value = ""; $("chatInput").hidden = true;
+  $("chatLog").innerHTML = "";
+  $("scoreboard").innerHTML = "";
+  $("cashBox").textContent = "€ 0";
+  $("recruitBox").innerHTML = "";
+  $("unitPortraits").innerHTML = "";
+  $("leaderPortraits").innerHTML = "";
+  $("fragsValue").textContent = "0000";
+  $("unitsValue").textContent = "0000";
+  $("radialMenu").hidden = true;
+  $("bottomBar").hidden = false;
+  $("selInfo").textContent = "Selecione suas unidades com o botão esquerdo.";
+  $("game").hidden = true;
+  $("lobby").hidden = false;
+}
+function showLobbyAfterReturn(message) {
+  clearGameScreen();
+  setMenuPanel("briga");
+  setMode(mode); // painéis corretos + sala preservada (host/solo) ou cliente
+  if (mode === "client") {
+    if (client && client.lobby) renderClientLobby();
+    else $("clientLobby").hidden = true;
+  }
+  if (message) lobbyMsg(message);
+}
+function returnToLobby() {
+  sfx.uiClick();
+  if (mode === "client") {
+    // anfitrião já voltou todos à sala: só volta localmente, sem sair da sala
+    if (client && !client.started && client.lobby) {
+      ready = false;
+      $("btnReady").setAttribute("aria-pressed", "false");
+      $("btnReady").textContent = "Estou pronto";
+      showLobbyAfterReturn("Você já está de volta à sala. Marque pronto para a próxima partida.");
+      renderClientLobby();
+      return;
+    }
+    clientLeaving = true;
+    if (client) client.leaveGame(); // avisa: CPU assume o time se a partida continua
+    if (clientPeer) clientPeer.close();
+    client = null; clientPeer = null;
+    ready = false;
+    $("btnReady").setAttribute("aria-pressed", "false");
+    $("btnReady").textContent = "Estou pronto";
+    lobbyPlayers = [];
+    $("joinOffer").value = "";
+    $("joinAnswer").value = "";
+    $("clientLobby").hidden = true;
+    $("joinStatus").textContent = "Você saiu da partida. Cole um convite novo para entrar noutra sala.";
+    showLobbyAfterReturn("Você voltou ao lobby. Cole um convite novo para entrar noutra partida.");
+    return;
+  }
+  ensureHost();
+  host.returnToLobby(); // broadcast returnLobby + onEvent mostra a sala aqui
+  showLobbyAfterReturn("Partida encerrada — todos voltaram à sala. Clientes precisam marcar pronto de novo.");
+}
+$("btnBack").onclick = returnToLobby;
+$("btnBackGame").onclick = returnToLobby;
+
+/* ---------------- depurador F2 (paleta + linha de colisão) ----------------
+   Igual ao depurador do single-player, mas a ferramenta desenha uma
+   LINHA: os quadrados vermelhos são as células 20×10 por onde ela passa.
+   Só o anfitrião edita (aplica na simulação e transmite aos clientes);
+   cliente abre para ver. Solo pausa com o depurador aberto; em LAN a
+   partida continua para não travar os outros. */
+const debugCanEdit = () => mode !== "client";
+function setGameDebugLines(lines, authoritative) {
+  if (!game.map) return [];
+  const clean = SIM.validateDebugLines(lines, game.map);
+  game.debugLines = clean;
+  game.debugWalk = SIM.debugWalkRows(game.map, clean);
+  if (authoritative && debugCanEdit()) {
+    debugStore.maps[game.map.id] = clean;
+    saveDebugStore();
+    ensureHost();
+    host.setDebugLines(game.map.id, clean, game.map); // sim + broadcast
+  }
+  updateDebugPanel();
+  return clean;
+}
+function mutateDebugLines(next) {
+  if (!debugCanEdit()) return false;
+  game.debugUndo.push(JSON.parse(JSON.stringify(game.debugLines)));
+  if (game.debugUndo.length > 50) game.debugUndo.shift();
+  setGameDebugLines(next, true);
+  return true;
+}
+function undoDebugLines() {
+  if (!debugCanEdit() || !game.debugUndo.length) return false;
+  setGameDebugLines(game.debugUndo.pop(), true);
+  return true;
+}
+function toggleDebugger(force) {
+  if (!game.on) return false;
+  game.debugOpen = force !== undefined ? !!force : !game.debugOpen;
+  if (!game.debugOpen) game.debugDraft = null;
+  $("debugPanel").hidden = !game.debugOpen;
+  if (game.debugOpen) {
+    feed(debugCanEdit()
+      ? "Depurador aberto: ferramenta Colisões desenha a linha dos quadrados vermelhos." +
+        (mode === "solo" ? " Simulação pausada enquanto edita." : "")
+      : "Depurador aberto (só leitura: quem edita as linhas é o anfitrião).");
+    cv.focus();
+  }
+  updateDebugPanel();
+  return game.debugOpen;
+}
+function setDebugTool(tool) {
+  if (!["home", "block", "free", "erase"].includes(tool)) return;
+  if (tool !== "home" && !debugCanEdit()) {
+    feed("Depurador: só o anfitrião edita as linhas de colisão.");
+    tool = "home";
+  }
+  if (tool === "home") game.debugDraft = null;
+  game.debugTool = tool;
+  updateDebugPanel();
+}
+function updateDebugPanel() {
+  const panel = $("debugPanel");
+  if (!panel) return;
+  panel.hidden = !game.debugOpen;
+  const canEdit = debugCanEdit();
+  $("debugRole").textContent = !game.map ? "" : canEdit
+    ? "Você é o anfitrião: as linhas valem na hora para todos" +
+      (mode === "solo" ? " (solo pausado com o depurador aberto)."
+                       : " (a partida continua enquanto edita).")
+    : "Você é cliente: pode ver as linhas, mas quem edita é o anfitrião.";
+  document.querySelectorAll("[data-debug-tool]").forEach(b => {
+    b.setAttribute("aria-pressed",
+      b.dataset.debugTool === game.debugTool ? "true" : "false");
+    b.disabled = !canEdit && b.dataset.debugTool !== "home";
+  });
+  document.querySelectorAll("[data-debug-layer]").forEach(b => {
+    b.setAttribute("aria-pressed",
+      game.debugLayers[b.dataset.debugLayer] ? "true" : "false");
+  });
+  $("debugWidth").value = String(game.debugWidth);
+  $("debugWidth").disabled = !canEdit;
+  $("btnDebugUndo").disabled = !canEdit || !game.debugUndo.length;
+  $("btnDebugClear").disabled = !canEdit || !game.debugLines.length;
+  $("btnDebugImport").disabled = !canEdit;
+  const n = game.debugLines.length;
+  $("debugStatus").textContent = game.map
+    ? game.map.title + ": " + n + (n === 1 ? " linha" : " linhas") +
+      " de colisão (" +
+      game.debugLines.filter(l => l.mode === "block").length + " bloqueando, " +
+      game.debugLines.filter(l => l.mode === "free").length + " liberando)."
+    : "";
+  let warning = "";
+  if (game.map && n) {
+    const check = SIM.debugConnectivity(game.map, game.debugLines);
+    if (!check.ok)
+      warning = "⚠ As linhas desconectaram " + check.disconnected.map(t =>
+        t.kind === "spawn" ? "o spawn " + (t.index + 1)
+                           : "a porta do pub " + (t.index + 1)).join(", ") +
+        ". A edição continua valendo — desfaça ou libere uma passagem se não era a intenção.";
+  }
+  $("debugWarning").textContent = warning;
+}
+function finishDebugDraft() {
+  const d = game.debugDraft;
+  if (!d || !d.points.length) { game.debugDraft = null; return false; }
+  const line = {
+    id: "line-" + Date.now().toString(36) + "-" +
+      Math.floor(Math.random() * 1e6).toString(36),
+    mode: d.mode, width: d.width, points: d.points,
+  };
+  game.debugDraft = null;
+  const ok = mutateDebugLines([...game.debugLines, line]);
+  if (ok) feed(line.mode === "block"
+    ? "Linha de colisão aplicada: os quadrados vermelhos dela já bloqueiam."
+    : "Linha de liberação aplicada: quadrados vermelhos apagados nela.");
+  return ok;
+}
+function debugLineAt(wx, wy) {
+  // linha mais perto do clique (para Apagar linhas), em px iso
+  let best = null, bd = 18;
+  const segDist = (px, py, ax, ay, bx, by) => {
+    const dx = bx - ax, dy = (by - ay) * 2;
+    const t = Math.max(0, Math.min(1,
+      ((px - ax) * dx + (py - ay) * 2 * dy) / (dx * dx + dy * dy || 1)));
+    return Math.hypot(px - (ax + dx * t), (py - (ay + dy * t / 2)) * 2);
+  };
+  for (const line of game.debugLines) {
+    const pts = line.points;
+    let d = pts.length === 1
+      ? Math.hypot(pts[0][0] - wx, (pts[0][1] - wy) * 2) : 1e18;
+    for (let i = 1; i < pts.length; i++)
+      d = Math.min(d, segDist(wx, wy, pts[i - 1][0], pts[i - 1][1],
+        pts[i][0], pts[i][1]));
+    if (d < bd) { bd = d; best = line; }
+  }
+  return best;
+}
+/* Clique no mapa com o depurador aberto. Retorna true se consumiu. */
+function debugCanvasMouse(button, wx, wy) {
+  if (!game.debugOpen || game.debugTool === "home" || !debugCanEdit())
+    return false;
+  const x = Math.round(clamp(wx, 0, game.map.map_px[0]));
+  const y = Math.round(clamp(wy, 0, game.map.map_px[1]));
+  if (game.debugTool === "erase") {
+    if (button !== 0) return true;
+    const line = debugLineAt(x, y);
+    if (line) {
+      mutateDebugLines(game.debugLines.filter(l => l.id !== line.id));
+      feed("Linha apagada (Ctrl+Z desfaz).");
+    } else feed("Nenhuma linha aí — clique em cima de uma linha desenhada.");
+    return true;
+  }
+  // block/free: esquerdo marca ponto, direito tira o último
+  if (button === 2) {
+    if (game.debugDraft) {
+      game.debugDraft.points.pop();
+      if (!game.debugDraft.points.length) game.debugDraft = null;
+    }
+    return true;
+  }
+  if (button !== 0) return true;
+  if (!game.debugDraft || game.debugDraft.mode !== game.debugTool)
+    game.debugDraft = { mode: game.debugTool, width: game.debugWidth, points: [] };
+  game.debugDraft.width = game.debugWidth;
+  const last = game.debugDraft.points[game.debugDraft.points.length - 1];
+  if (!last || Math.hypot(last[0] - x, last[1] - y) > 2)
+    game.debugDraft.points.push([x, y]);
+  return true;
+}
+document.querySelectorAll("[data-debug-tool]").forEach(b =>
+  b.onclick = () => { sfx.uiClick(); setDebugTool(b.dataset.debugTool); });
+document.querySelectorAll("[data-debug-layer]").forEach(b =>
+  b.onclick = () => {
+    const k = b.dataset.debugLayer;
+    game.debugLayers[k] = !game.debugLayers[k];
+    sfx.uiClick(); updateDebugPanel();
+  });
+$("debugWidth").addEventListener("change", () => {
+  game.debugWidth = [1, 2, 3].includes(+$("debugWidth").value)
+    ? +$("debugWidth").value : 1;
+  if (game.debugDraft) game.debugDraft.width = game.debugWidth;
+});
+$("btnDebugUndo").onclick = () => { if (undoDebugLines()) sfx.uiClick(); };
+$("btnDebugClear").onclick = () => {
+  if (game.debugLines.length && mutateDebugLines([])) {
+    feed("Linhas do mapa limpas (Ctrl+Z desfaz).");
+    sfx.uiClick();
+  }
+};
+$("btnDebugExport").onclick = () => {
+  const maps = {};
+  for (const m of MAPS)
+    maps[m.id] = m.id === (game.map && game.map.id)
+      ? game.debugLines : storedDebugLines(m.id);
+  $("debugJson").value = JSON.stringify({ version: 1, maps }, null, 1);
+  $("debugJson").select();
+  feed("JSON das linhas exportado na caixa do depurador.");
+};
+$("btnDebugImport").onclick = () => {
+  if (!debugCanEdit()) return;
+  let obj;
+  try { obj = JSON.parse($("debugJson").value); }
+  catch (e) { feed("Importar: JSON inválido."); return; }
+  if (!obj || obj.version !== 1 || !obj.maps || typeof obj.maps !== "object") {
+    feed("Importar: formato esperado {version:1, maps:{mp1:[linhas]}}.");
+    return;
+  }
+  for (const m of MAPS)
+    if (obj.maps[m.id] !== undefined)
+      debugStore.maps[m.id] = SIM.validateDebugLines(obj.maps[m.id], m);
+  saveDebugStore();
+  if (game.map) {
+    game.debugUndo.push(JSON.parse(JSON.stringify(game.debugLines)));
+    setGameDebugLines(storedDebugLines(game.map.id), true);
+  }
+  feed("Linhas importadas e aplicadas (validadas por mapa).");
+};
+
+function pushSnap(snap) {
+  game.snapPrev = game.snap; game.snapPrevAt = game.snapAt;
+  game.snap = snap; game.snapAt = performance.now();
+  for (const ev of snap.events || []) {
+    sfx.playEvent(ev, camCenter()); // host e clientes ouvem os eventos da simulação
+    if (ev.t === "kill" && ev.victim !== "police") {
+      const by = game.players.find(p => p.id === ev.by);
+      const vic = game.players.find(p => p.id === ev.victim);
+      if (by && vic) feed(by.team + " derrubou um " + SIM.TYPES[ev.kind].name + " de " + vic.team + ".");
+    } else if (ev.t === "pub") {
+      const by = game.players.find(p => p.id === ev.by);
+      if (by) feed(by.team + " dominou um pub (+300/min).");
+    } else if (ev.t === "eliminated") {
+      const p = game.players.find(x => x.id === ev.player);
+      if (p) feed(p.team + " foi eliminado (sem hardcore vivos).");
+    } else if (ev.t === "shopBroken") feed("Uma loja foi quebrada — entre e saqueie lá dentro!");
+    else if (ev.t === "enterShop" && ev.by === myId)
+      feed("Suas unidades entraram na loja e estão saqueando lá dentro.");
+    else if (ev.t === "lootDone") feed("Loja esgotada — os saqueadores saíram.");
+    else if (ev.t === "turretEnter" && ev.by === myId)
+      feed("🧱 Em torre de tijolos: parado arremessando. Direito fora da área para sair.");
+    else if (ev.t === "enterWeapon" && ev.by === myId)
+      feed("🔫 Dentro da loja de armas — clique nela para comprar e sair.");
+    else if (ev.t === "buyWeapon") {
+      const by = game.players.find(p => p.id === ev.by);
+      if (by && SIM.TYPES[ev.kind] && SIM.WEAPONS[ev.kind])
+        feed("🔫 " + by.team + ": " + SIM.TYPES[ev.kind].name + " com " +
+          SIM.WEAPONS[ev.kind].name + " nível " + (Number(ev.level) || 1) + ".");
+    }
+    if (ev.t === "buyWeapon" || ev.t === "explosion")
+      game.markers.push({ x: ev.x, y: ev.y, t: performance.now(),
+        text: ev.t === "explosion" ? "💥" : "🔫 nv" + (Number(ev.level) || 1) });
+    if (["kill", "pub", "loot", "recruit"].includes(ev.t))
+      game.markers.push({ x: ev.x, y: ev.y, t: performance.now(),
+        text: ev.t === "loot" ? "+" + ev.amount : ev.t === "pub" ? "PUB!" : ev.t === "recruit" ? "novo!" : "✕" });
+  }
+  updateHud(snap);
+  if (snap.over && !game.overShown) {
+    game.overShown = true;
+    const w = game.players.find(p => p.id === snap.winner);
+    showOverlay(snap.winner === myId ? "Vitória!" : "Fim da partida",
+      w ? w.team + " (" + w.name + ") é o último de pé em " + game.map.title + "."
+        : "Ninguém restou de pé.",
+      w ? (w.emblem || 0) : null);
+  }
+}
+function sendCommand(cmd) {
+  if (host && mode !== "client") {
+    const r = host.hostCommand(cmd);
+    if (!r.ok) { feed(r.error); return; }
+  } else if (client) client.command(cmd);
+  commandVoice(cmd);
+}
+
+/* HUD dentro do jogo (layout original): líderes no canto superior
+   esquerdo, dinheiro+minimapa, infobox com retratos/contexto e
+   mensagens/chat + FRAGS/#UNITS. Retratos ifup* originais. */
+const portraitSrc = kind => "data/hud/portrait-" + kind + ".png";
+const led4 = n => String(Math.max(0, Math.min(9999, Number(n) || 0))).padStart(4, "0");
+function propByIndex(type, idx) {
+  let i = -1;
+  for (const prop of (game.map ? game.map.props : [])) {
+    if (prop.t !== type) continue;
+    i++;
+    if (i === idx) return prop;
+  }
+  return null;
+}
+function centerCameraOn(x, y) {
+  if (!game.map) return;
+  game.cam.x = clamp(x - W / 2, 0, Math.max(0, game.map.map_px[0] - W));
+  game.cam.y = clamp(y - H / 2, 0, Math.max(0, game.map.map_px[1] - H));
+}
+function toggleHud(force) {
+  game.hudCollapsed = force !== undefined ? !!force : !game.hudCollapsed;
+  $("bottomBar").hidden = game.hudCollapsed;
+  $("btnHudToggle").setAttribute("aria-pressed",
+    game.hudCollapsed ? "false" : "true");
+  $("btnHudToggle").textContent = game.hudCollapsed ? "HUD ▸" : "HUD ▾";
+  return game.hudCollapsed;
+}
+function renderLeaderPortraits(units) {
+  const leaders = units.filter(u => u.owner === myId && u.kind === "leader")
+    .sort((a, b) => a.group - b.group || a.id - b.id);
+  const sig = leaders.map(u =>
+    [u.id, u.group, u.hp, u.dead ? 1 : 0, game.sel.has(u.id) ? 1 : 0].join(":")
+  ).join("|");
+  if (sig === game.leaderSig) return;
+  game.leaderSig = sig;
+  const box = $("leaderPortraits");
+  box.innerHTML = "";
+  for (const leader of leaders) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "leaderBtn" + (leader.dead ? " dead" : "");
+    b.dataset.leader = String(leader.id);
+    b.setAttribute("aria-pressed", game.sel.has(leader.id) ? "true" : "false");
+    b.title = "Líder do grupo " + (leader.group + 1) +
+      " — esquerdo seleciona líder+grupo, direito centraliza";
+    const im = document.createElement("img");
+    im.src = portraitSrc("leader"); im.alt = "Líder";
+    const grp = document.createElement("span");
+    grp.className = "grp"; grp.textContent = String(leader.group + 1);
+    const hp = document.createElement("span");
+    hp.className = "hpBar";
+    hp.style.width = clamp(Number(leader.hp) || 0, 0, 100) + "%";
+    hp.style.background = leader.hp > 45 ? "#58b368" : "#d9534f";
+    b.append(im, grp, hp);
+    b.onclick = () => {
+      if (leader.dead) return;
+      const group = viewUnits().filter(u =>
+        u.owner === myId && !u.dead && u.group === leader.group);
+      game.sel = new Set(group.map(u => u.id));
+      game.selPub = game.selShop = game.selWeapon = null;
+      updateSelInfo(viewUnits());
+      selectVoice(group);
+      if (game.snap) updateHud(game.snap);
+    };
+    b.oncontextmenu = e => {
+      e.preventDefault();
+      const current = viewUnits().find(u => u.id === leader.id) || leader;
+      centerCameraOn(current.x, current.y);
+    };
+    box.appendChild(b);
+  }
+}
+function renderUnitPortraits(units) {
+  const selected = units.filter(u => game.sel.has(u.id) && !u.dead);
+  const sig = selected.map(u =>
+    [u.id, u.kind, u.hp, u.weapon, u.ammo,
+     u.insideShop, u.insideWeapon, u.turret].join(":")).join("|");
+  if (sig === game.hudSig) return;
+  game.hudSig = sig;
+  const box = $("unitPortraits");
+  box.innerHTML = "";
+  for (const u of selected.slice(0, 24)) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "unitBtn";
+    b.dataset.unit = String(u.id);
+    b.setAttribute("aria-pressed", "true");
+    const t = SIM.TYPES[u.kind], w = SIM.WEAPONS[u.kind];
+    b.title = (t ? t.name : u.kind) + " · vida " + u.hp +
+      (w && u.weapon > 0 ? " · " + w.name + " nível " + u.weapon +
+        (w.ranged ? " · munição " + u.ammo : "") : "") +
+      " — clique seleciona só este, Ctrl+clique tira da seleção";
+    const im = document.createElement("img");
+    im.src = portraitSrc(u.kind); im.alt = t ? t.name : u.kind;
+    const hp = document.createElement("span");
+    hp.className = "hpBar";
+    hp.style.width = clamp(Number(u.hp) || 0, 0, 100) + "%";
+    hp.style.background = u.hp > 45 ? "#58b368" : "#d9534f";
+    b.append(im, hp);
+    if (u.weapon > 0) {
+      const wpn = document.createElement("span");
+      wpn.className = "wpn";
+      wpn.textContent = "●".repeat(u.weapon);
+      b.appendChild(wpn);
+    }
+    b.onclick = e => {
+      if (e.ctrlKey || e.metaKey) game.sel.delete(u.id);
+      else game.sel = new Set([u.id]);
+      updateSelInfo(viewUnits());
+      if (game.snap) updateHud(game.snap);
+    };
+    box.appendChild(b);
+  }
+  if (selected.length > 24) {
+    const more = document.createElement("span");
+    more.className = "status";
+    more.textContent = "+" + (selected.length - 24);
+    box.appendChild(more);
+  }
+}
+function updateHud(snap) {
+  const sb = $("scoreboard");
+  sb.innerHTML = game.players.map(p => {
+    const s = snap.players.find(x => x.id === p.id) ||
+      { alive: 0, eliminated: false, cash: 0, frags: 0 };
+    return '<div class="chip' + (s.eliminated ? " dead" : "") + '" style="border-color:' +
+      SHIRTS[p.shirt].primary + '"><img class="emblem" src="' + EMBLEMS[p.emblem || 0].img + '" alt="">' +
+      '<img src="' + SHIRTS[p.shirt].img + '" alt="">' +
+      '<span class="n"></span><span>€' + (Number(s.cash) || 0) + " · " +
+      (Number(s.alive) || 0) + " hardcore · frags " +
+      (Number(s.frags) || 0) + "</span></div>";
+  }).join("");
+  [...sb.querySelectorAll(".chip .n")].forEach((el, i) => {
+    el.textContent = game.players[i].team + (game.players[i].id === myId ? " (você)" : "");
+  });
+  const me = snap.players.find(x => x.id === myId);
+  const myPubs = snap.pubs.filter(p => p[0] === myId).length;
+  $("cashBox").textContent = me ? "€" + (Number(me.cash) || 0) +
+    " · pubs " + myPubs + (myPubs ? " (+" + myPubs * 300 + "/min)" : "") : "€ 0";
+  $("fragsValue").textContent = led4(me ? me.frags : 0);
+  $("unitsValue").textContent = led4(me ? me.alive : 0);
+  const units = viewUnits();
+  renderLeaderPortraits(units);
+  renderUnitPortraits(units);
+  updateSelInfo(units);
+  renderRecruit(snap);
+}
+function renderRecruit(snap) {
+  const box = $("recruitBox");
+  if (!snap) { box.innerHTML = ""; return; }
+  if (game.selWeapon !== null && game.selWeapon !== undefined) {
+    // painel da loja de armas: quem está dentro compra e sai por aqui
+    const ws = (snap.weaponShops || [])[game.selWeapon];
+    if (!ws) { box.innerHTML = ""; return; }
+    if (ws[0] === 0) {
+      box.innerHTML = '<span class="status">🔫 Loja de armas sem acesso ' +
+        '(fachada sobreposta, sem piso plano à frente) — é só cenário.</span>';
+      return;
+    }
+    const me = snap.players.find(p => p.id === myId);
+    const cash = me ? Number(me.cash) || 0 : 0;
+    const insideMine = viewUnits().filter(u =>
+      u.owner === myId && !u.dead && u.insideWeapon === game.selWeapon);
+    const totalInside = Number(ws[1]) || 0;
+    let html = '<span class="status">🔫 <b>Loja de armas</b> — ' +
+      (insideMine.length
+        ? insideMine.length + " unidade(s) sua(s) dentro · €" + cash + " no caixa."
+        : "botão direito com unidades selecionadas para entrar e comprar.") +
+      (totalInside > insideMine.length
+        ? " (" + totalInside + " no total lá dentro)" : "") + "</span>";
+    for (const u of insideMine) {
+      const t = SIM.TYPES[u.kind], w = SIM.WEAPONS[u.kind];
+      if (!t) continue;
+      if (!w) {
+        html += '<span class="status">' + t.name +
+          ": sem arma para comprar.</span>";
+        continue;
+      }
+      const lvl = Math.max(0, Math.min(3, Number(u.weapon) || 0));
+      html += '<span class="status">' + t.name + " · " + w.name +
+        (lvl ? " nível " + lvl + " (dano " + w.dmg[lvl - 1] + ")" : " (sem arma)") +
+        (w.ranged && lvl ? " · munição " + (Number(u.ammo) || 0) + "/" + w.ammoMax : "") +
+        "</span>";
+      if (lvl < 3)
+        html += '<button data-buy-weapon="' + u.id + '"' +
+          (cash < w.price[lvl] ? " disabled" : "") + ">Comprar " + w.name +
+          " nv" + (lvl + 1) + " (dano " + w.dmg[lvl] + ") €" + w.price[lvl] +
+          "</button>";
+      else
+        html += '<span class="status">nível máximo</span>';
+      if (w.ranged && lvl >= 1 && (Number(u.ammo) || 0) < w.ammoMax)
+        html += '<button data-buy-ammo="' + u.id + '"' +
+          (cash < SIM.AMMO_COST ? " disabled" : "") +
+          ">Comprar munição €" + SIM.AMMO_COST + "</button>";
+    }
+    if (insideMine.length)
+      html += '<button data-leave-weapon="1">Sair da loja</button>' +
+        '<button data-select-weapon-inside="1">Selecionar quem está dentro</button>';
+    box.innerHTML = html;
+    box.querySelectorAll("[data-buy-weapon]").forEach(b => b.onclick = () => {
+      sfx.uiClick();
+      sendCommand({ t: "buyWeapon", unit: Number(b.dataset.buyWeapon),
+        shop: game.selWeapon });
+    });
+    box.querySelectorAll("[data-buy-ammo]").forEach(b => b.onclick = () => {
+      sfx.uiClick();
+      sendCommand({ t: "buyAmmo", unit: Number(b.dataset.buyAmmo),
+        shop: game.selWeapon });
+    });
+    const leaveW = box.querySelector("[data-leave-weapon]");
+    if (leaveW) leaveW.onclick = () => {
+      const ids = viewUnits()
+        .filter(u => u.owner === myId && u.insideWeapon === game.selWeapon)
+        .map(u => u.id);
+      sendCommand({ t: "leaveWeapon", units: ids, shop: game.selWeapon });
+    };
+    const selW = box.querySelector("[data-select-weapon-inside]");
+    if (selW) selW.onclick = () => {
+      const insideUnits = viewUnits()
+        .filter(u => u.owner === myId && u.insideWeapon === game.selWeapon);
+      game.sel = new Set(insideUnits.map(u => u.id));
+      updateSelInfo(viewUnits());
+      selectVoice(insideUnits);
+    };
+    return;
+  }
+  if (game.selShop !== null && game.selShop !== undefined) {
+    const shop = snap.shops[game.selShop];
+    if (!shop) { box.innerHTML = ""; return; }
+    if (shop[6] === 0) {
+      box.innerHTML = '<span class="status">Loja sem acesso (fachada sobreposta, ' +
+        'sem piso plano à frente) — é só cenário, não dá para saquear.</span>';
+      return;
+    }
+    const occupant = shop[3], inside = Number(shop[4]) || 0, loot = Number(shop[2]) || 0, total = Number(shop[5]) || 300;
+    if (!shop[1]) {
+      box.innerHTML = '<span class="status"><b>LOJA</b> · Mercadorias: <b>€' + loot +
+        '</b> · Estado: <b>intacta</b> (vida ' + (Number(shop[0]) || 0) +
+        ") — direito rápido assalta; segurar o direito abre o radial " +
+        "(jogar tijolo / assaltar € / quebrar sem assaltar).</span>";
+      return;
+    }
+    if (loot <= 0) {
+      box.innerHTML = '<span class="status">Loja esgotada.</span>';
+      return;
+    }
+    const who = occupant ? game.players.find(p => p.id === occupant) : null;
+    let html = '<span class="status"><b>LOJA</b> · Mercadorias: <b>€' + loot +
+      '</b> de €' + total + ' · Estado: <b>quebrada</b> · ' +
+      (who ? 'Saqueando lá dentro: <b class="lootWho"></b> · ' + inside + " unidade(s)."
+        : "ninguém dentro — botão direito para entrar e assaltar.") +
+      "</span>";
+    if (occupant === myId && inside > 0) {
+      html += '<button data-leave-shop="1">Sair da loja</button>' +
+        '<button data-select-inside="1">Selecionar quem está dentro</button>';
+    }
+    box.innerHTML = html;
+    const lootWho = box.querySelector(".lootWho");
+    if (lootWho && who) lootWho.textContent = who.team; // nome do peer: nunca via innerHTML
+    const leave = box.querySelector("[data-leave-shop]");
+    if (leave) leave.onclick = () => {
+      const ids = viewUnits()
+        .filter(u => u.owner === myId && u.insideShop === game.selShop).map(u => u.id);
+      sendCommand({ t: "leaveShop", units: ids, shop: game.selShop });
+    };
+    const selIn = box.querySelector("[data-select-inside]");
+    if (selIn) selIn.onclick = () => {
+      const insideUnits = viewUnits()
+        .filter(u => u.owner === myId && u.insideShop === game.selShop);
+      game.sel = new Set(insideUnits.map(u => u.id));
+      updateSelInfo(viewUnits());
+      selectVoice(insideUnits);
+    };
+    return;
+  }
+  if (game.selPub === null) {
+    // contexto padrão/torre: parar e sair sem perder função no HUD
+    const selected = viewUnits().filter(u => game.sel.has(u.id) && !u.dead);
+    const inTurret = selected.filter(u => u.turret !== null).length;
+    if (!selected.length) { box.innerHTML = ""; return; }
+    box.innerHTML = (inTurret
+      ? '<span class="status">🧱 <b>Torre de tijolos</b> — ' + inTurret +
+        " posicionado(s), arremessando sem se mover. Direito fora da área sai.</span>"
+      : "") +
+      '<button data-stop-selected="1">' +
+      (inTurret ? "Sair da torre (X)" : "Parar (X)") + "</button>";
+    const stopBtn = box.querySelector("[data-stop-selected]");
+    if (stopBtn) stopBtn.onclick = () =>
+      sendCommand({ t: "stop", units: [...game.sel] });
+    return;
+  }
+  const pub = snap.pubs[game.selPub];
+  const me = snap.players.find(x => x.id === myId);
+  const prop = propByIndex("pub", game.selPub);
+  const owner = pub && pub[0] ? game.players.find(p => p.id === pub[0]) : null;
+  const capturing = pub && pub[1] ? game.players.find(p => p.id === pub[1]) : null;
+  const state = !pub ? "—"
+    : pub[3] === 0 ? "sem acesso"
+    : owner ? "dominado"
+    : capturing && Number(pub[2]) > 0 ? "sendo dominado"
+    : "livre";
+  const nearMine = prop ? viewUnits().filter(u =>
+    u.owner === myId && !u.dead && u.insideShop === null &&
+    u.insideWeapon === null &&
+    SIM.dist2(u.x, u.y, prop.door[0], prop.door[1]) <= SIM.PUB_RADIUS) : [];
+  let html = '<div class="pubPanel"><div>' +
+    "<h3>PUB</h3>" +
+    '<div class="pubName"></div>' +
+    '<div class="pubIcon" aria-hidden="true">🍺</div>' +
+    '<div class="pubFacts">Renda: <b>€300/min</b> para o dono<br>' +
+    "Estado: <b>" + state + "</b>" +
+    (capturing && Number(pub[2]) > 0
+      ? " · captura " + Math.round(Number(pub[2]) * 100) + "%" : "") +
+    "<br>Suas unidades na porta: <b>" + nearMine.length + "</b></div>" +
+    '<div class="row"><button data-select-all-pub="1">SELECIONAR TODOS</button></div>';
+  if (!pub || pub[3] === 0) {
+    html += '<span class="status">Pub sem acesso (fachada sobreposta) — ' +
+      "é só cenário, não dá para dominar nem recrutar.</span>";
+  } else if (pub[0] !== myId) {
+    html += '<span class="status">' +
+      (owner ? "Pub de outro jogador — fique na porta sem contestação para tomar."
+             : "Pub livre — fique na porta com suas unidades para dominar.") +
+      "</span>";
+  } else {
+    html += '<span class="status">Recrutar neste pub:</span><div class="row">' +
+      Object.entries(SIM.TYPES)
+        .filter(([k]) => k !== "police")
+        .map(([k, t]) => '<button data-recruit="' + k + '"' +
+          (me && me.cash < t.price ? " disabled" : "") + ">" + t.name +
+          " €" + t.price + "</button>")
+        .join("") + "</div>";
+  }
+  html += '</div><div class="pubVisual"><span>AAAH... VAMOS TOMAR UMA CERVEJA?</span></div></div>';
+  box.innerHTML = html;
+  const pubName = box.querySelector(".pubName");
+  if (pubName) pubName.textContent = owner
+    ? "“" + owner.team + "”"
+    : capturing ? "“disputado por " + capturing.team + "”" : "“pub livre”";
+  const visual = box.querySelector(".pubVisual");
+  if (visual && prop && game.map) {
+    // recorte real do pub a partir do fundo do mapa
+    const bg = mapImg(game.map, true);
+    const scaleX = 150 / Math.max(1, prop.bb[2] - prop.bb[0]);
+    visual.style.backgroundImage = "url(data/" + game.map.prev + ")";
+    visual.style.backgroundSize =
+      Math.round(game.map.map_px[0] * scaleX) + "px auto";
+    visual.style.backgroundPosition =
+      Math.round(-prop.bb[0] * scaleX) + "px " +
+      Math.round(-prop.bb[1] * scaleX) + "px";
+    void bg;
+  }
+  const selectAll = box.querySelector("[data-select-all-pub]");
+  if (selectAll) selectAll.onclick = () => {
+    const chosen = nearMine.length ? nearMine
+      : viewUnits().filter(u => u.owner === myId && !u.dead);
+    game.sel = new Set(chosen.map(u => u.id));
+    updateSelInfo(viewUnits());
+    selectVoice(chosen);
+    if (game.snap) updateHud(game.snap);
+  };
+  box.querySelectorAll("[data-recruit]").forEach(b => b.onclick = () => {
+    sfx.uiClick();
+    sendCommand({ t: "recruit", pub: game.selPub, kind: b.dataset.recruit });
+  });
+}
+/* unidades interpoladas para render/input */
+function viewUnits() {
+  if (!game.snap) return [];
+  const span = Math.max(1, game.snapAt - game.snapPrevAt);
+  const alpha = game.snapPrev ? clamp((performance.now() - game.snapAt) / span, 0, 1) : 1;
+  const prev = new Map((game.snapPrev ? game.snapPrev.units : []).map(u => [u[0], u]));
+  return game.snap.units.map(u => {
+    const p = prev.get(u[0]);
+    const x = p ? p[3] + (u[3] - p[3]) * alpha : u[3];
+    const y = p ? p[4] + (u[4] - p[4]) * alpha : u[4];
+    const insideShop = u[11] === undefined || u[11] < 0 ? null : u[11];
+    const turret = u[12] === undefined || u[12] < 0 ? null : u[12];
+    const weapon = Math.max(0, Math.min(3, Number(u[13]) || 0));
+    const ammo = Math.max(0, Number(u[14]) || 0);
+    const insideWeapon = u[15] === undefined || u[15] < 0 ? null : u[15];
+    const inside = insideShop !== null || insideWeapon !== null;
+    return { id: u[0], owner: u[1], kind: u[2],
+             x: inside ? u[3] : x, y: inside ? u[4] : y,
+             hp: u[5], state: u[6], dir: u[7], fr: u[8], run: !!u[9], group: u[10],
+             dead: u[6] === "dead", insideShop, insideWeapon, turret,
+             weapon, ammo };
+  });
+}
+function viewProjectiles() {
+  if (!game.snap || !game.snap.projectiles) return [];
+  const span = Math.max(1, game.snapAt - game.snapPrevAt);
+  const alpha = game.snapPrev ? clamp((performance.now() - game.snapAt) / span, 0, 1) : 1;
+  const prev = new Map(((game.snapPrev && game.snapPrev.projectiles) || [])
+    .map(p => [p[0], p]));
+  return game.snap.projectiles.map(p => {
+    const q = prev.get(p[0]);
+    return { id: p[0], owner: p[1],
+      x: q ? q[2] + (p[2] - q[2]) * alpha : p[2],
+      y: q ? q[3] + (p[3] - q[3]) * alpha : p[3],
+      h: q ? q[4] + (p[4] - q[4]) * alpha : p[4],
+      target: p[5], kind: p[6],
+      type: ["brick", "bullet", "explosive"].includes(p[7]) ? p[7] : "brick",
+      radius: Number(p[8]) || 0 };
+  });
+}
+const ACTIONS = {
+  idle: ["S"], walk: ["W"], fight: ["F", "P", "K", "G"], dead: ["D"],
+  turret: ["F", "P", "S"],
+};
+function unitFrame(u) {
+  const A = SPR.anims[u.kind];
+  if (!A) return null;
+  let acts = ACTIONS[u.state] || ["S"];
+  if (u.state === "walk" && u.run) acts = ["R", "W"];
+  for (const act of acts) {
+    for (const d of [u.dir, (u.dir + 1) % 8, (u.dir + 7) % 8, (u.dir + 2) % 8, (u.dir + 6) % 8,
+                     (u.dir + 3) % 8, (u.dir + 5) % 8, (u.dir + 4) % 8]) {
+      const list = A[act + d];
+      if (list && list.length) {
+        const i = act === "S" ? 0 : act === "D" ? Math.min(Math.floor(u.fr), list.length - 1)
+          : Math.floor(u.fr) % list.length;
+        return list[i]; // [frame, ox, oy]
+      }
+    }
+  }
+  const any = A.S4 || A.S0 || Object.values(A)[0];
+  return any ? any[0] : null;
+}
+
+function playableBricks(map) {
+  return (map && map.bricks ? map.bricks : []).filter(b => b.playable !== false);
+}
+function drawPubEmblem(ownerId, dx, dy, alpha) {
+  const emblem = emblemOf(ownerId);
+  const im = emblem !== null ? emblemImgs[emblem] : null;
+  if (!im || !im.complete || !im.naturalWidth) return;
+  const size = 34;
+  ctx.save();
+  ctx.globalAlpha = alpha === undefined ? 1 : alpha;
+  ctx.fillStyle = "rgba(0,0,0,.38)";
+  ctx.beginPath(); ctx.ellipse(dx, dy + 3, 13, 4, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(im, dx - size / 2, dy - size + 4, size, size);
+  ctx.restore();
+}
+
+function drawTeamBadge(ownerId, sx, sy, text) {
+  const emblem = emblemOf(ownerId);
+  const shirt = shirtOf(ownerId);
+  ctx.font = "bold 11px sans-serif";
+  const tw = text ? ctx.measureText(text).width : 0;
+  const w = 26 + (text ? tw + 8 : 0);
+  ctx.fillStyle = "rgba(10,10,12,.78)";
+  ctx.fillRect(sx - w / 2, sy - 13, w, 26);
+  if (shirt !== null) {
+    ctx.strokeStyle = SHIRTS[shirt].primary;
+    ctx.lineWidth = 2;
+    ctx.strokeRect(sx - w / 2, sy - 13, w, 26);
+  }
+  const im = emblem !== null ? emblemImgs[emblem] : null;
+  if (im && im.complete && im.naturalWidth)
+    ctx.drawImage(im, sx - w / 2 + 2, sy - 11, 22, 22);
+  if (text) {
+    ctx.fillStyle = "#fff";
+    ctx.textAlign = "left";
+    ctx.fillText(text, sx - w / 2 + 27, sy + 4);
+    ctx.textAlign = "center";
+  }
+}
+
+/* render */
+const MINI = { w: 168, h: 0 };
+function draw() {
+  const map = game.map;
+  if (!map) return;
+  const cam = game.cam;
+  ctx.fillStyle = "#101216"; ctx.fillRect(0, 0, W, H);
+  const bg = mapImg(map);
+  if (bg.complete && bg.naturalWidth)
+    ctx.drawImage(bg, cam.x, cam.y, W, H, 0, 0, W, H);
+  // overlay de conferência (tecla C ou depurador F2 aberto): quadrados
+  // vermelhos = células bloqueadas da máscara final (original ± linhas)
+  const walkRows = game.debugWalk || map.walk;
+  if ((game.showCollision || game.debugOpen) && walkRows) {
+    ctx.fillStyle = "rgba(255,40,40,.34)";
+    const gx0 = Math.max(0, Math.floor(cam.x / 20)), gx1 = Math.min(map.grid.w - 1, Math.floor((cam.x + W) / 20));
+    const gy0 = Math.max(0, Math.floor(cam.y / 10)), gy1 = Math.min(map.grid.h - 1, Math.floor((cam.y + H) / 10));
+    for (let gy = gy0; gy <= gy1; gy++)
+      for (let gx = gx0; gx <= gx1; gx++)
+        if (walkRows[gy][gx] === "0")
+          ctx.fillRect(gx * 20 - cam.x, gy * 10 - cam.y, 20, 10);
+  }
+  // linhas do depurador + prévia da linha sendo desenhada
+  if (game.debugOpen) {
+    const drawLine = (line, draft) => {
+      const pts = line.points.slice();
+      if (draft && game.mouse.in)
+        pts.push([game.mouse.x + cam.x, game.mouse.y + cam.y]);
+      // quadrados que a linha define (prévia mais forte que o overlay)
+      ctx.fillStyle = line.mode === "free"
+        ? "rgba(60,255,120,.55)" : "rgba(255,30,30,.62)";
+      for (const idx of SIM.rasterizeDebugLine(
+          { mode: line.mode, width: line.width, points: pts },
+          map.grid.w, map.grid.h)) {
+        const gx = idx % map.grid.w, gy = (idx / map.grid.w) | 0;
+        if (gx * 20 + 20 < cam.x || gx * 20 > cam.x + W ||
+            gy * 10 + 10 < cam.y || gy * 10 > cam.y + H) continue;
+        ctx.fillRect(gx * 20 - cam.x, gy * 10 - cam.y, 20, 10);
+      }
+      ctx.strokeStyle = line.mode === "free" ? "#3cff78" : "#ff3838";
+      ctx.lineWidth = draft ? 2.5 : 2;
+      ctx.setLineDash(draft ? [7, 4] : []);
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => {
+        if (i === 0) ctx.moveTo(x - cam.x, y - cam.y);
+        else ctx.lineTo(x - cam.x, y - cam.y);
+      });
+      if (pts.length === 1) ctx.lineTo(pts[0][0] - cam.x + 1, pts[0][1] - cam.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.fillStyle = "#fff";
+      for (const [x, y] of line.points)
+        ctx.fillRect(x - cam.x - 2, y - cam.y - 2, 4, 4);
+    };
+    for (const line of game.debugLines) drawLine(line, false);
+    if (game.debugDraft) drawLine(game.debugDraft, true);
+  }
+
+  const units = viewUnits();
+  const snap = game.snap;
+  // área das pilhas de tijolos: hover, pilha ocupada ou dos selecionados
+  if (map.bricks) {
+    const selectedPiles = new Set(units
+      .filter(u => game.sel.has(u.id) && u.turret !== null).map(u => u.turret));
+    playableBricks(map).forEach((b, i) => {
+      const occupant = snap && snap.bricks ? snap.bricks[i] : null;
+      if (game.hoverBrick !== i && !occupant && !selectedPiles.has(i) &&
+          !(game.debugOpen && game.debugLayers.bricks)) return;
+      const bx = b.x - cam.x, by = b.y - cam.y, r = b.r || 56;
+      if (bx < -r || bx > W + r || by < -r || by > H + r) return;
+      const shirt = occupant ? shirtOf(occupant) : null;
+      ctx.save();
+      ctx.strokeStyle = shirt !== null && shirt !== undefined
+        ? SHIRTS[shirt].primary : "#ffd76a";
+      ctx.fillStyle = "rgba(255,215,106,.10)";
+      ctx.lineWidth = game.hoverBrick === i ? 2 : 1.5;
+      ctx.setLineDash([6, 4]);
+      ctx.beginPath(); ctx.ellipse(bx, by + 2, r, r / 2, 0, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(0,0,0,.55)";
+      const label = occupant ? "🧱 torre" : "🧱 torre de tijolos";
+      ctx.fillRect(bx - 42, by - r / 2 - 20, 84, 15);
+      ctx.fillStyle = "#fff"; ctx.fillText(label, bx, by - r / 2 - 9);
+      ctx.restore();
+    });
+  }
+  // itens ordenados por Y: props runtime + unidades (prédios cobrem quem está atrás)
+  const items = [];
+  let pubIdx = -1, shopIdx = -1, weaponIdx = -1;
+  for (const p of map.props) {
+    if (p.t === "pub") pubIdx++;
+    if (p.t === "shop") shopIdx++;
+    if (p.t === "weapon") weaponIdx++;
+    if (p.bb[2] < cam.x || p.bb[0] > cam.x + W || p.bb[3] < cam.y || p.bb[1] > cam.y + H) continue;
+    items.push({ y: p.ay, prop: p, pub: p.t === "pub" ? pubIdx : -1,
+      shop: p.t === "shop" ? shopIdx : -1,
+      weapon: p.t === "weapon" ? weaponIdx : -1 });
+  }
+  for (const u of units) {
+    if (u.insideShop !== null || u.insideWeapon !== null) continue; // dentro: desaparece
+    items.push({ y: u.y, unit: u });
+  }
+  items.sort((a, b) => a.y - b.y);
+
+  for (const it of items) {
+    if (it.prop) {
+      const p = it.prop;
+      let layers = p.L;
+      if (p.S && snap) {
+        let st = 0;
+        if (it.shop >= 0) {
+          const s = snap.shops[it.shop];
+          st = s[1] ? (s[2] > 0 ? 2 : 3) : (s[0] < 100 ? 1 : 0);
+        }
+        layers = [p.S[st]].concat(p.L.slice(1));
+      }
+      for (const [f, lx, ly] of layers) blitFrame(ctx, f, p.ax + lx - cam.x, p.ay + ly - cam.y, null, null);
+      if (it.pub >= 0 && snap) {
+        const pub = snap.pubs[it.pub];
+        const dx = p.door[0] - cam.x, dy = p.door[1] - cam.y;
+        if (pub[0]) drawPubEmblem(pub[0], dx, dy);
+        else if (pub[2] > 0 && pub[1])
+          drawPubEmblem(pub[1], dx, dy, 0.35 + 0.65 * Math.min(1, pub[2]));
+        if (pub[2] > 0 && pub[1]) {
+          ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(dx - 18, dy - 42, 36, 6);
+          ctx.fillStyle = SHIRTS[shirtOf(pub[1])].primary;
+          ctx.fillRect(dx - 17, dy - 41, 34 * pub[2], 4);
+        }
+        if (game.selPub === it.pub) {
+          ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath(); ctx.ellipse(dx, dy + 3, 20, 8, 0, 0, Math.PI * 2); ctx.stroke();
+          ctx.setLineDash([]);
+        }
+      }
+      if (it.shop >= 0 && snap) {
+        const shop = snap.shops[it.shop];
+        if (shop && shop[3] && shop[4] > 0) {
+          const bx = (p.base[0] + p.base[2]) / 2 - cam.x;
+          const by = p.bb[1] - cam.y - 18;
+          drawTeamBadge(shop[3], bx, by, "×" + shop[4] + "  €" + shop[2]);
+          const total = shop[5] || 300;
+          ctx.fillStyle = "rgba(0,0,0,.6)";
+          ctx.fillRect(bx - 30, by + 16, 60, 5);
+          ctx.fillStyle = "#ffd76a";
+          ctx.fillRect(bx - 29, by + 17, 58 * Math.max(0, shop[2]) / total, 3);
+        }
+      }
+      if (it.shop >= 0 && game.selShop === it.shop) {
+        ctx.strokeStyle = "#ffd76a"; ctx.lineWidth = 1.5;
+        ctx.strokeRect(p.base[0] - cam.x, p.base[1] - cam.y,
+          p.base[2] - p.base[0], p.base[3] - p.base[1]);
+      }
+      if (it.weapon >= 0 && p.access !== false) {
+        const dx = p.door[0] - cam.x, dy = p.door[1] - cam.y;
+        const ws = snap && snap.weaponShops ? snap.weaponShops[it.weapon] : null;
+        const inside = ws ? Number(ws[1]) || 0 : 0;
+        ctx.font = "14px sans-serif"; ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(10,10,12,.72)";
+        ctx.beginPath(); ctx.ellipse(dx, dy - 8, inside ? 20 : 13, 11, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.strokeStyle = "#ff9f43"; ctx.lineWidth = 1.5; ctx.stroke();
+        ctx.fillStyle = "#fff";
+        ctx.fillText(inside ? "🔫×" + inside : "🔫", dx, dy - 3);
+        if (game.selWeapon === it.weapon && p.base) {
+          ctx.strokeStyle = "#ff9f43"; ctx.lineWidth = 1.5;
+          ctx.strokeRect(p.base[0] - cam.x, p.base[1] - cam.y,
+            p.base[2] - p.base[0], p.base[3] - p.base[1]);
+        }
+      }
+    } else {
+      const u = it.unit;
+      const sx = u.x - cam.x, sy = u.y - cam.y;
+      if (sx < -30 || sx > W + 30 || sy < -50 || sy > H + 20) continue;
+      const shirt = shirtOf(u.owner);
+      if (!u.dead && u.owner !== "police" && shirt !== null) {
+        ctx.fillStyle = SHIRTS[shirt].primary;
+        ctx.globalAlpha = 0.85;
+        ctx.beginPath(); ctx.ellipse(sx, sy + 2, 8, 3.5, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.globalAlpha = 1;
+      }
+      if (game.sel.has(u.id) && !u.dead) {
+        ctx.strokeStyle = "#fff"; ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.ellipse(sx, sy + 2, 11, 5, 0, 0, Math.PI * 2); ctx.stroke();
+      }
+      const f = unitFrame(u);
+      if (f) blitFrame(ctx, f[0], sx + f[1], sy + f[2], u.kind, shirt);
+      if (!u.dead && u.turret !== null) {
+        ctx.font = "13px sans-serif"; ctx.textAlign = "center";
+        ctx.fillStyle = "rgba(0,0,0,.55)";
+        ctx.beginPath(); ctx.ellipse(sx + 11, sy - 31, 9, 8, 0, 0, Math.PI * 2); ctx.fill();
+        ctx.fillText("🧱", sx + 11, sy - 27);
+      }
+      if (!u.dead && u.weapon > 0) {
+        ctx.fillStyle = "#ffd76a";
+        for (let i = 0; i < u.weapon; i++) {
+          ctx.beginPath();
+          ctx.arc(sx - 8 + i * 8, sy - 42, 2.6, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      if (!u.dead && u.hp < 100) {
+        ctx.fillStyle = "rgba(0,0,0,.6)"; ctx.fillRect(sx - 9, sy - 36, 18, 3.5);
+        ctx.fillStyle = u.hp > 45 ? "#58b368" : "#d9534f";
+        ctx.fillRect(sx - 8.5, sy - 35.5, 17 * u.hp / 100, 2.5);
+      }
+    }
+  }
+
+  // overlay C / depurador: lojas e bares (camadas) e sem acesso marcado
+  if (game.showCollision || game.debugOpen) {
+    ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+    for (const p of map.props) {
+      if ((p.t !== "shop" && p.t !== "pub" && p.t !== "weapon") || !p.base) continue;
+      if (game.debugOpen && !game.showCollision) {
+        if (p.t === "shop" && !game.debugLayers.shops) continue;
+        if (p.t === "pub" && !game.debugLayers.bars) continue;
+        if (p.t === "weapon" && !game.debugLayers.weapons) continue;
+        if (p.access !== false) {
+          // camada ligada: contorno discreto + porta das acessíveis
+          const bx0 = p.base[0] - cam.x, by0 = p.base[1] - cam.y;
+          const bx1 = p.base[2] - cam.x, by1 = p.base[3] - cam.y;
+          if (bx1 < 0 || bx0 > W || by1 < 0 || by0 > H) continue;
+          ctx.strokeStyle = p.t === "pub" ? "rgba(88,179,104,.9)"
+            : p.t === "weapon" ? "rgba(255,159,67,.95)"
+            : "rgba(255,215,106,.9)";
+          ctx.lineWidth = 1.5;
+          ctx.strokeRect(bx0, by0, bx1 - bx0, by1 - by0);
+          ctx.fillStyle = "#fff";
+          ctx.fillRect(p.door[0] - cam.x - 2, p.door[1] - cam.y - 2, 4, 4);
+          continue;
+        }
+      }
+      if (p.access !== false) continue;
+      const bx0 = p.base[0] - cam.x, by0 = p.base[1] - cam.y;
+      const bx1 = p.base[2] - cam.x, by1 = p.base[3] - cam.y;
+      if (bx1 < 0 || bx0 > W || by1 < 0 || by0 > H) continue;
+      ctx.strokeStyle = "#ff2fd6"; ctx.lineWidth = 2;
+      ctx.strokeRect(bx0, by0, bx1 - bx0, by1 - by0);
+      ctx.beginPath();
+      ctx.moveTo(bx0, by0); ctx.lineTo(bx1, by1);
+      ctx.moveTo(bx0, by1); ctx.lineTo(bx1, by0);
+      ctx.stroke();
+      ctx.fillStyle = "rgba(0,0,0,.65)";
+      ctx.fillRect((bx0 + bx1) / 2 - 42, by0 - 18, 84, 15);
+      ctx.fillStyle = "#ff9df0";
+      ctx.fillText((p.t === "pub" ? "pub" : p.t === "weapon" ? "armas" : "loja") + " sem acesso",
+        (bx0 + bx1) / 2, by0 - 7);
+    }
+  }
+  // projéteis: tijolo/explosivo em arco, bala rápida e reta
+  for (const pr of viewProjectiles()) {
+    const px = pr.x - cam.x, py = pr.y - cam.y;
+    if (pr.type === "bullet") {
+      ctx.fillStyle = "#ffe28a";
+      ctx.beginPath(); ctx.ellipse(px, py, 4, 2, 0, 0, Math.PI * 2); ctx.fill();
+      continue;
+    }
+    ctx.fillStyle = "rgba(0,0,0,.35)";
+    ctx.beginPath(); ctx.ellipse(px, py + 26, 6, 2.5, 0, 0, Math.PI * 2); ctx.fill();
+    ctx.save();
+    ctx.translate(px, py - pr.h);
+    ctx.rotate((pr.id % 7) * 0.6 + pr.h * 0.04);
+    if (pr.type === "explosive") {
+      ctx.fillStyle = "#2e7d32";
+      ctx.beginPath(); ctx.ellipse(0, 0, 7, 5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "#ffb74d";
+      ctx.fillRect(4, -7, 3, 5); // pavio aceso
+    } else {
+      ctx.fillStyle = "#b5522f";
+      ctx.fillRect(-6, -3, 12, 6);
+      ctx.strokeStyle = "rgba(0,0,0,.45)"; ctx.lineWidth = 1;
+      ctx.strokeRect(-6, -3, 12, 6);
+    }
+    ctx.restore();
+  }
+  // marcadores flutuantes
+  const now = performance.now();
+  game.markers = game.markers.filter(m => now - m.t < 1400);
+  ctx.font = "bold 12px sans-serif"; ctx.textAlign = "center";
+  for (const m of game.markers) {
+    const k = (now - m.t) / 1400;
+    ctx.fillStyle = "rgba(255,215,106," + (1 - k) + ")";
+    ctx.fillText(m.text, m.x - cam.x, m.y - cam.y - 34 - k * 16);
+  }
+  // retângulo de seleção
+  if (game.drag && game.drag.moved) {
+    const d = game.drag;
+    ctx.strokeStyle = "#7ee787"; ctx.lineWidth = 1;
+    ctx.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1),
+      Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
+  }
+  // feed
+  ctx.textAlign = "left"; ctx.font = "13px sans-serif";
+  game.feed = game.feed.filter(f => now - f.t < 7000);
+  game.feed.forEach((f, i) => {
+    const y = 20 + i * 17;
+    ctx.fillStyle = "rgba(0,0,0,.45)";
+    ctx.fillRect(6, y - 12, ctx.measureText(f.text).width + 12, 16);
+    ctx.fillStyle = "#e4e6ea"; ctx.fillText(f.text, 12, y);
+  });
+  drawMinimap(units);
+}
+function drawMinimap(units) {
+  const map = game.map;
+  const mini = $("minimap");
+  if (!mini || !map) return;
+  const mw = 176, mh = Math.max(48, Math.round(mw * map.map_px[1] / map.map_px[0]));
+  if (mini.width !== mw) mini.width = mw;
+  if (mini.height !== mh) mini.height = mh;
+  const mctx = mini.getContext("2d");
+  const prev = mapImg(map, true);
+  mctx.fillStyle = "#101216"; mctx.fillRect(0, 0, mw, mh);
+  if (prev.complete && prev.naturalWidth) mctx.drawImage(prev, 0, 0, mw, mh);
+  // pubs e lojas de armas como pontos de referência
+  for (const prop of map.props) {
+    if (prop.t !== "pub" && prop.t !== "weapon") continue;
+    mctx.fillStyle = prop.t === "pub" ? "#ffd76a" : "#ff9f43";
+    mctx.fillRect(prop.door[0] / map.map_px[0] * mw - 2,
+                  prop.door[1] / map.map_px[1] * mh - 2, 4, 4);
+  }
+  for (const u of units) {
+    if (u.dead || u.insideShop !== null || u.insideWeapon !== null) continue;
+    mctx.fillStyle = u.owner === "police" ? "#6ea8ff" : SHIRTS[shirtOf(u.owner)].primary;
+    mctx.fillRect(u.x / map.map_px[0] * mw - 1.5,
+                  u.y / map.map_px[1] * mh - 1.5, 3, 3);
+  }
+  mctx.strokeStyle = "#fff"; mctx.lineWidth = 1.5;
+  mctx.strokeRect(game.cam.x / map.map_px[0] * mw,
+                  game.cam.y / map.map_px[1] * mh,
+                  W / map.map_px[0] * mw, H / map.map_px[1] * mh);
+  game.mini = { x0: 0, y0: 0, mw, mh };
+}
+function minimapWorld(e) {
+  const mini = $("minimap");
+  const r = mini.getBoundingClientRect();
+  const x = (e.clientX - r.left) / Math.max(1, r.width) * game.map.map_px[0];
+  const y = (e.clientY - r.top) / Math.max(1, r.height) * game.map.map_px[1];
+  return { x: clamp(x, 0, game.map.map_px[0]),
+           y: clamp(y, 0, game.map.map_px[1]) };
+}
+/* loop principal: host simula a 20 Hz; todos renderizam com interpolação */
+function loop(ts) {
+  requestAnimationFrame(loop);
+  if (!game.on) return;
+  const dt = Math.min(0.1, (ts - game.lastTs) / 1000 || 0);
+  game.lastTs = ts;
+  if (host && mode !== "client" && host.game &&
+      !(mode === "solo" && game.debugOpen)) {
+    game.acc += dt;
+    while (game.acc >= 0.05) {
+      game.acc -= 0.05;
+      const snap = host.tick(0.05);
+      if (snap) pushSnap(snap);
+    }
+  }
+  // câmera
+  const sp = 520 * dt;
+  if (game.keys.has("a") || game.keys.has("arrowleft")) game.cam.x -= sp;
+  if (game.keys.has("d") || game.keys.has("arrowright")) game.cam.x += sp;
+  if (game.keys.has("w") || game.keys.has("arrowup")) game.cam.y -= sp;
+  if (game.keys.has("s") || game.keys.has("arrowdown")) game.cam.y += sp;
+  if (game.mouse.in && document.activeElement === cv) {
+    if (game.mouse.x < 14) game.cam.x -= sp;
+    if (game.mouse.x > W - 14) game.cam.x += sp;
+    if (game.mouse.y < 14) game.cam.y -= sp;
+    if (game.mouse.y > H - 14) game.cam.y += sp;
+  }
+  game.cam.x = clamp(game.cam.x, 0, Math.max(0, game.map.map_px[0] - W));
+  game.cam.y = clamp(game.cam.y, 0, Math.max(0, game.map.map_px[1] - H));
+  draw();
+}
+requestAnimationFrame(loop);
+
+/* entrada */
+function canvasPos(e) {
+  const r = cv.getBoundingClientRect();
+  return { x: (e.clientX - r.left) / r.width * W, y: (e.clientY - r.top) / r.height * H };
+}
+cv.addEventListener("contextmenu", e => e.preventDefault());
+cv.addEventListener("mousemove", e => {
+  const p = canvasPos(e);
+  game.mouse = { x: p.x, y: p.y, in: true };
+  game.hoverBrick = game.on ? brickAt(p.x + game.cam.x, p.y + game.cam.y) : null;
+  if (game.radial) radialHoverAt(p.x, p.y);
+  if (game.drag) {
+    game.drag.x1 = p.x; game.drag.y1 = p.y;
+    if (Math.hypot(p.x - game.drag.x0, p.y - game.drag.y0) > 6) game.drag.moved = true;
+  }
+});
+cv.addEventListener("mouseleave", () => { game.mouse.in = false; game.hoverBrick = null; });
+function brickAt(wx, wy) {
+  if (!game.map || !game.map.bricks) return null;
+  let best = null, bd = 1e18;
+  playableBricks(game.map).forEach((b, i) => {
+    const d = Math.hypot(b.x - wx, (b.y - wy) * 2);
+    const inBox = b.bb && wx >= b.bb[0] - 6 && wx <= b.bb[2] + 6 &&
+      wy >= b.bb[1] - 6 && wy <= b.bb[3] + 10;
+    if ((d <= (b.r || 56) || inBox) && d < bd) { bd = d; best = i; }
+  });
+  return best;
+}
+function pubShopAt(wx, wy) {
+  let pubIdx = -1, shopIdx = -1, weaponIdx = -1;
+  let foundPub = null, foundShop = null, foundWeapon = null;
+  let pubAccess = true, shopAccess = true, weaponAccess = true;
+  for (const p of game.map.props) {
+    if (!p.base || wx < p.base[0] || wx > p.base[2] ||
+        wy < p.base[1] || wy > p.base[3]) {
+      if (p.t === "pub") pubIdx++;
+      if (p.t === "shop") shopIdx++;
+      if (p.t === "weapon") weaponIdx++;
+      continue;
+    }
+    if (p.t === "pub") { pubIdx++; foundPub = pubIdx; pubAccess = p.access !== false; }
+    if (p.t === "shop") { shopIdx++; foundShop = shopIdx; shopAccess = p.access !== false; }
+    if (p.t === "weapon") { weaponIdx++; foundWeapon = weaponIdx; weaponAccess = p.access !== false; }
+  }
+  return { pub: foundPub, shop: foundShop, weapon: foundWeapon,
+           pubAccess, shopAccess, weaponAccess };
+}
+/* Menu radial da loja (manual): segurar o direito sobre a loja abre os
+   3 botões laranja — jogar tijolo, assaltar € (padrão, no meio) e
+   quebrar sem assaltar (punho). Soltar sobre o botão executa; soltar
+   fora/Esc cancela; clique direito rápido continua assaltando.
+   Toque longo abre e o toque no botão executa. */
+const RADIAL_HOLD_MS = 350;
+const RADIAL_CENTERS = {
+  brick: [-56, -48], loot: [0, 0], thrash: [-48, 48],
+};
+function brickRadialState(shopIdx, unitIds) {
+  const prop = propByIndex("shop", shopIdx);
+  const selected = viewUnits().filter(u =>
+    unitIds.includes(u.id) && u.owner === myId && !u.dead &&
+    u.insideShop === null && u.insideWeapon === null);
+  const bricks = playableBricks(game.map);
+  const nearPile = selected.some(u => bricks.some(b =>
+    SIM.dist2(u.x, u.y, b.x, b.y) <= SIM.BRICK_PILE_NEAR || u.turret !== null));
+  if (!nearPile)
+    return { enabled: false,
+      reason: "Jogar tijolo só perto de uma pilha de tijolos" };
+  const pileInRange = prop && bricks.some(b =>
+    SIM.dist2(b.x, b.y, prop.door[0], prop.door[1]) <=
+      SIM.TURRET_RANGE + SIM.BRICK_PILE_NEAR);
+  if (!pileInRange)
+    return { enabled: false,
+      reason: "Loja fora do alcance dos tijolos a partir da pilha" };
+  return { enabled: true, reason: "Jogar tijolo na loja" };
+}
+function openShopRadial(shopIdx, unitIds, run, sx, sy) {
+  const menu = $("radialMenu");
+  const brickState = brickRadialState(shopIdx, unitIds);
+  game.radial = { shop: shopIdx, units: [...unitIds], run: !!run,
+                  x: sx, y: sy, hover: null, brickEnabled: brickState.enabled };
+  menu.style.left = (clamp(sx, 96, W - 96) / W * 100) + "%";
+  menu.style.top = (clamp(sy, 96, H - 110) / H * 100) + "%";
+  menu.hidden = false;
+  document.querySelectorAll("[data-radial]").forEach(b => {
+    b.classList.remove("hover");
+    if (b.dataset.radial === "brick") {
+      b.disabled = !brickState.enabled;
+      b.title = brickState.reason;
+    }
+  });
+  $("radialHint").textContent = brickState.enabled
+    ? "Solte sobre um botão: tijolo · assaltar € · quebrar"
+    : brickState.reason;
+  sfx.uiClick();
+  return game.radial;
+}
+function closeShopRadial() {
+  game.radial = null;
+  $("radialMenu").hidden = true;
+}
+function radialHoverAt(sx, sy) {
+  if (!game.radial) return null;
+  const cx = clamp(game.radial.x, 96, W - 96);
+  const cy = clamp(game.radial.y, 96, H - 110);
+  let best = null, bd = 46;
+  for (const [key, [dx, dy]] of Object.entries(RADIAL_CENTERS)) {
+    if (key === "brick" && !game.radial.brickEnabled) continue;
+    const d = Math.hypot(sx - (cx + dx), sy - (cy + dy));
+    if (d < bd) { bd = d; best = key; }
+  }
+  game.radial.hover = best;
+  document.querySelectorAll("[data-radial]").forEach(b =>
+    b.classList.toggle("hover", b.dataset.radial === best));
+  return best;
+}
+function chooseRadial(action) {
+  if (!game.radial || !action) { closeShopRadial(); return false; }
+  if (action === "brick" && !game.radial.brickEnabled) {
+    feed($("radialHint").textContent);
+    return false;
+  }
+  const { shop, units, run } = game.radial;
+  closeShopRadial();
+  const cmdT = action === "loot" ? "loot"
+    : action === "thrash" ? "thrashShop" : "brickShop";
+  sendCommand({ t: cmdT, units, shop, run });
+  game.selShop = shop; game.selPub = game.selWeapon = null;
+  if (game.snap) renderRecruit(game.snap);
+  return true;
+}
+document.querySelectorAll("[data-radial]").forEach(b => {
+  b.onclick = () => chooseRadial(b.dataset.radial);
+});
+cv.addEventListener("mousedown", e => {
+  cv.focus();
+  const p = canvasPos(e);
+  const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
+  if (debugCanvasMouse(e.button, wx, wy)) return;
+  const units = viewUnits();
+  if (e.button === 0) {
+    game.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, moved: false, shift: e.shiftKey };
+  } else if (e.button === 2) {
+    const sel = [...game.sel];
+    if (!sel.length) { feed("Selecione unidades primeiro (botão esquerdo)."); return; }
+    const run = e.ctrlKey;
+    const enemy = units.filter(u => !u.dead && u.owner !== myId && u.insideShop === null && u.insideWeapon === null)
+      .sort((a, b) => Math.hypot(a.x - wx, (a.y - wy) * 2) - Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
+    if (enemy && Math.hypot(enemy.x - wx, (enemy.y - wy) * 2) < 26) {
+      sendCommand({ t: "attack", units: sel, target: enemy.id, run });
+      return;
+    }
+    const brick = brickAt(wx, wy);
+    if (brick !== null) {
+      sendCommand({ t: "turret", units: sel, brick, run });
+      game.selPub = game.selShop = game.selWeapon = null;
+      return;
+    }
+    const { pub, shop, weapon, pubAccess, shopAccess, weaponAccess } =
+      pubShopAt(wx, wy);
+    if (weapon !== null && !weaponAccess) {
+      feed("🔫 Loja de armas sem acesso (fachada sobreposta) — é só cenário.");
+      game.selPub = game.selShop = game.selWeapon = null; return;
+    }
+    if (pub !== null && !pubAccess) {
+      feed("Pub sem acesso (fachada sobreposta) — não dá para dominar.");
+      game.selPub = game.selShop = game.selWeapon = null; return;
+    }
+    if (shop !== null && !shopAccess) {
+      feed("Loja sem acesso (fachada sobreposta, sem piso plano à frente) — não dá para saquear.");
+      game.selPub = game.selShop = game.selWeapon = null; return;
+    }
+    if (weapon !== null) {
+      sendCommand({ t: "enterWeapon", units: sel, shop: weapon, run });
+      game.selWeapon = weapon; game.selPub = game.selShop = null; return;
+    }
+    if (pub !== null) { sendCommand({ t: "capture", units: sel, pub, run }); game.selPub = pub; game.selShop = game.selWeapon = null; return; }
+    if (shop !== null) {
+      // clique rápido assalta (padrão); segurar abre o menu radial
+      const pending = { shop, units: sel, run, x: p.x, y: p.y, timer: null };
+      pending.timer = setTimeout(() => {
+        if (game.pendingRight === pending) {
+          game.pendingRight = null;
+          openShopRadial(shop, sel, run, p.x, p.y);
+        }
+      }, RADIAL_HOLD_MS);
+      game.pendingRight = pending;
+      game.selShop = shop; game.selPub = game.selWeapon = null;
+      return;
+    }
+    sendCommand({ t: "move", units: sel, x: wx, y: wy, run });
+  }
+});
+cv.addEventListener("mouseup", e => {
+  if (e.button === 2) {
+    const p = canvasPos(e);
+    if (game.pendingRight) {
+      const pending = game.pendingRight;
+      game.pendingRight = null;
+      clearTimeout(pending.timer);
+      // soltou rápido: comando padrão do manual = assaltar €
+      sendCommand({ t: "loot", units: pending.units,
+                    shop: pending.shop, run: pending.run });
+      if (game.snap) renderRecruit(game.snap);
+    } else if (game.radial) {
+      chooseRadial(radialHoverAt(p.x, p.y));
+    }
+    return;
+  }
+  if (game.debugOpen && game.debugTool !== "home" && debugCanEdit()) {
+    game.drag = null; return;
+  }
+  if (e.button !== 0 || !game.drag) return;
+  const d = game.drag; game.drag = null;
+  const allMine = viewUnits().filter(u => u.owner === myId && !u.dead);
+  const units = allMine.filter(u => u.insideShop === null && u.insideWeapon === null); // arrastar só pega quem está fora
+  if (d.moved) {
+    const x0 = Math.min(d.x0, d.x1) + game.cam.x, x1 = Math.max(d.x0, d.x1) + game.cam.x;
+    const y0 = Math.min(d.y0, d.y1) + game.cam.y, y1 = Math.max(d.y0, d.y1) + game.cam.y;
+    if (!d.shift) game.sel.clear();
+    units.forEach(u => { if (u.x >= x0 && u.x <= x1 && u.y >= y0 && u.y <= y1) game.sel.add(u.id); });
+  } else {
+    const wx = d.x0 + game.cam.x, wy = d.y0 + game.cam.y;
+    const mine = units.sort((a, b) =>
+      Math.hypot(a.x - wx, (a.y - wy) * 2) - Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
+    if (mine && Math.hypot(mine.x - wx, (mine.y - wy) * 2) < 24) {
+      if (!d.shift) game.sel.clear();
+      game.sel.add(mine.id);
+      game.selPub = game.selShop = game.selWeapon = null;
+    } else {
+      const { pub, shop, weapon, pubAccess, shopAccess, weaponAccess } =
+        pubShopAt(wx, wy);
+      if ((pub !== null && !pubAccess) || (shop !== null && !shopAccess) ||
+          (weapon !== null && !weaponAccess)) {
+        feed(weapon !== null && !weaponAccess
+          ? "🔫 Loja de armas sem acesso (fachada sobreposta) — é só cenário."
+          : pub !== null && !pubAccess
+          ? "Pub sem acesso (fachada sobreposta) — é só cenário."
+          : "Loja sem acesso (fachada sobreposta, sem piso plano à frente) — é só cenário.");
+        game.selPub = game.selShop = game.selWeapon = null;
+      } else {
+        game.selPub = pub; game.selShop = shop; game.selWeapon = weapon;
+      }
+      if (pub === null && shop === null && weapon === null && !d.shift)
+        game.sel.clear();
+    }
+  }
+  updateSelInfo(allMine);
+  if (game.sel.size) selectVoice(allMine.filter(u => game.sel.has(u.id)));
+  if (game.snap) renderRecruit(game.snap);
+});
+cv.addEventListener("dblclick", () => {
+  if (game.debugOpen && game.debugDraft) { finishDebugDraft(); return; }
+  const mine = viewUnits().filter(u => u.owner === myId && !u.dead);
+  game.sel = new Set(mine.map(u => u.id)); // inclui quem está dentro da loja
+  updateSelInfo(viewUnits());
+  selectVoice(mine);
+});
+/* toque: segurar o dedo numa loja abre o radial; toque curto seleciona */
+cv.addEventListener("touchstart", e => {
+  if (!game.on || e.touches.length !== 1) return;
+  const t = e.touches[0];
+  const p = canvasPos(t);
+  const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
+  const { shop, shopAccess } = pubShopAt(wx, wy);
+  const sel = [...game.sel];
+  game.touchHold = { x: p.x, y: p.y, shop, timer: null, opened: false };
+  if (shop !== null && shopAccess && sel.length) {
+    game.touchHold.timer = setTimeout(() => {
+      if (!game.touchHold) return;
+      game.touchHold.opened = true;
+      openShopRadial(shop, sel, false, p.x, p.y);
+    }, 500);
+  }
+}, { passive: true });
+cv.addEventListener("touchend", e => {
+  if (!game.touchHold) return;
+  e.preventDefault(); // sem clique de mouse emulado duplicando o toque
+  const hold = game.touchHold;
+  game.touchHold = null;
+  if (hold.timer) clearTimeout(hold.timer);
+  if (hold.opened) return; // radial fica aberto para tocar no botão
+  // toque curto: seleciona unidade/prédio como clique esquerdo
+  game.drag = { x0: hold.x, y0: hold.y, x1: hold.x, y1: hold.y,
+                moved: false, shift: false };
+  cv.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+}, { passive: false });
+cv.addEventListener("touchcancel", () => {
+  if (game.touchHold && game.touchHold.timer)
+    clearTimeout(game.touchHold.timer);
+  game.touchHold = null;
+}, { passive: true });
+
+/* minimapa do HUD: esquerdo centraliza, direito manda mover */
+$("minimap").addEventListener("contextmenu", e => e.preventDefault());
+$("minimap").addEventListener("mousedown", e => {
+  if (!game.on || !game.map) return;
+  e.preventDefault();
+  const w = minimapWorld(e);
+  if (e.button === 2) {
+    const sel = [...game.sel];
+    if (!sel.length) { feed("Selecione unidades primeiro (botão esquerdo)."); return; }
+    sendCommand({ t: "move", units: sel, x: w.x, y: w.y, run: e.ctrlKey });
+  } else {
+    centerCameraOn(w.x, w.y);
+  }
+  cv.focus();
+});
+$("btnHudToggle").onclick = () => { toggleHud(); cv.focus(); };
+$("btnLeaderHandle").onclick = () => {
+  game.leadersCollapsed = !game.leadersCollapsed;
+  $("leaderBar").classList.toggle("collapsed", game.leadersCollapsed);
+  $("btnLeaderHandle").setAttribute("aria-pressed",
+    game.leadersCollapsed ? "true" : "false");
+  $("btnLeaderHandle").textContent = game.leadersCollapsed ? "▸" : "◂";
+  cv.focus();
+};
+$("btnStop").onclick = () => {
+  if (game.sel.size) sendCommand({ t: "stop", units: [...game.sel] });
+  cv.focus();
+};
+function updateSelInfo(units) {
+  const sel = units.filter(u => game.sel.has(u.id));
+  const inside = sel.filter(u => u.insideShop !== null).length;
+  const insideW = sel.filter(u => u.insideWeapon !== null).length;
+  const inTurret = sel.filter(u => u.turret !== null).length;
+  const label = u => {
+    const t = SIM.TYPES[u.kind], w = SIM.WEAPONS[u.kind];
+    if (!t) return "?";
+    return t.name + (w && u.weapon > 0
+      ? " 🔫" + w.name + " nv" + u.weapon +
+        (w.ranged ? " (" + u.ammo + " munição)" : "")
+      : "");
+  };
+  $("selInfo").textContent = sel.length
+    ? sel.length + " selecionado(s): " + sel.map(label).join(", ") +
+      (inside ? " (" + inside + " dentro de loja saqueando)" : "") +
+      (insideW ? " (" + insideW + " dentro da loja de armas)" : "") +
+      (inTurret ? " (" + inTurret + " 🧱 em torre de tijolos)" : "") +
+      " — botão direito para mover/atacar/dominar/saquear/comprar arma 🔫/torre no entulho" +
+      (inside || insideW ? "; mover/X faz quem está dentro sair" : "") +
+      (inTurret ? "; direito fora da área ou X sai da torre" : "") + "."
+    : "Selecione suas unidades com o botão esquerdo.";
+}
+window.addEventListener("keydown", e => {
+  // Atalho do depurador sem clicar em botões: F2 ou Ctrl+Shift+D.
+  // Funciona com o foco no jogo e mesmo se a opção "abrir ao entrar"
+  // estiver desligada nas Opções.
+  const debugShortcut = game.on && (e.key === "F2" ||
+    ((e.ctrlKey || e.metaKey) && e.shiftKey &&
+     String(e.key).toLowerCase() === "d"));
+  if (debugShortcut) {
+    e.preventDefault();
+    toggleDebugger();
+    return;
+  }
+  if (game.on && game.radial && e.key === "Escape") {
+    e.preventDefault();
+    closeShopRadial();
+    return;
+  }
+  const typing = document.activeElement === $("chatInput") ||
+    ["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName);
+  if (typing) return;
+  if (game.on && game.debugOpen) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
+      e.preventDefault();
+      undoDebugLines();
+      return;
+    }
+    if (e.key === "Enter" && game.debugDraft) {
+      e.preventDefault();
+      finishDebugDraft();
+      return;
+    }
+    if (e.key === "Escape") {
+      e.preventDefault();
+      if (game.debugDraft) game.debugDraft = null; // cancela a linha
+      else toggleDebugger(false);
+      return;
+    }
+  }
+  const k = e.key.toLowerCase();
+  game.keys.add(k);
+  if (k === "m") {
+    unlockAudio();
+    sfx.toggleMuted();
+    renderSfxButtons();
+    if (typeof renderOptions === "function") renderOptions();
+    if (!sfx.muted) sfx.uiClick();
+    return;
+  }
+  if (!game.on) return;
+  if (k === " ") {
+    e.preventDefault();
+    toggleHud();
+    feed(game.hudCollapsed
+      ? "HUD recolhido (Espaço mostra de novo)."
+      : "HUD visível (Espaço recolhe).");
+  }
+  else if (k === "c") {
+    game.showCollision = !game.showCollision;
+    feed(game.showCollision
+      ? "Colisão visível (vermelho = bloqueado; rosa = loja/pub sem acesso). C esconde."
+      : "Colisão escondida.");
+  }
+  else if (k === "t") { e.preventDefault(); $("chatInput").hidden = false; $("chatInput").focus(); }
+  else if (k === "m") {
+    unlockAudio();
+    sfx.toggleMuted();
+    renderSfxButtons();
+    if (!sfx.muted) sfx.uiClick();
+  } else if (k === "~" || k === "`") {
+    const mine = viewUnits().filter(u => u.owner === myId && !u.dead);
+    game.sel = new Set(mine.map(u => u.id)); // inclui quem está dentro da loja
+    updateSelInfo(viewUnits());
+    selectVoice(mine);
+  } else if (["1", "2", "3"].includes(k)) {
+    const g = +k - 1;
+    const grp = viewUnits()
+      .filter(u => u.owner === myId && !u.dead && u.group === g);
+    game.sel = new Set(grp.map(u => u.id));
+    updateSelInfo(viewUnits());
+    selectVoice(grp);
+  } else if (k === "x" && game.sel.size) {
+    sendCommand({ t: "stop", units: [...game.sel] });
+  }
+  if (["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k)) e.preventDefault();
+});
+window.addEventListener("keyup", e => game.keys.delete(e.key.toLowerCase()));
+$("chatInput").addEventListener("keydown", e => {
+  if (e.key === "Enter") {
+    const text = $("chatInput").value.trim();
+    if (text) {
+      sfx.chat();
+      if (host && mode !== "client") host.hostChat(text);
+      else if (client) client.chat(text);
+    }
+    $("chatInput").value = ""; $("chatInput").hidden = true; cv.focus();
+  } else if (e.key === "Escape") {
+    $("chatInput").value = ""; $("chatInput").hidden = true; cv.focus();
+  }
+  e.stopPropagation();
+});
+
+/* arranque */
+buildShirtGrid();
+buildEmblemGrid();
+updateProfilePreview();
+renderOptions();
+renderNetMode();
+setMenuPanel("briga");
+setMode("solo");

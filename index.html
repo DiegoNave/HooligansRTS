@@ -1,0 +1,448 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hooligans — Multiplayer P2P LAN (Last Man Standing)</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <!-- ================= MENU / LOBBY =================
+       Layout do menu original: fundo vermelho com mapa da Europa, título
+       HOOLIGANS STORM OVER EUROPE, botões-pílula à esquerda e painel em
+       forma de escudo à direita. Funções: Torcida (era I.D.), História
+       (era Season), Briga MP (era Riot), Opções (era Options) e Sobre
+       (no lugar do Exit, sem sair do jogo). -->
+  <section id="lobby" class="menuShell">
+    <img class="menuBg" src="data/menu/background.jpg" alt="" data-fallback-hide>
+    <header class="menuHeader">
+      <img class="menuTitleImg" src="data/menu/title.png"
+           alt="HOOLIGANS — Storm over Europe">
+      <h1 class="srOnly">Hooligans: Storm over Europe — Multiplayer P2P LAN</h1>
+      <p class="sub">Variante separada do single-player · mapas multiplayer originais ·
+         Last Man Standing · cada jogador com seu grupo e a cor da torcida na camisa.</p>
+    </header>
+
+    <div class="menuLayout">
+      <nav class="menuNav" aria-label="Funções do menu">
+        <button type="button" class="menuBtn" data-menu-panel="torcida" aria-pressed="false">
+          <span class="menuBtnLabel">Torcida</span>
+          <img class="menuBtnImg menuBtnImgNormal" src="data/menu/button-torcida-normal.png" alt="" data-fallback-hide>
+          <img class="menuBtnImg menuBtnImgActive" src="data/menu/button-torcida-active.png" alt="" data-fallback-hide></button>
+        <button type="button" class="menuBtn" data-menu-panel="historia" aria-pressed="false">
+          <span class="menuBtnLabel">História</span>
+          <img class="menuBtnImg menuBtnImgNormal" src="data/menu/button-historia-normal.png" alt="" data-fallback-hide>
+          <img class="menuBtnImg menuBtnImgActive" src="data/menu/button-historia-active.png" alt="" data-fallback-hide></button>
+        <button type="button" class="menuBtn" data-menu-panel="briga" aria-pressed="true">
+          <span class="menuBtnLabel">Briga MP</span>
+          <img class="menuBtnImg menuBtnImgNormal" src="data/menu/button-briga-normal.png" alt="" data-fallback-hide>
+          <img class="menuBtnImg menuBtnImgActive" src="data/menu/button-briga-active.png" alt="" data-fallback-hide></button>
+        <button type="button" class="menuBtn" data-menu-panel="opcoes" aria-pressed="false">
+          <span class="menuBtnLabel">Opções</span>
+          <img class="menuBtnImg menuBtnImgNormal" src="data/menu/button-opcoes-normal.png" alt="" data-fallback-hide>
+          <img class="menuBtnImg menuBtnImgActive" src="data/menu/button-opcoes-active.png" alt="" data-fallback-hide></button>
+        <button type="button" class="menuBtn" data-menu-panel="sobre" aria-pressed="false">
+          <span class="menuBtnLabel">Sobre</span>
+          <img class="menuBtnImg menuBtnImgNormal" src="data/menu/button-sobre-normal.png" alt="" data-fallback-hide>
+          <img class="menuBtnImg menuBtnImgActive" src="data/menu/button-sobre-active.png" alt="" data-fallback-hide></button>
+      </nav>
+
+      <div class="shieldWrap">
+        <img class="shieldImg" src="data/menu/shield.png" alt="" data-fallback-hide>
+        <!-- ============ TORCIDA (era I.D.) ============ -->
+        <section class="menuPanel" id="panel-torcida" data-menu-section="torcida"
+                 aria-label="Torcida" hidden>
+          <img class="panelArt" src="data/menu/panel-torcida.png" alt="">
+          <div class="panelScroll">
+            <div class="card" id="profileCard">
+              <h2>Torcida</h2>
+              <p class="hint">Customize o nick do jogador e a torcida: camisa e
+                 emblema aparecem nos seus hooligans, na sala e no placar.</p>
+              <div class="idPreview">
+                <figure>
+                  <figcaption>Jogador</figcaption>
+                  <img id="profileShirtPreview" alt="Camisa escolhida">
+                  <strong id="profilePlayerPreview">Jogador</strong>
+                </figure>
+                <figure>
+                  <figcaption>Torcida</figcaption>
+                  <img id="profileEmblemPreview" alt="Emblema escolhido">
+                  <strong id="profileTeamPreview">Minha torcida</strong>
+                </figure>
+              </div>
+              <label>Nome do jogador <input id="inName" maxlength="24" value="Jogador"></label>
+              <label>Nome do time <input id="inTeam" maxlength="24" value="Minha torcida"></label>
+              <p class="hint">Camisa da torcida (as 24 originais: 6 cores × 4 layouts). É ela que aparece
+                 no corpo dos seus hooligans e no placar. Ninguém pode repetir a mesma camisa na sala.</p>
+              <div id="shirtGrid" role="radiogroup" aria-label="Camisa da torcida"></div>
+              <p class="hint" id="shirtName"></p>
+              <p class="hint">Emblema da torcida (os 22 originais de <code>Logos/team00–21.bmp</code>).
+                 Aparece na sala, no placar, no pub dominado e na loja sendo saqueada.
+                 Ninguém pode repetir o mesmo emblema na sala.</p>
+              <div id="emblemGrid" role="radiogroup" aria-label="Emblema da torcida"></div>
+              <p class="hint" id="emblemName"></p>
+              <div class="row">
+                <button id="btnProfileConfirm" class="primary">Confirmar</button>
+                <span id="profileStatus" class="status" role="status"></span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ HISTÓRIA (era Season) ============ -->
+        <section class="menuPanel" id="panel-historia" data-menu-section="historia"
+                 aria-label="História" hidden>
+          <img class="panelArt" src="data/menu/panel-historia.png" alt="">
+          <div class="panelScroll">
+            <div class="card">
+              <h2>História</h2>
+              <p class="hint">Missões do modo história single-player, na ordem dos
+                 arquivos originais. Nesta página multiplayer elas não jogam:
+                 a fase 1 existe na página single-player separada e as demais
+                 ainda estão em breve/bloqueadas.</p>
+              <p id="storyBriefing" class="storyBriefing" role="status"></p>
+              <ol id="storyList" class="storyList"></ol>
+              <div class="row">
+                <button id="btnStoryRumble" class="primary" disabled>RUMBLE</button>
+                <span id="storyStatus" class="status" role="status"></span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ BRIGA MP (era Riot) ============ -->
+        <section class="menuPanel" id="panel-briga" data-menu-section="briga"
+                 aria-label="Briga MP">
+          <img class="panelArt" src="data/menu/panel-briga.png" alt="">
+          <div class="panelScroll">
+            <div class="card">
+              <h2>Briga MP</h2>
+              <div class="row">
+                <label>Tipo de jogo
+                  <select id="cfgGameType">
+                    <option value="last-man-standing" selected>Last Man Standing</option>
+                  </select>
+                </label>
+                <span class="status">Último time com hardcore vivo vence.</span>
+              </div>
+              <div class="row" aria-label="Rede da partida">
+                <span><b>Rede:</b></span>
+                <button type="button" data-net-mode="lan" aria-pressed="true">LAN</button>
+                <button type="button" data-net-mode="internet" aria-pressed="false">Internet (STUN)</button>
+                <span class="status" id="netModeStatus"></span>
+              </div>
+              <p class="hint" id="netModeHint"></p>
+              <div class="tabs" role="tablist" aria-label="Modo multiplayer">
+                <button data-mode="solo" aria-pressed="true">Jogar sozinho (CPU)</button>
+                <button data-mode="host" aria-pressed="false">Criar partida</button>
+                <button data-mode="client" aria-pressed="false">Entrar numa partida</button>
+              </div>
+
+              <!-- anfitrião / solo -->
+              <div id="hostPanel">
+                <h3>Níveis — mapas multiplayer originais</h3>
+                <div id="mapGrid"></div>
+                <div class="row">
+                  <label>Líderes por jogador
+                    <select id="cfgLeaders"><option>1</option><option>2</option><option>3</option></select>
+                  </label>
+                  <label>Dinheiro inicial
+                    <select id="cfgCash">
+                      <option>0</option><option>500</option><option selected>1000</option>
+                      <option>2000</option><option>5000</option>
+                    </select>
+                  </label>
+                  <label>Jogadores (slots)
+                    <select id="cfgSlots"><option>2</option><option>3</option><option selected>4</option></select>
+                  </label>
+                  <label class="check"><input type="checkbox" id="cfgPolice" checked> Polícia neutra</label>
+                </div>
+                <p class="hint">Cada líder começa agrupado com um de cada hardcore (6 unidades).
+                   Pub dominado rende 300/min e recruta. Vence o último time com hardcore vivo.</p>
+
+                <div id="inviteBox" hidden>
+                  <h3>Convidar jogador (sem servidor de sinalização)</h3>
+                  <ol class="steps">
+                    <li>Clique em <b>Gerar código de convite</b> e envie o código ao outro jogador
+                        (chat, WhatsApp, pendrive…).</li>
+                    <li>Ele cola o convite na tela dele, gera o <b>código de resposta</b> e devolve para você.</li>
+                    <li>Cole a resposta aqui e clique em <b>Conectar</b>. Repita para cada jogador.</li>
+                  </ol>
+                  <div class="row">
+                    <button id="btnInvite">Gerar código de convite</button>
+                    <span id="inviteStatus" class="status"></span>
+                  </div>
+                  <label>Código de convite (envie ao outro jogador)
+                    <textarea id="offerCode" rows="3" readonly placeholder="—"></textarea></label>
+                  <div class="row"><button id="btnCopyOffer">Copiar convite</button></div>
+                  <label>Código de resposta (cole o que o outro jogador devolveu)
+                    <textarea id="answerCode" rows="3" placeholder="HMP1.…"></textarea></label>
+                  <div class="row">
+                    <button id="btnConnect">Conectar</button>
+                    <span id="connectStatus" class="status"></span>
+                  </div>
+                </div>
+
+                <h3>Jogadores na sala</h3>
+                <ul id="playerList" class="players"></ul>
+                <div class="row">
+                  <button id="btnAddCpu">Adicionar CPU</button>
+                  <button id="btnStart" class="primary">Começar partida</button>
+                  <span id="startHint" class="status"></span>
+                </div>
+              </div>
+
+              <!-- cliente -->
+              <div id="clientPanel" hidden>
+                <h3>Entrar na partida do anfitrião</h3>
+                <ol class="steps">
+                  <li>Peça o <b>código de convite</b> ao anfitrião e cole abaixo.</li>
+                  <li>Clique em <b>Gerar código de resposta</b> e devolva esse código a ele.</li>
+                  <li>Quando ele conectar, você entra na sala. Marque <b>Estou pronto</b>.</li>
+                </ol>
+                <label>Código de convite do anfitrião
+                  <textarea id="joinOffer" rows="3" placeholder="HMP1.…"></textarea></label>
+                <div class="row">
+                  <button id="btnJoin">Gerar código de resposta</button>
+                  <span id="joinStatus" class="status"></span>
+                </div>
+                <label>Seu código de resposta (devolva ao anfitrião)
+                  <textarea id="joinAnswer" rows="3" readonly placeholder="—"></textarea></label>
+                <div class="row"><button id="btnCopyAnswer">Copiar resposta</button></div>
+                <div id="clientLobby" hidden>
+                  <h3>Sala</h3>
+                  <p class="hint" id="clientCfg"></p>
+                  <ul id="clientPlayers" class="players"></ul>
+                  <div class="row">
+                    <button id="btnReady" aria-pressed="false">Estou pronto</button>
+                    <span class="status">A partida começa quando o anfitrião der o arranque.</span>
+                  </div>
+                </div>
+              </div>
+              <p id="lobbyMsg" class="msg" role="status"></p>
+              <p class="note">P2P sem servidor de sinalização e sem conta: cada jogador abre a sua cópia
+                 desta página (arquivo local ou <code>http://localhost</code>) e troca os códigos de
+                 convite/resposta por fora. Não abra por <code>http://IP-da-LAN</code>: o navegador
+                 bloqueia o WebRTC fora de contexto seguro. Em <b>LAN</b>, os dois aparelhos precisam
+                 estar na mesma rede local. Em <b>Internet</b>, um servidor STUN público só ajuda a
+                 descobrir o seu endereço público, que vai dentro do código que você mesmo envia ao
+                 outro jogador — nenhum dado do jogo passa por servidor. NAT fechado/CGNAT pode
+                 impedir a ligação direta; TURN seria o plano B e ainda não está implementado.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ OPÇÕES (era Options) ============ -->
+        <section class="menuPanel" id="panel-opcoes" data-menu-section="opcoes"
+                 aria-label="Opções" hidden>
+          <img class="panelArt" src="data/menu/panel-opcoes.png" alt="">
+          <div class="panelScroll">
+            <div class="card">
+              <h2>Opções</h2>
+              <h3>Som</h3>
+              <div class="row">
+                <button id="btnSfx" class="sfxToggle" aria-pressed="true">🔊 SFX ligado</button>
+                <span class="status">Só efeitos sonoros originais (vozes, luta, lojas, pubs) —
+                  sem música de fundo. Tecla M liga/desliga.</span>
+              </div>
+              <label>Volume dos SFX
+                <span class="row">
+                  <input id="optVolume" type="range" min="0" max="100" step="1" value="90">
+                  <output id="optVolumeValue" for="optVolume">90%</output>
+                </span>
+              </label>
+              <h3>Jogo</h3>
+              <label class="check">
+                <input type="checkbox" id="optCollision">
+                Mostrar overlay de colisão ao entrar na partida (tecla C alterna)
+              </label>
+              <label class="check">
+                <input type="checkbox" id="optDebugger">
+                Abrir o depurador ao entrar na partida
+              </label>
+              <p class="hint">Atalho do depurador, sem clicar em botões:
+                 <b>F2</b> ou <b>Ctrl+Shift+D</b> dentro da partida abre/fecha
+                 a paleta — funciona mesmo com esta opção desligada.</p>
+              <p id="optionsStatus" class="status" role="status"></p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============ SOBRE (no lugar do Exit, sem sair) ============ -->
+        <section class="menuPanel" id="panel-sobre" data-menu-section="sobre"
+                 aria-label="Sobre" hidden>
+          <img class="panelArt" src="data/menu/panel-sobre.png" alt="">
+          <div class="panelScroll">
+            <div class="card">
+              <h2>Sobre</h2>
+              <p>Recriação de fã, feita por engenharia reversa da cópia original de
+                 <b>Hooligans: Storm Over Europe</b> (2002). Esta é a variante
+                 <b>multiplayer P2P LAN</b>, separada do single-player: 2–4 jogadores
+                 nos 7 mapas multiplayer originais, Last Man Standing, camisa e
+                 emblema da torcida, pubs, lojas, loja de armas e torre de tijolos.</p>
+              <p class="hint">Estado: rede WebRTC em estrela com anfitrião autoritativo e
+                 sinalização manual por código, sem servidor de sinalização; LAN ou
+                 internet direta com STUN (sem TURN por enquanto). Só Last Man Standing por
+                 enquanto; sem música de fundo, só SFX originais. Uso local/pessoal —
+                 os dados vêm da cópia original e não devem ser publicados.</p>
+              <h3>Controles</h3>
+              <dl class="help">
+                <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar). Clique num pub/loja para opções.</dd>
+                <dt>Direito</dt><dd>Mover · atacar · dominar pub · saquear loja · comprar arma · torre no entulho.</dd>
+                <dt>Ctrl + direito</dt><dd>Correr.</dd>
+                <dt>Câmera</dt><dd>Bordas da tela, WASD/setas ou minimapa.</dd>
+                <dt>Teclas</dt><dd>~ todos · 1–3 grupo do líder · X parar/sair · C colisão ·
+                   F2 ou Ctrl+Shift+D depurador · Espaço recolhe o HUD ·
+                   segurar direito numa loja abre o menu radial · T chat · M SFX.</dd>
+              </dl>
+              <p class="hint">Créditos: jogo original de DarXabre / The Thirteenth
+                 Production BV. Recriação local a partir dos arquivos originais
+                 (mapas, sprites, camisas, emblemas, sons e menu).</p>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- ================= JOGO / HUD =================
+       HUD desenhado dentro do jogo no layout original: retratos dos
+       líderes no canto superior esquerdo, barra inferior com minimapa
+       (dinheiro acima), infobox central (retratos da seleção/contexto)
+       e mensagens/chat + FRAGS/#UNITS à direita. Espaço recolhe a barra. -->
+  <section id="game" hidden>
+    <div id="scoreboard" aria-label="Placar dos times"></div>
+    <div id="stageWrap">
+      <div id="stage">
+        <canvas id="cv" width="960" height="540" tabindex="0" aria-label="Área do jogo"></canvas>
+        <div id="leaderBar" aria-label="Líderes">
+          <div id="leaderPortraits"></div>
+          <button id="btnLeaderHandle" type="button" aria-pressed="false"
+                  title="Recolher/mostrar os retratos dos líderes">▸</button>
+        </div>
+        <div id="radialMenu" hidden role="menu" aria-label="Comandos da loja">
+          <button type="button" class="radialBtn radialBrick" data-radial="brick"
+                  role="menuitem" title="Jogar tijolo (só perto de pilha de tijolos)">
+            <img src="data/hud/icon-brick.png" alt="">
+            <span>Jogar tijolo</span>
+          </button>
+          <button type="button" class="radialBtn radialLoot" data-radial="loot"
+                  role="menuitem" title="Assaltar: quebrar, entrar e saquear">
+            <img src="data/hud/icon-loot.png" alt="">
+            <span>Assaltar €</span>
+          </button>
+          <button type="button" class="radialBtn radialThrash" data-radial="thrash"
+                  role="menuitem" title="Quebrar sem assaltar">
+            <img src="data/hud/icon-thrash.png" alt="">
+            <span>Quebrar</span>
+          </button>
+          <p id="radialHint" role="status"></p>
+        </div>
+        <div id="overlay" hidden>
+          <img id="overlayEmblem" alt="" hidden>
+          <h2 id="overlayTitle"></h2>
+          <p id="overlayText"></p>
+          <button id="btnBack" class="primary">Voltar ao lobby</button>
+        </div>
+      </div>
+      <!-- depurador F2: paleta de ferramentas ao lado do canvas -->
+      <aside id="debugPanel" hidden aria-label="Depurador">
+        <h3>🛠 Depurador (F2)</h3>
+        <p class="hint" id="debugRole"></p>
+        <div class="debugTools" role="toolbar" aria-label="Ferramentas do depurador">
+          <button data-debug-tool="home" aria-pressed="true">⌂ Início</button>
+          <button data-debug-tool="block" aria-pressed="false">⛔ Colisões (linha)</button>
+          <button data-debug-tool="free" aria-pressed="false">🟩 Liberar (linha)</button>
+          <button data-debug-tool="erase" aria-pressed="false">🧽 Apagar linhas</button>
+        </div>
+        <label>Largura da linha
+          <select id="debugWidth">
+            <option value="1" selected>1 célula</option>
+            <option value="2">2 células</option>
+            <option value="3">3 células</option>
+          </select>
+        </label>
+        <div class="debugLayers">
+          <span>Camadas:</span>
+          <button data-debug-layer="shops" aria-pressed="true">🏪 Lojas</button>
+          <button data-debug-layer="bars" aria-pressed="true">🍺 Bares</button>
+          <button data-debug-layer="bricks" aria-pressed="true">🧱 Tijolos</button>
+          <button data-debug-layer="weapons" aria-pressed="true">🔫 Armas</button>
+        </div>
+        <div class="debugTools">
+          <button id="btnDebugUndo">↩ Desfazer (Ctrl+Z)</button>
+          <button id="btnDebugClear">Limpar linhas do mapa</button>
+        </div>
+        <p class="hint" id="debugStatus" role="status"></p>
+        <p class="msg" id="debugWarning" role="alert"></p>
+        <label>Linhas (JSON por mapa)
+          <textarea id="debugJson" rows="5" spellcheck="false"
+            placeholder="Exportar preenche aqui; cole um JSON e clique Importar"></textarea>
+        </label>
+        <div class="debugTools">
+          <button id="btnDebugExport">Exportar JSON</button>
+          <button id="btnDebugImport">Importar JSON</button>
+        </div>
+        <p class="hint">Colisões: clique esquerdo marca os pontos da linha —
+           os <b>quadrados vermelhos</b> são as células 20×10 por onde ela
+           passa. Enter ou clique duplo termina, Esc cancela, direito tira
+           o último ponto. Liberar apaga quadrados vermelhos (inclusive da
+           máscara original). Apagar linhas: clique numa linha para apagar
+           ela inteira. As linhas ficam salvas por mapa neste aparelho.</p>
+      </aside>
+    </div>
+    <button id="btnHudToggle" type="button" aria-pressed="true"
+            title="Recolher/mostrar o HUD (Espaço)">HUD ▾</button>
+    <div id="bottomBar" class="hudBar">
+      <section class="hudPanel hudMini" aria-label="Dinheiro e minimapa">
+        <div class="hudMoney"><span id="cashBox">€ 0</span></div>
+        <canvas id="minimap" width="176" height="96" tabindex="0"
+                aria-label="Minimapa: esquerdo centraliza, direito manda a seleção mover"></canvas>
+      </section>
+      <section class="hudPanel hudInfo" aria-label="Informações da seleção">
+        <div id="unitPortraits" aria-label="Unidades selecionadas"></div>
+        <p id="selInfo">Selecione suas unidades com o botão esquerdo.</p>
+        <div id="recruitBox"></div>
+      </section>
+      <section class="hudPanel hudRight" aria-label="Mensagens e contadores">
+        <div id="chatBox">
+          <div id="chatLog" aria-live="polite"></div>
+          <input id="chatInput" maxlength="200" placeholder="Mensagem… (Enter envia, Esc fecha)" hidden>
+        </div>
+        <div class="hudCounters">
+          <div class="ledBox"><span id="fragsValue">0000</span><small>FRAGS</small></div>
+          <div class="ledBox"><span id="unitsValue">0000</span><small>#UNITS</small></div>
+          <div class="hudButtons">
+            <button id="btnStop" type="button" title="Parar / sair (X)">Parar</button>
+            <button id="btnSfxGame" class="sfxToggle" aria-pressed="true">🔊 SFX</button>
+            <button id="btnBackGame" type="button">Voltar ao lobby</button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <dl class="help">
+      <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar retângulo). Clique num pub/loja/loja de armas 🔫 para ver opções.</dd>
+      <dt>Direito</dt><dd>Mover · atacar inimigo · dominar pub (ficar na porta) · clique rápido numa loja assalta (quebra, entra e saqueia; as unidades desaparecem lá dentro até o dinheiro acabar; clique na loja para mandar sair antes). <b>Segurar o direito numa loja</b> abre o menu radial laranja: <b>jogar tijolo</b> (só perto de pilha de tijolos), <b>assaltar €</b> (padrão, no meio) e <b>quebrar sem assaltar</b> (punho); solte sobre o botão para executar, fora dele ou Esc cancela. No toque, segure o dedo na loja e toque no botão. Prédios, muros, grades, containers e o rio têm colisão: os bonecos dão a volta (pontes atravessam). Loja/pub com a fachada sobreposta, sem piso plano à frente, é só cenário: <b>sem acesso</b>, não saqueia nem domina.</dd>
+      <dt>Armas 🔫</dt><dd>Direito numa <b>loja de armas</b> (marcador 🔫): as unidades entram e desaparecem lá dentro. Clique na loja para comprar a arma de cada um (líder pistola, rat faca, raver cassetete, hooligan explosivos, biker corrente, bulch clava — 3 níveis, dano/preço do original; munição €666) e usar <b>Sair da loja</b>. Mover/X também faz sair. Vários times podem estar dentro ao mesmo tempo.</dd>
+      <dt>Entulho 🧱</dt><dd>Direito numa pilha de tijolos/entulho = <b>torre de tijolos</b>: as unidades ficam posicionadas na área, não se movem sozinhas e arremessam tijolos nos rivais ao alcance. Direito fora da área = sair da torre e ir. X também sai da postura. (Small Brawl não tem pilhas no mapa original.)</dd>
+      <dt>Ctrl + direito</dt><dd>Correr até o destino/alvo.</dd>
+      <dt>Câmera</dt><dd>Bordas da tela, WASD/setas ou minimapa do HUD (esquerdo centraliza; direito manda a seleção mover para lá). Retrato do líder no canto superior esquerdo: esquerdo seleciona líder+grupo, direito centraliza nele.</dd>
+      <dt>HUD</dt><dd>Barra inferior original: dinheiro e minimapa à esquerda, retratos da seleção e contexto (pub/loja/armas) no centro, mensagens/chat e FRAGS/#UNITS à direita. <b>Espaço</b> recolhe/mostra a barra.</dd>
+      <dt>Teclas</dt><dd>~ seleciona todos (inclui quem está dentro da loja) · 1–3 grupo do líder · X parar/sair da loja/sair da torre · C mostrar/esconder colisão (vermelho = bloqueado; rosa = loja/pub sem acesso) · <b>F2 ou Ctrl+Shift+D depurador</b> (atalho sem clicar em botões; desenhar colisões com uma linha: a linha define onde ficam os quadrados vermelhos; só o anfitrião edita) · Espaço recolhe o HUD · T chat · M SFX ligado/desligado.</dd>
+    </dl>
+  </section>
+</main>
+
+<script src="data/maps.js"></script>
+<script src="data/sprites.js"></script>
+<script src="data/shirts.js"></script>
+<script src="data/emblems.js"></script>
+<script src="data/sounds.js"></script>
+<script src="sim.js"></script>
+<script src="audio.js"></script>
+<script src="recolor.js"></script>
+<script src="net.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
