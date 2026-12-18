@@ -5,6 +5,24 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hooligans — Multiplayer P2P LAN (Last Man Standing)</title>
 <link rel="stylesheet" href="style.css">
+<script>
+/* Fallback das imagens geradas, registrado antes de qualquer outro script:
+   no alfa só-código (sem data/ gerado) as imagens do menu/HUD não existem;
+   elas somem em vez de mostrar ícone quebrado, e fica o desenho em CSS. */
+document.addEventListener("error", function (e) {
+  var img = e.target;
+  if (!img || img.tagName !== "IMG") return;
+  if (img.hasAttribute("data-fallback-hide") ||
+      img.classList.contains("panelArt") ||
+      img.classList.contains("menuTitleImg")) {
+    img.hidden = true;
+    if (img.classList.contains("menuTitleImg")) {
+      var fallback = document.querySelector(".menuTitleFallback");
+      if (fallback) fallback.hidden = false;
+    }
+  }
+}, true);
+</script>
 </head>
 <body>
 <main>
@@ -18,11 +36,31 @@
     <img class="menuBg" src="data/menu/background.jpg" alt="" data-fallback-hide>
     <header class="menuHeader">
       <img class="menuTitleImg" src="data/menu/title.png"
-           alt="HOOLIGANS — Storm over Europe">
+           alt="HOOLIGANS — Storm over Europe" data-fallback-hide>
+      <p class="menuTitleFallback" hidden>HOOLIGANS <span>STORM OVER EUROPE</span></p>
       <h1 class="srOnly">Hooligans: Storm over Europe — Multiplayer P2P LAN</h1>
       <p class="sub">Variante separada do single-player · mapas multiplayer originais ·
          Last Man Standing · cada jogador com seu grupo e a cor da torcida na camisa.</p>
     </header>
+
+    <aside id="dataMissingNotice" class="dataMissingNotice" role="alert" hidden>
+      <h2>Dados do jogo ainda não gerados</h2>
+      <p>Este é o <b>alfa só-código</b>: nenhum mapa, sprite, som ou imagem do
+         jogo original vem no pacote. O menu funciona, mas para jogar é preciso
+         gerar a pasta <code>data/</code> a partir da <b>sua cópia original</b>:</p>
+      <ol>
+        <li>Coloque os arquivos do seu jogo em <code>game/</code>
+            (<code>Hooligans.x13</code>, <code>resource.x13</code>,
+            <code>MPlevel/</code> e <code>Logos/</code>).</li>
+        <li>Instale Python 3 e ffmpeg, depois as dependências:
+            <code>python -m pip install -r requirements.txt</code></li>
+        <li>Rode <code>python build/build_mp.py</code> nesta pasta
+            (no Windows, se <code>python</code> abrir a loja, use <code>py</code>).</li>
+        <li>Recarregue esta página.</li>
+      </ol>
+      <p>Passo a passo completo no <a href="README.md">README</a> e no
+         <a href="https://github.com/DiegoNave/HooligansRTS">repositório HooligansRTS</a>.</p>
+    </aside>
 
     <div class="menuLayout">
       <nav class="menuNav" aria-label="Funções do menu">
@@ -53,7 +91,7 @@
         <!-- ============ TORCIDA (era I.D.) ============ -->
         <section class="menuPanel" id="panel-torcida" data-menu-section="torcida"
                  aria-label="Torcida" hidden>
-          <img class="panelArt" src="data/menu/panel-torcida.png" alt="">
+          <img class="panelArt" data-fallback-hide src="data/menu/panel-torcida.png" alt="">
           <div class="panelScroll">
             <div class="card" id="profileCard">
               <h2>Torcida</h2>
@@ -62,12 +100,12 @@
               <div class="idPreview">
                 <figure>
                   <figcaption>Jogador</figcaption>
-                  <img id="profileShirtPreview" alt="Camisa escolhida">
+                  <img id="profileShirtPreview" alt="Camisa escolhida" data-fallback-hide>
                   <strong id="profilePlayerPreview">Jogador</strong>
                 </figure>
                 <figure>
                   <figcaption>Torcida</figcaption>
-                  <img id="profileEmblemPreview" alt="Emblema escolhido">
+                  <img id="profileEmblemPreview" alt="Emblema escolhido" data-fallback-hide>
                   <strong id="profileTeamPreview">Minha torcida</strong>
                 </figure>
               </div>
@@ -93,7 +131,7 @@
         <!-- ============ HISTÓRIA (era Season) ============ -->
         <section class="menuPanel" id="panel-historia" data-menu-section="historia"
                  aria-label="História" hidden>
-          <img class="panelArt" src="data/menu/panel-historia.png" alt="">
+          <img class="panelArt" data-fallback-hide src="data/menu/panel-historia.png" alt="">
           <div class="panelScroll">
             <div class="card">
               <h2>História</h2>
@@ -114,7 +152,7 @@
         <!-- ============ BRIGA MP (era Riot) ============ -->
         <section class="menuPanel" id="panel-briga" data-menu-section="briga"
                  aria-label="Briga MP">
-          <img class="panelArt" src="data/menu/panel-briga.png" alt="">
+          <img class="panelArt" data-fallback-hide src="data/menu/panel-briga.png" alt="">
           <div class="panelScroll">
             <div class="card">
               <h2>Briga MP</h2>
@@ -236,7 +274,7 @@
         <!-- ============ OPÇÕES (era Options) ============ -->
         <section class="menuPanel" id="panel-opcoes" data-menu-section="opcoes"
                  aria-label="Opções" hidden>
-          <img class="panelArt" src="data/menu/panel-opcoes.png" alt="">
+          <img class="panelArt" data-fallback-hide src="data/menu/panel-opcoes.png" alt="">
           <div class="panelScroll">
             <div class="card">
               <h2>Opções</h2>
@@ -272,7 +310,7 @@
         <!-- ============ SOBRE (no lugar do Exit, sem sair) ============ -->
         <section class="menuPanel" id="panel-sobre" data-menu-section="sobre"
                  aria-label="Sobre" hidden>
-          <img class="panelArt" src="data/menu/panel-sobre.png" alt="">
+          <img class="panelArt" data-fallback-hide src="data/menu/panel-sobre.png" alt="">
           <div class="panelScroll">
             <div class="card">
               <h2>Sobre</h2>
@@ -324,17 +362,17 @@
         <div id="radialMenu" hidden role="menu" aria-label="Comandos da loja">
           <button type="button" class="radialBtn radialBrick" data-radial="brick"
                   role="menuitem" title="Jogar tijolo (só perto de pilha de tijolos)">
-            <img src="data/hud/icon-brick.png" alt="">
+            <img data-fallback-hide src="data/hud/icon-brick.png" alt="">
             <span>Jogar tijolo</span>
           </button>
           <button type="button" class="radialBtn radialLoot" data-radial="loot"
                   role="menuitem" title="Assaltar: quebrar, entrar e saquear">
-            <img src="data/hud/icon-loot.png" alt="">
+            <img data-fallback-hide src="data/hud/icon-loot.png" alt="">
             <span>Assaltar €</span>
           </button>
           <button type="button" class="radialBtn radialThrash" data-radial="thrash"
                   role="menuitem" title="Quebrar sem assaltar">
-            <img src="data/hud/icon-thrash.png" alt="">
+            <img data-fallback-hide src="data/hud/icon-thrash.png" alt="">
             <span>Quebrar</span>
           </button>
           <p id="radialHint" role="status"></p>

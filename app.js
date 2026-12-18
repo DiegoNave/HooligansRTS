@@ -5,9 +5,28 @@
 const $ = id => document.getElementById(id);
 const SIM = window.HMP_SIM, NET = window.HMP_NET, REC = window.HMP_RECOLOR;
 const AUDIO = window.HMP_AUDIO;
-const MAPS = MP_MAPS, SHIRTS = MP_SHIRTS, SPR = MP_SPRITES; // const globais dos data/*.js
-const EMBLEMS = MP_EMBLEMS;
-const sfx = new AUDIO.SfxPlayer({ sounds: MP_SFX }); // só SFX pontuais, sem música
+/* Dados gerados (data/*.js) podem não existir: é o caso do alfa só-código
+   baixado do GitHub antes de rodar build/build_mp.py com a cópia original.
+   Sem eles o menu precisa continuar vivo (navegação, Opções, Sobre) e
+   mostrar o aviso "dados não gerados" — nunca morrer na inicialização. */
+const HAS_DATA =
+  typeof MP_MAPS !== "undefined" && Array.isArray(MP_MAPS) && MP_MAPS.length > 0 &&
+  typeof MP_SHIRTS !== "undefined" && Array.isArray(MP_SHIRTS) && MP_SHIRTS.length > 0 &&
+  typeof MP_EMBLEMS !== "undefined" && Array.isArray(MP_EMBLEMS) && MP_EMBLEMS.length > 0 &&
+  typeof MP_SPRITES !== "undefined" && MP_SPRITES &&
+    Array.isArray(MP_SPRITES.frames) && MP_SPRITES.frames.length > 0 &&
+  typeof MP_SFX !== "undefined" && MP_SFX && Object.keys(MP_SFX).length > 0;
+const MAPS = HAS_DATA ? MP_MAPS : [];
+const SHIRTS = HAS_DATA ? MP_SHIRTS : Array.from({ length: 24 }, (_, i) => ({
+  id: i, name: "Camisa " + (i + 1) + " (dados não gerados)", img: "",
+  primary: "#8f1218", secondary: "#ffffff",
+}));
+const EMBLEMS = HAS_DATA ? MP_EMBLEMS : Array.from({ length: 22 }, (_, i) => ({
+  id: i, name: "Emblema " + (i + 1) + " (dados não gerados)",
+  file: "team" + String(i).padStart(2, "0") + ".bmp", img: "",
+}));
+const SPR = HAS_DATA ? MP_SPRITES : { frames: [], anims: {} };
+const sfx = new AUDIO.SfxPlayer({ sounds: HAS_DATA ? MP_SFX : {} }); // só SFX pontuais, sem música
 const W = 960, H = 540;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -55,9 +74,9 @@ function storedDebugLines(mapId) {
 }
 
 /* ---------------- imagens ---------------- */
-const atlasImg = new Image(); atlasImg.src = "data/sprites.png";
-const shirtImgs = SHIRTS.map(s => { const im = new Image(); im.src = s.img; return im; });
-const emblemImgs = EMBLEMS.map(e => { const im = new Image(); im.src = e.img; return im; });
+const atlasImg = new Image(); if (HAS_DATA) atlasImg.src = "data/sprites.png";
+const shirtImgs = SHIRTS.map(s => { const im = new Image(); if (s.img) im.src = s.img; return im; });
+const emblemImgs = EMBLEMS.map(e => { const im = new Image(); if (e.img) im.src = e.img; return im; });
 const shirtPixels = new Array(24).fill(null);
 function getShirtPixels(i) {
   if (shirtPixels[i]) return shirtPixels[i];
@@ -106,7 +125,8 @@ function blitFrame(ctx, frameIdx, x, y, kind, shirt) {
 function renderSfxButtons() {
   document.querySelectorAll(".sfxToggle").forEach(b => {
     b.setAttribute("aria-pressed", sfx.muted ? "false" : "true");
-    b.textContent = sfx.muted ? "🔇 SFX desligado" : "🔊 SFX ligado";
+    b.textContent = !HAS_DATA ? "🔇 SFX indisponível (dados não gerados)"
+      : sfx.muted ? "🔇 SFX desligado" : "🔊 SFX ligado";
   });
 }
 function unlockAudio() { sfx.unlock(); }
@@ -150,6 +170,12 @@ function profile() {
 function buildShirtGrid() {
   const grid = $("shirtGrid");
   grid.innerHTML = "";
+  if (!HAS_DATA) {
+    $("shirtName").textContent =
+      "As 24 camisas originais aparecem depois de gerar os dados (build/build_mp.py).";
+    if (typeof updateProfilePreview === "function") updateProfilePreview();
+    return;
+  }
   SHIRTS.forEach(s => {
     const b = document.createElement("button");
     b.type = "button"; b.setAttribute("role", "radio");
@@ -167,6 +193,12 @@ function buildShirtGrid() {
 function buildEmblemGrid() {
   const grid = $("emblemGrid");
   grid.innerHTML = "";
+  if (!HAS_DATA) {
+    $("emblemName").textContent =
+      "Os 22 emblemas originais aparecem depois de gerar os dados (build/build_mp.py).";
+    if (typeof updateProfilePreview === "function") updateProfilePreview();
+    return;
+  }
   EMBLEMS.forEach(e => {
     const b = document.createElement("button");
     b.type = "button"; b.setAttribute("role", "radio");
@@ -227,8 +259,14 @@ document.querySelectorAll("[data-menu-panel]").forEach(b => {
 /* Menu nunca invisível: se uma imagem do menu falhar (caminho quebrado no
    empacotamento), ela some e fica o fallback desenhado em CSS — botão-pílula
    com rótulo em texto, fundo vermelho e painel claro. */
-document.querySelectorAll("img[data-fallback-hide]").forEach(img => {
-  const hide = () => { img.hidden = true; };
+document.querySelectorAll("img[data-fallback-hide], img.panelArt, img.menuTitleImg").forEach(img => {
+  const hide = () => {
+    img.hidden = true;
+    if (img.classList && img.classList.contains("menuTitleImg")) {
+      const fallback = document.querySelector(".menuTitleFallback");
+      if (fallback) fallback.hidden = false;
+    }
+  };
   img.addEventListener("error", hide);
   if (img.complete && img.naturalWidth === 0) hide();
 });
@@ -267,10 +305,18 @@ document.querySelectorAll("[data-net-mode]").forEach(b => {
    é restaurado ao abrir (antes de criar a sala). */
 function updateProfilePreview() {
   const p = profile();
-  $("profileShirtPreview").src = SHIRTS[p.shirt].img;
-  $("profileShirtPreview").alt = "Camisa escolhida: " + SHIRTS[p.shirt].name;
-  $("profileEmblemPreview").src = EMBLEMS[p.emblem].img;
-  $("profileEmblemPreview").alt = "Emblema escolhido: " + EMBLEMS[p.emblem].name;
+  const shirtPreview = $("profileShirtPreview"), emblemPreview = $("profileEmblemPreview");
+  if (HAS_DATA) {
+    shirtPreview.hidden = false; emblemPreview.hidden = false;
+    shirtPreview.src = SHIRTS[p.shirt].img;
+    emblemPreview.src = EMBLEMS[p.emblem].img;
+  } else {
+    shirtPreview.hidden = true; emblemPreview.hidden = true;
+    shirtPreview.removeAttribute && shirtPreview.removeAttribute("src");
+    emblemPreview.removeAttribute && emblemPreview.removeAttribute("src");
+  }
+  shirtPreview.alt = "Camisa escolhida: " + SHIRTS[p.shirt].name;
+  emblemPreview.alt = "Emblema escolhido: " + EMBLEMS[p.emblem].name;
   $("profilePlayerPreview").textContent = p.name;
   $("profileTeamPreview").textContent = p.team;
 }
@@ -391,6 +437,10 @@ $("optDebugger").addEventListener("change", () => {
 function buildMapGrid() {
   const grid = $("mapGrid");
   grid.innerHTML = "";
+  if (!HAS_DATA) {
+    grid.textContent = "Mapas indisponíveis: gere os dados com build/build_mp.py e recarregue.";
+    return;
+  }
   for (const m of MAPS) {
     const pubs = m.props.filter(p => p.t === "pub" && p.access !== false).length;
     const shops = m.props.filter(p => p.t === "shop" && p.access !== false).length;
@@ -441,6 +491,7 @@ function fillPlayerNames(ul, players) {
   });
 }
 function renderHostLobby() {
+  if (!HAS_DATA) { applyDataState(); return; }
   if (!host) return;
   lobbyPlayers = host.lobbyState().players;
   const ul = $("playerList");
@@ -492,6 +543,7 @@ function chatLine(name, shirt, text, emblem) {
 
 /* ---------------- sessão anfitrião ---------------- */
 function ensureHost() {
+  if (!HAS_DATA) return null;
   if (host) return host;
   host = new NET.HostSession({
     host: profile(),
@@ -524,11 +576,13 @@ function onHostLocalMsg(msg) {
   if (msg.t === "notice") { lobbyMsg(msg.text); if (game.on) feed(msg.text); }
 }
 $("btnAddCpu").onclick = () => {
+  if (!HAS_DATA) { applyDataState(); return; }
   ensureHost();
   if (!host.addCpu()) lobbyMsg("Sala cheia ou partida já começou.");
   renderHostLobby();
 };
 $("btnStart").onclick = () => {
+  if (!HAS_DATA) { applyDataState(); return; }
   ensureHost(); syncConfig();
   const map = MAPS.find(m => m.id === host.config.mapId);
   host.setDebugLines(map.id, storedDebugLines(map.id), map);
@@ -539,6 +593,7 @@ $("btnStart").onclick = () => {
 
 /* convites P2P (LAN ou Internet com STUN, código manual) */
 $("btnInvite").onclick = async () => {
+  if (!HAS_DATA) { applyDataState(); return; }
   ensureHost();
   const netMode = renderNetMode();
   $("inviteStatus").textContent = netMode === "internet"
@@ -608,6 +663,7 @@ $("btnCopyAnswer").onclick = e => copyText("joinAnswer", e.target);
 
 /* ---------------- sessão cliente ---------------- */
 $("btnJoin").onclick = async () => {
+  if (!HAS_DATA) { applyDataState(); return; }
   const netMode = renderNetMode();
   $("joinStatus").textContent = netMode === "internet"
     ? "descobrindo endereço público (STUN)…"
@@ -687,9 +743,15 @@ function setMode(m) {
   $("clientPanel").hidden = m !== "client";
   $("inviteBox").hidden = m !== "host";
   if (m !== "client") {
-    ensureHost();
-    if (m === "solo" && host.players.length < 2) host.addCpu();
-    buildMapGrid(); renderHostLobby();
+    if (HAS_DATA) {
+      ensureHost();
+      if (m === "solo" && host.players.length < 2) host.addCpu();
+      buildMapGrid(); renderHostLobby();
+    } else {
+      buildMapGrid(); applyDataState();
+    }
+  } else if (!HAS_DATA) {
+    applyDataState();
   }
 }
 
@@ -2407,7 +2469,29 @@ $("chatInput").addEventListener("keydown", e => {
   e.stopPropagation();
 });
 
+/* Estado sem dados gerados (alfa só-código): aviso visível e tudo que
+   depende de data/ desabilitado com o motivo. Menu, Torcida (nick/time),
+   História, Opções e Sobre continuam respondendo. */
+function applyDataState() {
+  const notice = $("dataMissingNotice");
+  if (notice) notice.hidden = HAS_DATA;
+  if (HAS_DATA) return true;
+  const reason = "Dados não gerados: rode python build/build_mp.py com a sua cópia original e recarregue.";
+  ["btnStart", "btnAddCpu", "btnInvite", "btnConnect", "btnJoin", "btnReady",
+   "cfgGameType", "cfgLeaders", "cfgCash", "cfgSlots", "cfgPolice",
+   "offerCode", "answerCode", "joinOffer", "joinAnswer"].forEach(id => {
+    const el = $(id);
+    if (el) { el.disabled = true; el.title = reason; }
+  });
+  $("startHint").textContent = reason;
+  $("inviteStatus").textContent = reason;
+  $("joinStatus").textContent = reason;
+  lobbyMsg(reason);
+  return false;
+}
+
 /* arranque */
+applyDataState();
 buildShirtGrid();
 buildEmblemGrid();
 updateProfilePreview();

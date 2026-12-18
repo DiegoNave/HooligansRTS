@@ -261,6 +261,18 @@ check(not re.search(r'game\s*speed|scroll\s*speed', index_html, re.I),
 check('id="optVolume"' in index_html and 'id="btnProfileConfirm"' in index_html and
       'id="storyList"' in index_html and 'Last Man Standing' in index_html,
       'menu tem Confirmar da Torcida, lista da História, Briga MP e volume SFX')
+# Regressão 18 dez 2026: zip só-código sem data/ gerado abria com menu morto
+# (app.js morria em MP_MAPS). Sem dados: aviso + menu vivo + começar travado.
+app_js_early = open(os.path.join(ROOT, 'app.js')).read()
+check('id="dataMissingNotice"' in index_html and
+      'python build/build_mp.py' in index_html and
+      'document.addEventListener("error"' in index_html and
+      index_html.index('document.addEventListener("error"') <
+        index_html.index('src="data/maps.js"') and
+      'typeof MP_MAPS !== "undefined"' in app_js_early and
+      'applyDataState' in app_js_early,
+      'sem data/ gerado: fallback de imagem cedo, aviso com passo a passo '
+      'e app tolerante a MP_* ausentes')
 
 # HUD dentro do jogo + radial da loja: retratos e ícones originais.
 hud = manifest.get('hud') or {}

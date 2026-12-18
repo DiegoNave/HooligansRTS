@@ -5,6 +5,7 @@
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
+import vm from "vm";
 
 const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 const read = f => fs.readFileSync(path.join(ROOT, f), "utf8");
@@ -737,6 +738,111 @@ document.getElementById("optDebugger").dispatch("change");
     "botão tijolo manda jogar tijolo na loja");
   document.getElementById("btnBackGame").click();
 }
+
+// Regressão 18 dez 2026: alfa só-código baixado do GitHub, sem data/ gerado,
+// abria com imagens quebradas e nenhum botão respondendo — o app.js morria
+// ao ler MP_MAPS. Sem dados: menu troca de painel, aviso aparece e começar
+// fica desabilitado com o motivo.
+{
+  const els2 = {};
+  const menuBtns2 = ["torcida", "historia", "briga", "opcoes", "sobre"].map(t => {
+    const b = el("button"); b.dataset.menuPanel = t; return b;
+  });
+  const menuSecs2 = ["torcida", "historia", "briga", "opcoes", "sobre"].map(t => {
+    const section = el("section");
+    section.dataset.menuSection = t;
+    section.hidden = t !== "briga";
+    return section;
+  });
+  const tabBtns2 = ["solo", "host", "client"].map(m => {
+    const b = el("button"); b.dataset.mode = m; return b;
+  });
+  const netBtns2 = ["lan", "internet"].map(t => {
+    const b = el("button"); b.dataset.netMode = t; return b;
+  });
+  const brokenImg = el("img");
+  brokenImg.complete = true; brokenImg.naturalWidth = 0;
+  brokenImg.classList = { toggle() {}, add() {}, remove() {},
+    contains: c => c === "menuTitleImg" };
+  const titleFallback = el("p"); titleFallback.hidden = true;
+  const sandbox = {
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    localStorage: { getItem: () => null, setItem() {} },
+    Image: class { constructor() { this.complete = true; this.naturalWidth = 0; }
+      set src(v) { this._src = v; } get src() { return this._src; } },
+    requestAnimationFrame: () => {},
+    addEventListener: () => {},
+    document: {
+      getElementById: id => (els2[id] ??= el()),
+      createElement: tag => el(tag),
+      querySelector: sel => sel === ".menuTitleFallback" ? titleFallback : null,
+      querySelectorAll: sel => (sel === "[data-menu-panel]" ? menuBtns2
+        : sel === "[data-menu-section]" ? menuSecs2
+        : sel === ".tabs button" ? tabBtns2
+        : sel === "[data-net-mode]" ? netBtns2
+        : sel.includes("data-fallback-hide") ? [brokenImg]
+        : sel === ".sfxToggle" ? [els2.btnSfx ??= el("button"),
+                                   els2.btnSfxGame ??= el("button")] : []),
+      activeElement: el("body"),
+      execCommand: () => true,
+    },
+  };
+  sandbox.window = sandbox;
+  sandbox.globalThis = sandbox;
+  const get2 = id => sandbox.document.getElementById(id);
+  get2("inName").value = "Jogador";
+  get2("inTeam").value = "Minha torcida";
+  get2("cfgLeaders").value = "1";
+  get2("cfgCash").value = "1000";
+  get2("cfgSlots").value = "4";
+  get2("optVolume").value = "90";
+  get2("dataMissingNotice").hidden = true;
+  let noDataError = null;
+  try {
+    const code2 = ["sim.js", "audio.js", "recolor.js", "net.js", "app.js"]
+      .map(read).join("\n;\n") +
+      "\n;globalThis.__app2 = { get menuPanel() { return menuPanel; }," +
+      " get hasData() { return HAS_DATA; }, setMenuPanel, setMode };";
+    vm.createContext(sandbox);
+    vm.runInContext(code2, sandbox);
+  } catch (e) { noDataError = e; }
+  const app2 = sandbox.__app2;
+  ok(!noDataError && app2 && app2.hasData === false,
+    "sem data/ o app inicializa (não morre em MP_MAPS)" +
+    (noDataError ? " — erro: " + noDataError.message : ""));
+  ok(get2("dataMissingNotice").hidden === false &&
+     indexHtml.includes('id="dataMissingNotice"') &&
+     indexHtml.includes("python build/build_mp.py") &&
+     indexHtml.includes("https://github.com/DiegoNave/HooligansRTS"),
+    "aviso de dados não gerados aparece com passo a passo e link do repo");
+  ok(get2("btnStart").disabled === true &&
+     get2("btnAddCpu").disabled === true &&
+     get2("btnInvite").disabled === true &&
+     get2("btnJoin").disabled === true &&
+     /Dados não gerados/.test(get2("startHint").textContent),
+    "começar/convidar/entrar desabilitados sem dados, com o motivo");
+  ok(brokenImg.hidden === true && titleFallback.hidden === false,
+    "imagem quebrada some e título em texto aparece sem data/");
+  for (const panel of ["torcida", "historia", "opcoes", "sobre", "briga"]) {
+    menuBtns2.find(b => b.dataset.menuPanel === panel).click();
+    ok(app2.menuPanel === panel &&
+       menuSecs2.filter(x => !x.hidden).length === 1 &&
+       menuSecs2.find(x => x.dataset.menuSection === panel).hidden === false,
+      "sem dados, painel " + panel + " abre pelo botão do menu");
+  }
+  tabBtns2.find(b => b.dataset.mode === "client").click();
+  ok(get2("clientPanel").hidden === false && get2("hostPanel").hidden === true,
+    "sem dados, aba Entrar numa partida troca o painel");
+  get2("optVolume").value = "40";
+  get2("optVolume").dispatch("input");
+  ok(get2("optVolumeValue").textContent === "40%",
+    "sem dados, Opções responde (volume dos SFX)");
+  ok(indexHtml.includes('document.addEventListener("error"') &&
+     indexHtml.indexOf('document.addEventListener("error"') <
+       indexHtml.indexOf('src="data/maps.js"'),
+    "fallback de imagem quebrada registrado antes dos scripts de dados");
+}
+
 
 console.log("\n" + pass + " passaram, " + fail + " falharam");
 process.exit(fail ? 1 : 0);

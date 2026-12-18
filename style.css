@@ -120,7 +120,7 @@ canvas{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
    mas invisíveis. O <img> segue o mesmo caminho do título, que o
    empacotador reescreve para assets/data/menu/... */
 .menuBg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;object-position:center top;pointer-events:none}
-.menuHeader,.menuLayout{position:relative;z-index:1}
+.menuHeader,.menuLayout,.dataMissingNotice{position:relative;z-index:1}
 .menuHeader{text-align:center;margin-bottom:8px}
 .menuTitleImg{width:min(620px,92%);height:auto;display:block;margin:0 auto}
 .menuHeader .sub{color:#fff;text-shadow:0 1px 3px #000;margin:6px auto 0;max-width:760px;font-weight:700}
@@ -141,7 +141,16 @@ canvas{display:block;width:100%;height:auto;cursor:crosshair;touch-action:none}
 .menuBtnImgActive{display:none}
 .menuBtn[aria-pressed="true"] .menuBtnImgNormal{display:none}
 .menuBtn[aria-pressed="true"] .menuBtnImgActive{display:block}
-img[data-fallback-hide][hidden]{display:none!important}
+img[data-fallback-hide][hidden],.panelArt[hidden],.menuTitleImg[hidden]{display:none!important}
+.menuTitleFallback{margin:0;color:#111;font-size:clamp(42px,7vw,76px);line-height:.95;font-weight:900;letter-spacing:.02em;text-shadow:0 2px 0 rgba(255,255,255,.35)}
+.menuTitleFallback span{display:block;width:fit-content;margin:4px auto 0;padding:2px 14px;background:#b5121b;color:#fff;font-size:clamp(16px,2.6vw,28px);letter-spacing:.32em}
+.dataMissingNotice{max-width:860px;margin:14px auto 4px;background:rgba(248,245,238,.96);border:3px solid #111;box-shadow:inset 0 0 0 3px #b5121b,0 10px 28px rgba(0,0,0,.4);border-radius:8px;padding:16px 20px;color:#1b1b1e;text-align:left}
+.dataMissingNotice[hidden]{display:none}
+.dataMissingNotice h2{margin:0 0 8px;color:#8f1218;text-transform:uppercase;letter-spacing:.04em}
+.dataMissingNotice ol{margin:8px 0;padding-left:22px;display:grid;gap:5px}
+.dataMissingNotice code{background:#ece9e1;border:1px solid #b9b4a8;border-radius:4px;padding:0 5px;font-weight:700;overflow-wrap:anywhere}
+.dataMissingNotice a{color:#8f1218;font-weight:900}
+button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cursor:not-allowed}
 .menuBtn:hover{filter:brightness(1.06) drop-shadow(0 4px 5px rgba(0,0,0,.45))}
 .menuBtn:focus-visible{outline:4px solid #fff;outline-offset:3px}
 .shieldWrap{

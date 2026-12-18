@@ -101,6 +101,10 @@ O que ainda falta (não é “jogo pronto”):
    # abra http://localhost:8000/
    ```
 
+   Se abrir o `index.html` antes do build, o menu mostra o aviso
+   **“Dados do jogo ainda não gerados”** com esse passo a passo — é o
+   comportamento esperado do pacote só-código, não um erro.
+
    Para multiplayer, cada jogador abre a sua cópia por `file://` ou
    `http://localhost` — não por `http://IP-da-LAN`, porque o navegador só
    libera WebRTC em contexto seguro.
