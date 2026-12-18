@@ -1914,6 +1914,45 @@ function drawTeamBadge(ownerId, sx, sy, text) {
   }
 }
 
+/* Texto flutuante sobre o bar capturado: no pub da sua torcida convida
+   a clicar para abrir o popup do menu; no pub rival mostra o nome da
+   torcida dona. Só desenho no canvas — não bloqueia clique nenhum e
+   não cobre o emblema na porta. Nome vindo de peer é texto não
+   confiável: fillText é seguro e o tamanho exibido é limitado. */
+function drawPubFloatLabel(idx, p, pub, now) {
+  const ownerId = pub && pub[0];
+  if (!ownerId || pub[3] === 0) return; // neutro ou sem acesso: sem texto
+  if (game.pubPopup === idx) return; // menu já aberto neste pub
+  if (game.debugOpen || game.showCollision) return; // não poluir a edição
+  const mine = ownerId === myId;
+  let text = "Clique para abrir";
+  if (!mine) {
+    const owner = game.players.find(x => x.id === ownerId);
+    text = String((owner && owner.team) || "").trim().slice(0, 18);
+    if (!text) return;
+  }
+  const cam = game.cam;
+  const cx = (p.bb[0] + p.bb[2]) / 2 - cam.x;
+  if (cx < -90 || cx > W + 90) return; // fora da tela
+  const bob = Math.sin(now / 450 + idx * 1.7) * 3; // flutuação suave
+  const cy = Math.max(16, p.bb[1] - cam.y - 14 + bob);
+  if (cy > H + 20) return;
+  ctx.save();
+  ctx.font = "bold 13px sans-serif";
+  ctx.textAlign = "center";
+  const w = ctx.measureText(text).width + 18, h = 21;
+  ctx.fillStyle = "rgba(10,10,12,.74)";
+  ctx.fillRect(cx - w / 2, cy - h / 2, w, h);
+  const shirt = shirtOf(ownerId);
+  ctx.strokeStyle = mine ? "#ff9f43"
+    : (shirt !== null && shirt !== undefined ? SHIRTS[shirt].primary : "#e4e6ea");
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(cx - w / 2, cy - h / 2, w, h);
+  ctx.fillStyle = mine ? "#ffd76a" : "#fff";
+  ctx.fillText(text, cx, cy + 4.5);
+  ctx.restore();
+}
+
 /* render */
 const MINI = { w: 168, h: 0 };
 function draw() {
@@ -2026,6 +2065,7 @@ function draw() {
     items.push({ y: u.y, unit: u });
   }
   items.sort((a, b) => a.y - b.y);
+  const pubLabels = []; // textos flutuantes, desenhados por cima de tudo
 
   for (const it of items) {
     if (it.prop) {
@@ -2042,6 +2082,7 @@ function draw() {
       for (const [f, lx, ly] of layers) blitFrame(ctx, f, p.ax + lx - cam.x, p.ay + ly - cam.y, null, null);
       if (it.pub >= 0 && snap) {
         const pub = snap.pubs[it.pub];
+        if (pub) pubLabels.push({ idx: it.pub, p, pub });
         const dx = p.door[0] - cam.x, dy = p.door[1] - cam.y;
         if (pub[0]) drawPubEmblem(pub[0], dx, dy);
         else if (pub[2] > 0 && pub[1])
@@ -2130,6 +2171,10 @@ function draw() {
       }
     }
   }
+
+  // texto flutuante sobre os bares capturados (acima de prédios/unidades)
+  const labelNow = performance.now();
+  for (const l of pubLabels) drawPubFloatLabel(l.idx, l.p, l.pub, labelNow);
 
   // overlay C / depurador: lojas e bares (camadas) e sem acesso marcado
   if (game.showCollision || game.debugOpen) {

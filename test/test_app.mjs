@@ -406,6 +406,38 @@ const capturingEmblem = drawCalls.find(c => c.k === "drawImage" &&
   c.args[0] === app.emblemImgs[app.myEmblem] && c.args[3] === 34);
 ok(!!capturingEmblem && capturingEmblem.globalAlpha > 0.6 && capturingEmblem.globalAlpha < 0.75,
   "captura de pub neutro mostra o emblema semitransparente");
+// texto flutuante sobre o bar capturado: próprio convida a clicar,
+// rival mostra o nome da torcida dona (limitado), neutro sem texto
+{
+  const rival = app.game.players.find(p => p.id === "p2");
+  const rivalTeam = rival.team;
+  app.game.snap.pubs[0] = ["p1", null, 0, 1];
+  drawCalls.length = 0;
+  app.draw();
+  ok(drawCalls.some(c => c.k === "fillText" && c.args[0] === "Clique para abrir"),
+    "pub próprio capturado mostra texto flutuante Clique para abrir");
+  app.game.pubPopup = 0;
+  drawCalls.length = 0;
+  app.draw();
+  ok(!drawCalls.some(c => c.k === "fillText" && c.args[0] === "Clique para abrir"),
+    "popup do pub aberto esconde o texto flutuante daquele bar");
+  app.game.pubPopup = null;
+  rival.team = "Torcida Rival Muito Longa Demais";
+  app.game.snap.pubs[0] = ["p2", null, 0, 1];
+  drawCalls.length = 0;
+  app.draw();
+  ok(drawCalls.some(c => c.k === "fillText" && c.args[0] === "Torcida Rival Muit") &&
+     !drawCalls.some(c => c.k === "fillText" && c.args[0] === "Clique para abrir"),
+    "pub rival mostra o nome da torcida dona flutuando (limitado a 18)");
+  rival.team = rivalTeam;
+  app.game.snap.pubs[0] = [null, null, 0, 1];
+  drawCalls.length = 0;
+  app.draw();
+  ok(!drawCalls.some(c => c.k === "fillText" &&
+       (c.args[0] === "Clique para abrir" || c.args[0] === "Torcida Rival Muit")),
+    "pub neutro não mostra texto flutuante");
+  app.game.snap.pubs[0] = [null, "p1", 0.5];
+}
 const cpu = units.filter(u => u.owner !== "p1" && u.owner !== "police");
 const cpuSpawn = app.game.map.spawns[1];
 ok(cpu.some(u => Math.hypot(u.x - cpuSpawn.x, u.y - cpuSpawn.y) > 60),

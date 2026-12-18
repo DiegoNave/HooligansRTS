@@ -35,7 +35,9 @@ O que já funciona:
   infobox com retratos, chat, FRAGS e #UNITS. Clicar num pub da sua
   torcida abre o menu dele em **janela popup no centro** (recrutar,
   SELECIONAR TODOS; ×, Fechar ou Esc volta ao jogo, sem pausar); pub
-  neutro/inimigo mostra a informação no infobox. A página
+  neutro/inimigo mostra a informação no infobox. Sobre o bar capturado
+  flutua um texto: “Clique para abrir” no pub da sua torcida e o nome da
+  torcida dona no pub rival (neutro sem texto). A página
   ocupa a tela inteira (sem rolagem) e o canvas redimensiona com a
   janela, com o HUD sempre visível — inclusive em 1920×1080.
 - Pubs capturáveis com renda e recrutamento; lojas saqueáveis (o grupo entra

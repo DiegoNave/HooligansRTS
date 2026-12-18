@@ -344,6 +344,10 @@ check(all(x in index_html for x in
       and '#pubPopup{position:absolute;inset:0' in style_css
       and 'place-items:center' in style_css,
       'popup central do pub próprio com botões de fechar')
+# texto flutuante sobre o bar capturado (Clique para abrir / dono rival)
+check('function drawPubFloatLabel' in app_js
+      and 'Clique para abrir' in app_js,
+      'texto flutuante sobre o bar capturado')
 for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'police'):
     check(kind in sprites['anims'] and 'S4' in sprites['anims'][kind],
           f'animações de {kind}')
