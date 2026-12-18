@@ -48,10 +48,12 @@ O que já funciona:
   janela, com o HUD sempre visível — inclusive em 1920×1080.
 - Pubs capturáveis com renda e recrutamento; lojas saqueáveis (o grupo entra
   e desaparece dentro); menus menores (radial mais 10% menor); menu
-  radial no clique com o botão direito na loja (jogar tijolo, assaltar,
-  quebrar sem assaltar) e Ctrl+direito assaltando direto, com o menu de
+  radial só com os desenhos originais, sem textos sobre o mapa, no
+  clique com o botão direito na loja (jogar tijolo, assaltar, quebrar
+  sem assaltar) e Ctrl+direito assaltando direto, com o menu de
   contexto do navegador suprimido em toda a área do jogo; torre de
-  tijolos. NPC atacado revida e
+  tijolos (direito na pilha mostra só o botão do tijolo). NPC atacado
+  revida e
   aliados próximos protegem o colega (polícia e dono de loja inclusive;
   jogador humano nunca é controlado pela IA).
 - **Loja de armas**: popup central igual ao do pub; cada tipo de hooligan

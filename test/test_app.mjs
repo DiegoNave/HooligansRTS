@@ -181,7 +181,7 @@ const code = ["data/maps.js", "data/sprites.js", "data/shirts.js",
   " get debugStore() { return debugStore; }," +
   " get menuPanel() { return menuPanel; }, get menuOptions() { return menuOptions; }," +
   " get myShirt() { return myShirt; }, setMenuPanel, profile," +
-  " updateHud, toggleHud, renderRecruit, openShopRadial, closeShopRadial," +
+  " updateHud, toggleHud, renderRecruit, openShopRadial, openBrickRadial, closeShopRadial," +
   " chooseRadial, brickRadialState, renderNetMode, setNetMode, resizeCanvas, canvasPos, applyLayout," +
   " get view() { return { W, H, viewDpr }; } };";
 eval(code);
@@ -1017,6 +1017,16 @@ document.getElementById("optDebugger").dispatch("change");
      document.getElementById("radialMenu").hidden === false &&
      radialButtons.length === 3 && mine.every(u => !u.order),
     "clique direito abre o radial na hora, sem segurar");
+  ok(!indexHtml.includes("<span>Jogar tijolo</span>") &&
+     !indexHtml.includes("<span>Assaltar €</span>") &&
+     !indexHtml.includes("<span>Quebrar</span>") &&
+     !indexHtml.includes('id="radialHint"') &&
+     !styleCss.includes(".radialBtn span") &&
+     !styleCss.includes("#radialHint") &&
+     indexHtml.includes('aria-label="Jogar tijolo"') &&
+     indexHtml.includes('aria-label="Assaltar"') &&
+     indexHtml.includes('aria-label="Quebrar sem assaltar"'),
+    "radial só com os desenhos, sem textos visíveis; aria-label preservado");
   ok(styleCss.includes("width:119px;height:119px") &&
      styleCss.includes(".radialBtn{position:absolute;width:43px") &&
      styleCss.includes("width:min(510px,100%)"),
@@ -1086,6 +1096,46 @@ document.getElementById("optDebugger").dispatch("change");
   brickBtn.click();
   ok(mine.some(u => u.order && u.order.t === "brickShop"),
     "botão tijolo manda jogar tijolo na loja");
+  // pilha de tijolos: direito mostra só o botão do tijolo (sem texto);
+  // clicar posiciona em torre; Esc/clique fora cancela; sem seleção,
+  // o botão aparece desabilitado/esmaecido
+  const pile = app.game.map.bricks.find(b => b.playable !== false);
+  const pileIdx = app.game.map.bricks.indexOf(pile);
+  mine.forEach(u => { u.order = null; u.turret = null; });
+  app.game.sel = new Set(mine.map(u => u.id));
+  app.game.cam.x = Math.max(0, pile.x - 480);
+  app.game.cam.y = Math.max(0, pile.y - 270);
+  const pileSx = pile.x - app.game.cam.x, pileSy = pile.y - app.game.cam.y;
+  mouse(2, pileSx, pileSy);
+  ok(!!app.game.radial && app.game.radial.kind === "pile" &&
+     document.getElementById("radialMenu").classList.contains("pileOnly") &&
+     brickBtn.hidden === false && brickBtn.disabled === false &&
+     radialButtons.find(b => b.dataset.radial === "loot").hidden === true &&
+     radialButtons.find(b => b.dataset.radial === "thrash").hidden === true &&
+     mine.every(u => !u.order),
+    "direito na pilha exibe apenas o botão do tijolo");
+  ok(styleCss.includes("#radialMenu.pileOnly{width:43px;height:43px"),
+    "botão único da pilha no mesmo tamanho do radial da loja (43px)");
+  brickBtn.click();
+  ok(!app.game.radial &&
+     mine.every(u => u.order && u.order.t === "turret" &&
+                     u.order.brick === pileIdx),
+    "clicar no tijolo posiciona a seleção em torre na pilha");
+  mine.forEach(u => { u.order = null; });
+  mouse(2, pileSx, pileSy);
+  keydown({ key: "Escape" });
+  ok(!app.game.radial && mine.every(u => !u.order),
+    "Esc cancela o botão único da pilha sem ordem");
+  mouse(2, pileSx, pileSy);
+  mouse(0, 30, 30);
+  ok(!app.game.radial && mine.every(u => !u.order),
+    "clique fora cancela o botão único da pilha sem ordem");
+  app.game.sel = new Set();
+  mouse(2, pileSx, pileSy);
+  ok(!!app.game.radial && app.game.radial.kind === "pile" &&
+     brickBtn.disabled === true,
+    "sem seleção, botão do tijolo da pilha aparece desabilitado");
+  keydown({ key: "Escape" });
   document.getElementById("btnBackGame").click();
 }
 

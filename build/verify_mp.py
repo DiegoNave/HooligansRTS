@@ -300,8 +300,21 @@ check(re.findall(r'data-radial="([^"]+)"', index_html) ==
       ['brick', 'loot', 'thrash'] and
       all(f'data/hud/icon-{name}.png' in index_html
           for name in ('brick', 'loot', 'thrash')) and
-      'data/hud/portrait-' in app_js,
-      'radial com tijolo/assaltar/quebrar e retratos referenciados no HUD')
+      'data/hud/portrait-' in app_js and
+      '<span>Jogar tijolo</span>' not in index_html and
+      '<span>Assaltar €</span>' not in index_html and
+      '<span>Quebrar</span>' not in index_html and
+      'id="radialHint"' not in index_html and
+      '.radialBtn span' not in style_css and
+      '#radialHint' not in style_css and
+      all(f'aria-label="{label}"' in index_html for label in
+          ('Jogar tijolo', 'Assaltar', 'Quebrar sem assaltar')),
+      'radial só com desenhos (sem textos visíveis) e retratos no HUD')
+check('function openBrickRadial' in app_js
+      and '#radialMenu.pileOnly{width:43px;height:43px' in style_css
+      and '#radialMenu.pileOnly .radialLoot' in style_css
+      and 'openBrickRadial(brick, sel, run, p.x, p.y)' in app_js,
+      'pilha de tijolos: radial mínimo só com o botão do tijolo')
 check(all(x in index_html for x in
           ('id="leaderBar"', 'id="bottomBar"', 'id="minimap"',
            'id="unitPortraits"', 'id="fragsValue"', 'id="unitsValue"',

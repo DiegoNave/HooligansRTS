@@ -2710,9 +2710,10 @@ function pubShopAt(wx, wy) {
            pubAccess, shopAccess, weaponAccess };
 }
 /* Menu radial da loja: clique direito abre na hora os 3 botões
-   laranja (25% menores, depois mais 10%) — jogar tijolo, assaltar €
-   e quebrar sem assaltar. Clicar num botão executa; clique fora/Esc
-   cancela. Ctrl+direito assalta direto. Toque longo abre no mobile.
+   laranja (25% menores, depois mais 10%), só com os desenhos
+   originais e sem texto sobre o mapa — tijolo, € e punho. Clicar
+   num botão executa; clique fora/Esc cancela. Ctrl+direito assalta
+   direto. Toque longo abre no mobile.
    O menu de contexto do navegador é suprimido em toda a área do
    jogo (canvas, radial/ícones, popups, HUD, minimapa, retratos). */
 const RADIAL_CENTERS = {
@@ -2740,35 +2741,68 @@ function brickRadialState(shopIdx, unitIds, weapon) {
 function openShopRadial(shopIdx, unitIds, run, sx, sy, weapon) {
   const menu = $("radialMenu");
   const brickState = brickRadialState(shopIdx, unitIds, weapon);
-  game.radial = { shop: shopIdx, weapon: !!weapon, units: [...unitIds],
-                  run: !!run, x: sx, y: sy, hover: null,
-                  brickEnabled: brickState.enabled };
+  game.radial = { kind: "shop", shop: shopIdx, weapon: !!weapon,
+                  units: [...unitIds], run: !!run, x: sx, y: sy,
+                  hover: null, brickEnabled: brickState.enabled };
+  menu.classList.remove("pileOnly");
   menu.style.left = (clamp(sx, 65, W - 65) / W * 100) + "%";
   menu.style.top = (clamp(sy, 65, H - 76) / H * 100) + "%";
   menu.hidden = false;
   document.querySelectorAll("[data-radial]").forEach(b => {
     b.classList.remove("hover");
+    b.hidden = false;
     if (b.dataset.radial === "brick") {
       b.disabled = !brickState.enabled;
       b.title = brickState.reason;
+      b.setAttribute("aria-label", "Jogar tijolo");
     }
   });
-  $("radialHint").textContent = brickState.enabled
-    ? "Clique: tijolo · assaltar € · quebrar (Esc cancela)"
-    : brickState.reason;
+  sfx.uiClick();
+  return game.radial;
+}
+/* Pilha de tijolos: radial mínimo com apenas o botão do tijolo
+   (desenho original, sem texto, mesmo tamanho do radial da loja).
+   Sem seleção o botão aparece desabilitado/esmaecido. Direito no
+   chão dentro da área da pilha abre o mesmo botão único. */
+function openBrickRadial(brickIdx, unitIds, run, sx, sy) {
+  const menu = $("radialMenu");
+  game.radial = { kind: "pile", brick: brickIdx, units: [...unitIds],
+                  run: !!run, x: sx, y: sy, hover: null,
+                  brickEnabled: unitIds.length > 0 };
+  menu.classList.add("pileOnly");
+  menu.style.left = (clamp(sx, 28, W - 28) / W * 100) + "%";
+  menu.style.top = (clamp(sy, 28, H - 28) / H * 100) + "%";
+  menu.hidden = false;
+  document.querySelectorAll("[data-radial]").forEach(b => {
+    b.classList.remove("hover");
+    const isBrick = b.dataset.radial === "brick";
+    b.hidden = !isBrick;
+    if (isBrick) {
+      b.disabled = !unitIds.length;
+      b.title = unitIds.length
+        ? "Posicionar na torre de tijolos"
+        : "Selecione unidades para posicionar na torre de tijolos";
+      b.setAttribute("aria-label", "Posicionar na torre de tijolos");
+    }
+  });
   sfx.uiClick();
   return game.radial;
 }
 function closeShopRadial() {
   game.radial = null;
-  $("radialMenu").hidden = true;
+  const menu = $("radialMenu");
+  menu.hidden = true;
+  menu.classList.remove("pileOnly");
+  document.querySelectorAll("[data-radial]").forEach(b => { b.hidden = false; });
 }
 function radialHoverAt(sx, sy) {
   if (!game.radial) return null;
-  const cx = clamp(game.radial.x, 65, W - 65);
-  const cy = clamp(game.radial.y, 65, H - 76);
+  const pile = game.radial.kind === "pile";
+  const cx = clamp(game.radial.x, pile ? 28 : 65, W - (pile ? 28 : 65));
+  const cy = clamp(game.radial.y, pile ? 28 : 65, H - (pile ? 28 : 76));
   let best = null, bd = 32;
-  for (const [key, [dx, dy]] of Object.entries(RADIAL_CENTERS)) {
+  const centers = pile ? { brick: [0, 0] } : RADIAL_CENTERS;
+  for (const [key, [dx, dy]] of Object.entries(centers)) {
     if (key === "brick" && !game.radial.brickEnabled) continue;
     const d = Math.hypot(sx - (cx + dx), sy - (cy + dy));
     if (d < bd) { bd = d; best = key; }
@@ -2780,9 +2814,15 @@ function radialHoverAt(sx, sy) {
 }
 function chooseRadial(action) {
   if (!game.radial || !action) { closeShopRadial(); return false; }
-  if (action === "brick" && !game.radial.brickEnabled) {
-    feed($("radialHint").textContent);
-    return false;
+  if (action === "brick" && !game.radial.brickEnabled) return false;
+  if (game.radial.kind === "pile") {
+    if (action !== "brick") return false;
+    const { brick, units, run } = game.radial;
+    closeShopRadial();
+    sendCommand({ t: "turret", units, brick, run });
+    game.selPub = game.selShop = game.selWeapon = null;
+    if (game.snap) renderRecruit(game.snap);
+    return true;
   }
   const { shop, units, run, weapon } = game.radial;
   closeShopRadial();
@@ -2830,18 +2870,19 @@ cv.addEventListener("mousedown", e => {
     game.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, moved: false, shift: e.shiftKey };
   } else if (e.button === 2) {
     const sel = [...game.sel];
-    if (!sel.length) { feed("Selecione unidades primeiro (botão esquerdo)."); return; }
     const run = e.ctrlKey;
+    // pilha de tijolos (gráfico ou área): só o botão do tijolo;
+    // sem seleção ele aparece desabilitado/esmaecido
+    const brick = brickAt(wx, wy);
+    if (brick !== null) {
+      openBrickRadial(brick, sel, run, p.x, p.y);
+      return;
+    }
+    if (!sel.length) { feed("Selecione unidades primeiro (botão esquerdo)."); return; }
     const enemy = units.filter(u => !u.dead && u.owner !== myId && u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null)
       .sort((a, b) => Math.hypot(a.x - wx, (a.y - wy) * 2) - Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
     if (enemy && Math.hypot(enemy.x - wx, (enemy.y - wy) * 2) < 26) {
       sendCommand({ t: "attack", units: sel, target: enemy.id, run });
-      return;
-    }
-    const brick = brickAt(wx, wy);
-    if (brick !== null) {
-      sendCommand({ t: "turret", units: sel, brick, run });
-      game.selPub = game.selShop = game.selWeapon = null;
       return;
     }
     const { pub, shop, weapon, pubAccess, shopAccess, weaponAccess } =
@@ -2958,14 +2999,17 @@ cv.addEventListener("touchstart", e => {
   const p = canvasPos(t);
   const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
   const { shop, shopAccess, weapon, weaponAccess } = pubShopAt(wx, wy);
+  const brick = brickAt(wx, wy);
   const sel = [...game.sel];
-  game.touchHold = { x: p.x, y: p.y, shop, weapon, timer: null, opened: false };
-  if (((shop !== null && shopAccess) || (weapon !== null && weaponAccess)) &&
-      sel.length) {
+  game.touchHold = { x: p.x, y: p.y, shop, weapon, brick, timer: null, opened: false };
+  if (brick !== null ||
+      (((shop !== null && shopAccess) || (weapon !== null && weaponAccess)) &&
+       sel.length)) {
     game.touchHold.timer = setTimeout(() => {
       if (!game.touchHold) return;
       game.touchHold.opened = true;
-      if (weapon !== null) openShopRadial(weapon, sel, false, p.x, p.y, true);
+      if (brick !== null) openBrickRadial(brick, sel, false, p.x, p.y);
+      else if (weapon !== null) openShopRadial(weapon, sel, false, p.x, p.y, true);
       else openShopRadial(shop, sel, false, p.x, p.y, false);
     }, 500);
   }

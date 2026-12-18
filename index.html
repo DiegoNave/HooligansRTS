@@ -369,23 +369,24 @@ document.addEventListener("error", function (e) {
           <button id="btnLeaderHandle" type="button" aria-pressed="false"
                   title="Recolher/mostrar os retratos dos líderes">▸</button>
         </div>
+        <!-- radial só com os desenhos originais, sem texto sobre o mapa;
+             aria-label/title mantêm o significado acessível -->
         <div id="radialMenu" hidden role="menu" aria-label="Comandos da loja">
           <button type="button" class="radialBtn radialBrick" data-radial="brick"
-                  role="menuitem" title="Jogar tijolo (só perto de pilha de tijolos)">
+                  role="menuitem" aria-label="Jogar tijolo"
+                  title="Jogar tijolo (só perto de pilha de tijolos)">
             <img draggable="false" data-fallback-hide src="data/hud/icon-brick.png" alt="">
-            <span>Jogar tijolo</span>
           </button>
           <button type="button" class="radialBtn radialLoot" data-radial="loot"
-                  role="menuitem" title="Assaltar: quebrar, entrar e saquear">
+                  role="menuitem" aria-label="Assaltar"
+                  title="Assaltar: quebrar, entrar e saquear">
             <img draggable="false" data-fallback-hide src="data/hud/icon-loot.png" alt="">
-            <span>Assaltar €</span>
           </button>
           <button type="button" class="radialBtn radialThrash" data-radial="thrash"
-                  role="menuitem" title="Quebrar sem assaltar">
+                  role="menuitem" aria-label="Quebrar sem assaltar"
+                  title="Quebrar sem assaltar">
             <img draggable="false" data-fallback-hide src="data/hud/icon-thrash.png" alt="">
-            <span>Quebrar</span>
           </button>
-          <p id="radialHint" role="status"></p>
         </div>
         <!-- menu do pub próprio: janela popup no centro, sobre o mapa;
              o jogo continua atrás e o HUD inferior fica visível -->
@@ -508,7 +509,7 @@ document.addEventListener("error", function (e) {
       <dt>Esquerdo</dt><dd>Seleciona unidade (clique ou arrastar retângulo). Clique num <b>pub da sua torcida</b> para abrir o menu dele em <b>janela popup no centro</b> (recrutar/SELECIONAR TODOS; ×, Fechar ou Esc volta ao jogo, sem pausar a partida); pub neutro/inimigo e loja mostram opções no infobox; <b>loja de armas 🔫 abre popup central</b> igual ao do pub para comprar a arma de cada hooligan.</dd>
       <dt>Direito</dt><dd>Mover · atacar inimigo · dominar pub (ficar na porta) · <b>clique direito numa loja abre na hora o menu radial</b> laranja: <b>jogar tijolo</b> (só perto de pilha de tijolos), <b>assaltar €</b> (no meio) e <b>quebrar sem assaltar</b> (punho); clique num botão para executar, clique fora ou Esc cancela. <b>Ctrl+direito assalta direto</b>, sem menu. No toque, segure o dedo na loja e toque no botão. Prédios, muros, grades, containers e o rio têm colisão: os bonecos dão a volta (pontes atravessam). Loja/pub com a fachada sobreposta, sem piso plano à frente, é só cenário: <b>sem acesso</b>, não saqueia nem domina.</dd>
       <dt>Armas 🔫</dt><dd>Direito numa <b>loja de armas</b> (marcador 🔫): as unidades entram e desaparecem lá dentro. <b>Esquerdo na loja abre o popup central</b> para comprar a arma de cada um (líder pistola, rat faca, raver cassetete, hooligan explosivos, biker corrente, bulch clava — 3 níveis, dano/preço do original; munição €666) e usar <b>Sair da loja</b>. A loja também pode ser <b>saqueada</b> (Ctrl+direito ou botão Assaltar no popup/radial), mas o <b>dono de camiseta vermelha defende com espingarda</b> ao primeiro dano; derrube o dono para saquear em paz. Saquear dá upgrade grátis a quem entra (dica do manual). Mover/X também faz sair.</dd>
-      <dt>Entulho 🧱</dt><dd>Direito numa pilha de tijolos/entulho = <b>torre de tijolos</b>: as unidades ficam posicionadas na área, não se movem sozinhas e arremessam tijolos nos rivais ao alcance. Direito fora da área = sair da torre e ir. X também sai da postura. (Small Brawl não tem pilhas no mapa original.)</dd>
+      <dt>Entulho 🧱</dt><dd>Direito numa pilha de tijolos/entulho (ou no chão dentro da área dela) mostra <b>só o botão do tijolo</b>; clicar nele posiciona a seleção na <b>torre de tijolos</b>: as unidades ficam na área, não se movem sozinhas e arremessam tijolos nos rivais ao alcance. Esc/clique fora cancela; sem seleção o botão aparece esmaecido. Direito fora da área = sair da torre e ir. X também sai da postura. (Small Brawl não tem pilhas no mapa original.)</dd>
       <dt>Ctrl + direito</dt><dd>Correr até o destino/alvo; numa loja, assalta automaticamente.</dd>
       <dt>Câmera</dt><dd>Bordas da tela, WASD/setas ou minimapa do HUD (esquerdo centraliza; direito manda a seleção mover para lá). Retrato do líder no canto superior esquerdo: esquerdo seleciona líder+grupo, direito centraliza nele.</dd>
       <dt>HUD</dt><dd>Barra inferior original: dinheiro e minimapa à esquerda, retratos da seleção e contexto (pub/loja/armas) no centro, mensagens/chat e FRAGS/#UNITS à direita. <b>Espaço</b> recolhe/mostra a barra.</dd>
