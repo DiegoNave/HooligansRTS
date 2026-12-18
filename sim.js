@@ -34,6 +34,15 @@
   // mesmo time perto vão proteger. Raio/tempo são palpite declarado.
   const PROTECT_RADIUS = 260;   // px iso em volta do colega atacado
   const PROTECT_REACT_S = 0.25; // s para reagir ao primeiro golpe
+  /* Canto (chant): manual confirma o botão no radial e o efeito —
+     "Get your selection chanting to raise loyalty of your group and
+     supporters" e a lealdade dos supporters só sobe com um líder
+     cantando na vizinhança direta. Animação é a ação C (primeira do
+     conjunto) de cada tipo nos dados extraídos. Taxa/raio/inicial de
+     lealdade NÃO decifrados: palpites declarados, sem deserção ainda. */
+  const CHANT_RADIUS = 260;     // px iso em volta do líder — palpite
+  const CHANT_LOYALTY_RATE = 2; // pontos/s de lealdade — palpite
+  const LOYALTY_START = 50;     // palpite
   const PUB_INCOME = 300 / 60;  // 300/min por pub possuído (manual), creditado por segundo
   const PUB_CAPTURE_S = 5;      // s parado na porta sem contestação para dominar — palpite
   const PUB_RADIUS = 78;        // px (dy×2) em volta da porta
@@ -416,7 +425,7 @@
         state: "idle", dir: 4, fr: 0, run: false, path: [], order: null,
         cool: 0, repath: 0, group: group || 0, home: [x, y],
         insideShop: null, insideWeapon: null, insideLootWeapon: null,
-        insidePub: null, beer: 0,
+        insidePub: null, beer: 0, loyalty: LOYALTY_START,
         lootT: 0, turret: null,
         throwT: 0, holdT: 0, weapon: 0, ammo: 0, // nível 0–3 + munição
       };
@@ -942,6 +951,19 @@
           !(cmd.t === "enterPub" && u.insidePub === cmd.pub))
         exitPub(st, u);
     });
+    if (cmd.t === "chant") {
+      // cantar: param onde estão e fazem a animação C; qualquer outra
+      // ordem (mover/atacar/…) substitui e cancela o canto
+      exitsForOrder();
+      units.forEach(u => {
+        u.turret = null; u.path = []; u.run = false;
+        u.order = { t: "chant" }; u.state = "chant";
+      });
+      st.events.push({ t: "chant", by: playerId,
+        units: units.map(u => u.id),
+        x: units.length ? units[0].x : 0, y: units.length ? units[0].y : 0 });
+      return { ok: true };
+    }
     if (cmd.t === "turret") {
       const brick = st.bricks[cmd.brick];
       if (!brick) return { ok: false, error: "pilha de tijolos inválida" };
@@ -1538,6 +1560,11 @@
     }
 
     const o = u.order;
+    if (o && o.t === "chant") {
+      u.state = "chant"; u.run = false; u.path = [];
+      u.fr += dt * 6; // ritmo da animação C — palpite
+      return;
+    }
     if (!o) {
       if (u.holdT > 0) { u.state = "idle"; return; }
       // reação automática: inimigo perto (ou no alcance da arma) e
@@ -1743,6 +1770,18 @@
       st.events.push({ t: "protect", x: victim.x, y: victim.y,
         by: victim.owner, kind: victim.kind, target: attacker.id });
     }
+    // lealdade: supporter perto de líder do mesmo time cantando sobe
+    // (manual); taxa/raio palpite declarado, teto 100, sem deserção
+    for (const u of st.units) {
+      if (u.kind !== "supporter" || u.dead || isInside(u)) continue;
+      const leaderChanting = st.units.some(l =>
+        l.kind === "leader" && l.owner === u.owner && !l.dead &&
+        !isInside(l) && l.order && l.order.t === "chant" &&
+        dist2(l.x, l.y, u.x, u.y) <= CHANT_RADIUS);
+      if (leaderChanting)
+        u.loyalty = Math.min(100, (u.loyalty ?? LOYALTY_START) +
+          CHANT_LOYALTY_RATE * dt);
+    }
     for (const u of st.units) stepUnit(st, u, dt);
     // projéteis: tijolo/explosivo em arco, bala rápida e reta. Alvo que
     // entra num estabelecimento ou morre deixa de ser atingido.
@@ -1859,6 +1898,7 @@
           ? -1 : u.insideLootWeapon,
         u.insidePub === null || u.insidePub === undefined ? -1 : u.insidePub,
         Math.round((u.beer || 0) * 100) / 100,
+        Math.round(u.loyalty ?? LOYALTY_START),
       ]),
       bricks: st.bricks.map(b => turretOccupant(st, b.idx)),
       projectiles: st.projectiles.map(pr => [
@@ -1898,7 +1938,7 @@
     BRICK_SHOP_DMG, BRICK_PILE_NEAR,
     WEAPONS, AMMO_COST, WEAPON_RANGE, GUN_COOL, EXP_COOL, EXP_RADIUS_PX,
     OWNER_SHOT_DMG, OWNER_COOL, WEAPON_SHOP_HP, WEAPON_SHOP_LOOT, SHOP_HP, SHOP_ARMOR, WEAPON_SHOP_ARMOR, SHOP_HIT,
-    PROTECT_RADIUS, PROTECT_REACT_S,
+    PROTECT_RADIUS, PROTECT_REACT_S, CHANT_RADIUS, CHANT_LOYALTY_RATE, LOYALTY_START,
     makeNav, createGame, applyCommand, step, snapshot, aliveHardcore, dirOf, dist2,
     validateDebugLines, rasterizeDebugLine, applyDebugLines, debugWalkRows,
     debugConnectivity, setDebugLines, DEBUG_MAX_LINES, DEBUG_MAX_POINTS,

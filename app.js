@@ -268,7 +268,7 @@ function buildShirtGrid() {
     b.onclick = () => { myShirt = s.id; buildShirtGrid(); closePicks(); syncProfile(); sfx.uiClick(); };
     grid.appendChild(b);
   });
-  $("shirtName").textContent = SHIRTS[myShirt].name +
+  $("shirtName").textContent = "Escolher camisa: " + SHIRTS[myShirt].name +
     " (mnshirt" + String(myShirt).padStart(2, "0") + ")";
   const shirtPickImg = $("shirtPickImg");
   if (shirtPickImg) { shirtPickImg.hidden = false; shirtPickImg.src = SHIRTS[myShirt].img; }
@@ -293,7 +293,7 @@ function buildEmblemGrid() {
     b.onclick = () => { myEmblem = e.id; buildEmblemGrid(); closePicks(); syncProfile(); sfx.uiClick(); };
     grid.appendChild(b);
   });
-  $("emblemName").textContent = EMBLEMS[myEmblem].name +
+  $("emblemName").textContent = "Escolher emblema: " + EMBLEMS[myEmblem].name +
     " (" + EMBLEMS[myEmblem].file + ")";
   const emblemPickImg = $("emblemPickImg");
   if (emblemPickImg) { emblemPickImg.hidden = false; emblemPickImg.src = EMBLEMS[myEmblem].img; }
@@ -1578,6 +1578,8 @@ function pushSnap(snap) {
     } else if (ev.t === "eliminated") {
       const p = game.players.find(x => x.id === ev.player);
       if (p) feed(p.team + " foi eliminado (sem hardcore vivos).");
+    else if (ev.t === "chant" && ev.by === myId)
+      feed("🎵 Cantando! Lealdade dos supporters sobe perto do líder.");
     else if (ev.t === "weaponOwner")
       feed("🔫 O dono da loja de armas saiu defendendo com espingarda!");
     } else if (ev.t === "shopBroken")
@@ -2339,13 +2341,15 @@ function viewUnits() {
     const insideLootWeapon = u[16] === undefined || u[16] < 0 ? null : u[16];
     const insidePub = u[17] === undefined || u[17] < 0 ? null : u[17];
     const beer = Math.max(0, Math.min(1, Number(u[18]) || 0));
+    const loyalty = u[19] === undefined ? SIM.LOYALTY_START
+      : Math.max(0, Math.min(100, Number(u[19]) || 0));
     const inside = insideShop !== null || insideWeapon !== null ||
       insideLootWeapon !== null || insidePub !== null;
     return { id: u[0], owner: u[1], kind: u[2],
              x: inside ? u[3] : x, y: inside ? u[4] : y,
              hp: u[5], state: u[6], dir: u[7], fr: u[8], run: !!u[9], group: u[10],
              dead: u[6] === "dead", insideShop, insideWeapon, insideLootWeapon,
-             insidePub, beer, turret, weapon, ammo };
+             insidePub, beer, loyalty, turret, weapon, ammo };
   });
 }
 function viewProjectiles() {
@@ -2368,6 +2372,9 @@ function viewProjectiles() {
 const ACTIONS = {
   idle: ["S"], walk: ["W"], fight: ["F", "P", "K", "G"], dead: ["D"],
   turret: ["F", "P", "S"],
+  // canto: ação C, a primeira animação do conjunto de cada tipo
+  // (C5 líder/hooligan/raver/biker, C3 rat/supporter, C4 bulch)
+  chant: ["C"],
 };
 function unitFrame(u) {
   const A = SPR.anims[u.kind];
@@ -3089,13 +3096,13 @@ function openShopRadial(shopIdx, unitIds, run, sx, sy, weapon) {
   game.radial = { kind: "shop", shop: shopIdx, weapon: !!weapon,
                   units: [...unitIds], run: !!run, x: sx, y: sy,
                   hover: null, brickEnabled: brickState.enabled };
-  menu.classList.remove("pileOnly");
+  menu.classList.remove("pileOnly", "chantOnly");
   menu.style.left = (clamp(sx, 65, W - 65) / W * 100) + "%";
   menu.style.top = (clamp(sy, 65, H - 76) / H * 100) + "%";
   menu.hidden = false;
   document.querySelectorAll("[data-radial]").forEach(b => {
     b.classList.remove("hover");
-    b.hidden = false;
+    b.hidden = b.dataset.radial === "chant";
     if (b.dataset.radial === "brick") {
       b.disabled = !brickState.enabled;
       b.title = brickState.reason;
@@ -3114,6 +3121,7 @@ function openBrickRadial(brickIdx, unitIds, run, sx, sy) {
   game.radial = { kind: "pile", brick: brickIdx, units: [...unitIds],
                   run: !!run, x: sx, y: sy, hover: null,
                   brickEnabled: unitIds.length > 0 };
+  menu.classList.remove("chantOnly");
   menu.classList.add("pileOnly");
   menu.style.left = (clamp(sx, 28, W - 28) / W * 100) + "%";
   menu.style.top = (clamp(sy, 28, H - 28) / H * 100) + "%";
@@ -3133,20 +3141,43 @@ function openBrickRadial(brickIdx, unitIds, run, sx, sy) {
   sfx.uiClick();
   return game.radial;
 }
+/* Canto: segurar o direito no chão (ou numa unidade selecionada)
+   abre radial mínimo só com o botão original de canto (ibtchant do
+   manual); direito simples continua mandando andar. */
+function openChantRadial(unitIds, sx, sy) {
+  const menu = $("radialMenu");
+  game.radial = { kind: "chant", units: [...unitIds],
+                  x: sx, y: sy, hover: null, brickEnabled: false };
+  menu.classList.remove("pileOnly");
+  menu.classList.add("chantOnly");
+  menu.style.left = (clamp(sx, 28, W - 28) / W * 100) + "%";
+  menu.style.top = (clamp(sy, 28, H - 28) / H * 100) + "%";
+  menu.hidden = false;
+  document.querySelectorAll("[data-radial]").forEach(b => {
+    b.classList.remove("hover");
+    b.hidden = b.dataset.radial !== "chant";
+    if (b.dataset.radial === "chant") b.disabled = !unitIds.length;
+  });
+  sfx.uiClick();
+  return game.radial;
+}
 function closeShopRadial() {
   game.radial = null;
   const menu = $("radialMenu");
   menu.hidden = true;
-  menu.classList.remove("pileOnly");
-  document.querySelectorAll("[data-radial]").forEach(b => { b.hidden = false; });
+  menu.classList.remove("pileOnly", "chantOnly");
+  document.querySelectorAll("[data-radial]").forEach(b => {
+    b.hidden = b.dataset.radial === "chant";
+  });
 }
 function radialHoverAt(sx, sy) {
   if (!game.radial) return null;
-  const pile = game.radial.kind === "pile";
+  const pile = game.radial.kind === "pile" || game.radial.kind === "chant";
   const cx = clamp(game.radial.x, pile ? 28 : 65, W - (pile ? 28 : 65));
   const cy = clamp(game.radial.y, pile ? 28 : 65, H - (pile ? 28 : 76));
   let best = null, bd = 32;
-  const centers = pile ? { brick: [0, 0] } : RADIAL_CENTERS;
+  const centers = game.radial.kind === "chant" ? { chant: [0, 0] }
+    : pile ? { brick: [0, 0] } : RADIAL_CENTERS;
   for (const [key, [dx, dy]] of Object.entries(centers)) {
     if (key === "brick" && !game.radial.brickEnabled) continue;
     const d = Math.hypot(sx - (cx + dx), sy - (cy + dy));
@@ -3160,6 +3191,13 @@ function radialHoverAt(sx, sy) {
 function chooseRadial(action) {
   if (!game.radial || !action) { closeShopRadial(); return false; }
   if (action === "brick" && !game.radial.brickEnabled) return false;
+  if (game.radial.kind === "chant") {
+    if (action !== "chant") return false;
+    const { units } = game.radial;
+    closeShopRadial();
+    sendCommand({ t: "chant", units });
+    return true;
+  }
   if (game.radial.kind === "pile") {
     if (action !== "brick") return false;
     const { brick, units, run } = game.radial;
@@ -3287,7 +3325,18 @@ cv.addEventListener("mousedown", e => {
       }
       return;
     }
-    sendCommand({ t: "move", units: sel, x: wx, y: wy, run });
+    if (run) { // Ctrl+direito: correr direto, sem radial
+      sendCommand({ t: "move", units: sel, x: wx, y: wy, run });
+      return;
+    }
+    // chão/unidade: direito simples anda; segurar abre o radial de canto
+    game.pendingRight = { ground: true, units: sel, x: wx, y: wy,
+      sx: p.x, sy: p.y, opened: false,
+      timer: setTimeout(() => {
+        if (!game.pendingRight) return;
+        game.pendingRight.opened = true;
+        openChantRadial(sel, p.x, p.y);
+      }, 350) };
   }
 });
 cv.addEventListener("mouseup", e => {
@@ -3298,9 +3347,14 @@ cv.addEventListener("mouseup", e => {
     game.pendingRight = null;
     if (pending) {
       if (pending.timer) clearTimeout(pending.timer);
-      if (!pending.opened && !game.radial)
-        sendCommand({ t: "enterWeapon", units: pending.units,
-                      shop: pending.weapon, run: false });
+      if (!pending.opened && !game.radial) {
+        if (pending.ground)
+          sendCommand({ t: "move", units: pending.units,
+                        x: pending.x, y: pending.y, run: false });
+        else
+          sendCommand({ t: "enterWeapon", units: pending.units,
+                        shop: pending.weapon, run: false });
+      }
     }
     return;
   }
@@ -3373,15 +3427,14 @@ cv.addEventListener("touchstart", e => {
   const brick = brickAt(wx, wy);
   const sel = [...game.sel];
   game.touchHold = { x: p.x, y: p.y, shop, weapon, brick, timer: null, opened: false };
-  if (brick !== null ||
-      (((shop !== null && shopAccess) || (weapon !== null && weaponAccess)) &&
-       sel.length)) {
+  if (brick !== null || sel.length) {
     game.touchHold.timer = setTimeout(() => {
       if (!game.touchHold) return;
       game.touchHold.opened = true;
       if (brick !== null) openBrickRadial(brick, sel, false, p.x, p.y);
-      else if (weapon !== null) openShopRadial(weapon, sel, false, p.x, p.y, true);
-      else openShopRadial(shop, sel, false, p.x, p.y, false);
+      else if (weapon !== null && weaponAccess) openShopRadial(weapon, sel, false, p.x, p.y, true);
+      else if (shop !== null && shopAccess) openShopRadial(shop, sel, false, p.x, p.y, false);
+      else openChantRadial(sel, p.x, p.y);
     }, 500);
   }
 }, { passive: true });

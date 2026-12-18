@@ -101,7 +101,7 @@ document.addEventListener("error", function (e) {
                         aria-haspopup="listbox" title="Clique para escolher a camisa">
                   <span class="profilePickCaption">Jogador · camisa ▾</span>
                   <img id="profileShirtPreview" alt="Camisa escolhida" data-fallback-hide>
-                  <strong id="profilePlayerPreview">Jogador</strong>
+                  <strong id="profilePlayerPreview">Diego</strong>
                 </button>
                 <button type="button" id="btnEmblemPreview" class="profilePickPreview"
                         aria-haspopup="listbox" title="Clique para escolher o emblema">
@@ -110,17 +110,17 @@ document.addEventListener("error", function (e) {
                   <strong id="profileTeamPreview">Minha torcida</strong>
                 </button>
               </div>
-              <label>Nome do jogador <input id="inName" maxlength="24" value="Jogador"></label>
+              <label>Nome do jogador <input id="inName" maxlength="24" value="Diego"></label>
               <label>Nome do time <input id="inTeam" maxlength="24" value="Minha torcida"></label>
               </div><div class="torcidaCol">
-              <p class="pickLabel">Camisa da torcida (24 originais, sem repetir na sala)</p>
+              <p class="pickLabel">Escolher camisa da torcida (24 originais, sem repetir na sala)</p>
               <div class="pickWrap">
                 <button type="button" id="shirtPick" class="pickBtn" aria-haspopup="listbox" aria-expanded="false">
                   <img id="shirtPickImg" alt="" data-fallback-hide><span id="shirtName"></span><span class="pickCaret">▾</span>
                 </button>
                 <div id="shirtGrid" class="pickList pickGrid" role="radiogroup" aria-label="Camisa da torcida" hidden></div>
               </div>
-              <p class="pickLabel">Emblema da torcida (22 originais, sem repetir na sala)</p>
+              <p class="pickLabel">Escolher emblema da torcida (22 originais, sem repetir na sala)</p>
               <div class="pickWrap">
                 <button type="button" id="emblemPick" class="pickBtn" aria-haspopup="listbox" aria-expanded="false">
                   <img id="emblemPickImg" alt="" data-fallback-hide><span id="emblemName"></span><span class="pickCaret">▾</span>
@@ -423,7 +423,7 @@ document.addEventListener("error", function (e) {
         </div>
         <!-- radial só com os desenhos originais, sem texto sobre o mapa;
              aria-label/title mantêm o significado acessível -->
-        <div id="radialMenu" hidden role="menu" aria-label="Comandos da loja">
+        <div id="radialMenu" hidden role="menu" aria-label="Comandos">
           <button type="button" class="radialBtn radialBrick" data-radial="brick"
                   role="menuitem" aria-label="Jogar tijolo"
                   title="Jogar tijolo (só perto de pilha de tijolos)">
@@ -433,6 +433,11 @@ document.addEventListener("error", function (e) {
                   role="menuitem" aria-label="Assaltar"
                   title="Assaltar: quebrar, entrar e saquear">
             <img draggable="false" data-fallback-hide src="data/hud/icon-loot.png" alt="">
+          </button>
+          <button type="button" class="radialBtn radialChant" data-radial="chant"
+                  role="menuitem" aria-label="Cantar"
+                  title="Cantar: animação de canto, sobe a lealdade dos supporters perto do líder" hidden>
+            <img draggable="false" data-fallback-hide src="data/hud/icon-chant.png" alt="">
           </button>
           <button type="button" class="radialBtn radialThrash" data-radial="thrash"
                   role="menuitem" aria-label="Quebrar sem assaltar"

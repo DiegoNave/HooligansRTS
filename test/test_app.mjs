@@ -107,7 +107,7 @@ const menuButtons = ["torcida", "historia", "briga", "opcoes", "sobre"].map(t =>
 const netModeButtons = ["lan", "internet"].map(t => {
   const b = el("button"); b.dataset.netMode = t; return b;
 });
-const radialButtons = ["brick", "loot", "thrash"].map(t => {
+const radialButtons = ["brick", "loot", "chant", "thrash"].map(t => {
   const b = el("button"); b.dataset.radial = t; return b;
 });
 const menuSections = ["torcida", "historia", "briga", "opcoes", "sobre"].map(t => {
@@ -165,7 +165,7 @@ Object.defineProperty(globalThis, "navigator", { configurable: true,
 let rafCb = null;
 globalThis.requestAnimationFrame = cb => { rafCb = cb; };
 // valores iniciais do formulário
-document.getElementById("inName").value = "Jogador Teste";
+document.getElementById("inName").value = "Diego";
 document.getElementById("inTeam").value = "Minha torcida";
 document.getElementById("cfgLeaders").value = "1";
 document.getElementById("cfgCash").value = "1000";
@@ -187,7 +187,7 @@ const code = ["data/maps.js", "data/sprites.js", "data/shirts.js",
   " get debugStore() { return debugStore; }," +
   " get menuPanel() { return menuPanel; }, get menuOptions() { return menuOptions; }," +
   " get myShirt() { return myShirt; }, setMenuPanel, profile," +
-  " updateHud, toggleHud, renderRecruit, openShopRadial, openBrickRadial, closeShopRadial," +
+  " updateHud, toggleHud, renderRecruit, openShopRadial, openBrickRadial, openChantRadial, closeShopRadial," +
   " chooseRadial, brickRadialState, renderNetMode, setNetMode, resizeCanvas, canvasPos, applyLayout," +
   " get view() { return { W, H, viewDpr }; } };";
 eval(code);
@@ -265,15 +265,15 @@ document.getElementById("btnEmblemPreview").click();
 ok(document.getElementById("emblemGrid").hidden === false &&
    document.getElementById("shirtGrid").hidden === true,
   "clicar no emblema da Torcida abre o seletor suspenso de emblemas");
-document.getElementById("inName").value = "Jogador Teste";
+document.getElementById("inName").value = "Diego";
 document.getElementById("inTeam").value = "Minha torcida";
 document.getElementById("shirtGrid").children[0].click();
 document.getElementById("emblemGrid").children[0].click();
 document.getElementById("btnProfileConfirm").click();
 const savedProfile = JSON.parse(storageData.hooligans_mp_profile_v1);
-ok(savedProfile.name === "Jogador Teste" && savedProfile.team === "Minha torcida" &&
+ok(savedProfile.name === "Diego" && savedProfile.team === "Minha torcida" &&
    savedProfile.shirt === 0 && savedProfile.emblem === 0 &&
-   app.host.players[0].name === "Jogador Teste" &&
+   app.host.players[0].name === "Diego" &&
    app.host.players[0].team === "Minha torcida",
   "Confirmar da Torcida salva o perfil e sincroniza com a sala");
 
@@ -412,7 +412,7 @@ ok(app.game.snap && app.game.snap.tick >= 190, "host simulou e gerou snapshots (
   (app.game.snap ? app.game.snap.tick : 0) + " ticks)");
 const units = app.viewUnits();
 ok(units.length >= 18, "render tem as unidades interpoladas (" + units.length + ")");
-// Regressão 18 dez 2026 (print do Jogador Teste no zip jogável, Small Brawl,
+// Regressão 18 dez 2026 (print do Diego no zip jogável, Small Brawl,
 // câmera ~29,194): prédios do centro/inferior sumiam e sobrava a pegada
 // preta do fundo. Causa: em file://, recolorir a camisa lia pixels do
 // atlas local (getImageData) e o SecurityError abortava o draw() no meio
@@ -997,7 +997,7 @@ document.getElementById("optDebugger").dispatch("change");
     "Ctrl+Shift+D abre o depurador sem clicar em botões");
   keydown({ key: "D", ctrlKey: true, shiftKey: true });
   ok(!app.game.debugOpen, "Ctrl+Shift+D fecha o depurador");
-  // botão visível do depurador no HUD (pedido do Jogador Teste: editar jogando)
+  // botão visível do depurador no HUD (pedido do Diego: editar jogando)
   ok(indexHtml.includes('id="btnDebugger"') &&
      indexHtml.includes("🛠 Depurador"),
     "HUD tem botão visível do depurador junto de Parar/SFX/Voltar");
@@ -1173,7 +1173,7 @@ document.getElementById("optDebugger").dispatch("change");
   mouse(2, shopScreenX, shopScreenY);
   ok(!!app.game.radial &&
      document.getElementById("radialMenu").hidden === false &&
-     radialButtons.length === 3 && mine.every(u => !u.order),
+     radialButtons.length === 4 && mine.every(u => !u.order),
     "clique direito abre o radial na hora, sem segurar");
   ok(!indexHtml.includes("<span>Jogar tijolo</span>") &&
      !indexHtml.includes("<span>Assaltar €</span>") &&
@@ -1348,6 +1348,29 @@ document.getElementById("optDebugger").dispatch("change");
   keydown({ key: "Escape" });
   ok(!app.game.radial && mine.every(u => !u.order),
     "Esc cancela o botão único da pilha sem ordem");
+  // canto: radial só com o botão ibtchant; clicar manda chant
+  mine.forEach(u => { u.order = null; u.turret = null; });
+  app.openChantRadial(mine.map(u => u.id), 480, 270);
+  const chantBtn = radialButtons.find(b => b.dataset.radial === "chant");
+  ok(!!app.game.radial && app.game.radial.kind === "chant" &&
+     document.getElementById("radialMenu").classList.contains("chantOnly") &&
+     chantBtn.hidden === false && chantBtn.disabled === false &&
+     radialButtons.filter(b => b.dataset.radial !== "chant")
+       .every(b => b.hidden === true),
+    "segurar direito abre radial só com o botão de canto");
+  chantBtn.click();
+  ok(!app.game.radial && mine.every(u => u.order && u.order.t === "chant"),
+    "botão de canto manda a seleção cantar");
+  ok(styleCss.includes("#mapGrid.mapList{display:grid;grid-template-columns:minmax(0,1fr)") &&
+     styleCss.includes("#mapGrid.mapList .mapCard img{width:66px;height:34px") &&
+     styleCss.includes(".players .who span{display:block;white-space:nowrap"),
+    "mapas em lista compacta e Jogadores sem corte (print do Diego)");
+  ok(styleCss.includes(".menuBtn:has(.menuBtnImgNormal[hidden]) .menuBtnLabel{opacity:1}") &&
+     styleCss.includes('body[data-layout="vertical"] .pickList{position:fixed') &&
+     indexHtml.includes("Escolher camisa da torcida") &&
+     indexHtml.includes("Escolher emblema da torcida"),
+    "vertical: sem TORCIDA duplicado, seletor de camisa/emblema suspenso");
+  mine.forEach(u => { u.order = null; });
   mouse(2, pileSx, pileSy);
   mouse(0, 30, 30);
   ok(!app.game.radial && mine.every(u => !u.order),

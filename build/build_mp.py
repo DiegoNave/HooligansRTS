@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Gera os dados da variante multiplayer a partir da cópia original em game/.
+"""Gera os dados da variante multiplayer a partir da cópia original (../game).
 
-Usa as ferramentas de engenharia reversa incluídas em tools/:
+Reaproveita as ferramentas já verificadas do engine_v3 (../engine_v3/tools):
 x13 (container PACK), xiii (registros), hgt (tabela de recursos do Logix),
 levelparse (objetos), compose (camadas/ordenação), mapbuild (tiles).
-Só lê game/ e work/hdata (sprites intermediários gerados localmente),
-e escreve em data/. Nenhum dado gerado faz parte do repositório.
+Não altera nada do engine_v3: só lê game/ e engine_v3/work/hdata (sprites),
+e escreve em engine_mp/data/.
 
 Saídas:
   data/maps.js       metadados dos 7 mapas MP (walk KM, spawns, props, pubs, lojas, pilhas de tijolos)
@@ -23,15 +23,16 @@ Saídas:
   data/recolor_check.png  conferência visual da recolorização (mesma máscara do JS)
   data/manifest.json contagens e exclusões (objetos jogáveis fora do mapa)
 
-Uso: python3 build/build_mp.py   (GAME=game por omissão)
+Uso: python3 build/build_mp.py   (GAME=../game por omissão)
 """
 import base64, collections, concurrent.futures, glob, hashlib, io, json, os, re, struct, subprocess, sys, tempfile, time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GAME = os.environ.get('GAME', os.path.join(ROOT, 'game'))
-HDATA = os.environ.get('HDATA', os.path.join(ROOT, 'work', 'hdata'))
+GAME = os.environ.get('GAME', os.path.join(ROOT, '..', 'game'))
+V3 = os.path.join(ROOT, '..', 'engine_v3')
+HDATA = os.environ.get('HDATA', os.path.join(V3, 'work', 'hdata'))
 OUT = os.path.join(ROOT, 'data')
-sys.path.insert(0, os.path.join(ROOT, 'tools'))
+sys.path.insert(0, os.path.join(V3, 'tools'))
 
 import x13
 import hgt as hgtmod
@@ -43,7 +44,7 @@ from xiii import records
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageOps
 
 WALKABLE_B2 = {0, 1, 2, 64}   # HLKnowledgeMap byte2 andável (decodificado na v1.3/v3)
-# Colisão: só o terreno b2 deixava 92–99% do
+# Colisão (18 dez 2026, pedido do Diego): só o terreno b2 deixava 92–99% do
 # mapa andável e os bonecos atravessavam prédios/muros/rio. A máscara de
 # navegação usa os três campos decifrados do HLKnowledgeMap (reverse/LOGIX.md
 # §2): terreno andável (b2) E dentro de um setor de navegação (b3 != 255)
@@ -53,11 +54,12 @@ WALKABLE_B2 = {0, 1, 2, 64}   # HLKnowledgeMap byte2 andável (decodificado na v
 # carros e árvores, mantendo ruas/calçadas/pontes/praças abertas.
 ACCESS_MIN_SEG = 32  # px de fachada livre com piso plano à frente (ver access_metrics)
 UNIT_CODES = {'leader': 'U010', 'rat': 'U001', 'raver': 'U002', 'hool': 'U012',
-              'biker': 'U007', 'bulch': 'U009', 'supporter': 'U000', 'police': 'U005', 'owner': 'U000'}  # dono: corpo innocent/supporter
+              'biker': 'U007', 'bulch': 'U009', 'supporter': 'U000', 'police': 'U005',
+              'owner': 'U000'}  # dono da loja de armas: corpo innocent/supporter original
 UNIT_ACTIONS = 'SWRFPKDHUC'   # parado, andar, correr, lutar, soco, chute, morrer, levar, usar, cantar
 FAMILIES = ['Vermelho', 'Azul', 'Verde', 'Laranja', 'Amarelo', 'Roxo']
 
-# SFX pontuais apenas, sem música de fundo: ficam fora
+# SFX pontuais apenas. Diego pediu efeitos sem música de fundo: ficam fora
 # loops de ambiente/luta/estádio, crowd contínuo e trilhas de vitória/derrota.
 MUSIC_EXCLUDED = {
     'audioloop', 'fightloop', 'stadium1', 'stadium3', 'mnvictory', 'mndefeat',
@@ -72,7 +74,7 @@ EFFECT_SUFFIXES = ('p', 'k', 'h', 'f', 'x')  # sem 'c' (canto longo; MP não tem
 def select_sfx():
     """Seleciona wavs originais de Hooligans.x13 + resource.x13.
 
-    Seleção de vozes/efeitos (vozes hsNN, efeitos uNNN,
+    Mesma base do engine_v3/build/build_sounds.py (vozes hsNN, efeitos uNNN,
     alarm/bell/brick/click/glass/sp*/polkick), mas sem MUSIC_EXCLUDED e sem
     crowd01..10 (ambiente longo). Devolve {id: bytes_wav}.
     """
@@ -293,7 +295,7 @@ def classify(o):
     return 'prop'
 
 
-# Acesso de loja/pub: furtável/dominável só
+# Acesso de loja/pub (pedido do Diego, 18 dez 2026): furtável/dominável só
 # com a face para um piso plano; gráfico sobreposto na fachada = sem acesso.
 # Critério derivado dos dados (auditoria visual dos 7 mapas): a fachada
 # baixa (faixa de 30 px acima da aresta inferior diagonal conforme dir
@@ -418,7 +420,7 @@ def access_metrics(obj, base, walk, gw, gh, all_objs):
 
 
 def build_menu(pack):
-    """Menu no layout original.
+    """Menu no layout original (pedido do Diego, 18 dez 2026).
 
     Recria — sem usar os prints dele como asset — fundo vermelho com mapa,
     título, botões-pílula e painel-escudo a partir dos arquivos de menu da
@@ -625,14 +627,14 @@ def build_menu(pack):
         labels=['Torcida', 'História', 'Briga MP', 'Opções', 'Sobre'])
 
 def build_hud(pack):
-    """HUD dentro do jogo.
+    """HUD dentro do jogo (pedido do Diego, 18 dez 2026).
 
     Retratos por tipo dos arquivos originais ifupNN.bmp (enum de tipo do
     Logix: rat 01, raver 02, supporter 03, police 05, biker 07, bulch 09,
     leader 10, hooligan 12) e ícones circulares do menu radial
     brck/loot/att (+ variantes lght) com magenta = transparente.
     As molduras metálicas/faixas laranja/contadores do HUD são CSS
-    inspirado no layout original; nenhum print vira asset.
+    inspirado nos prints; nenhum print do Diego vira asset.
     """
     out = os.path.join(OUT, 'hud')
     os.makedirs(out, exist_ok=True)
@@ -697,6 +699,17 @@ def build_hud(pack):
                     px[x, y] = (0, 0, 0, 0)
         drunk[str(n)] = save(im, f'drunk-{n}.png')
     files['drunk'] = drunk
+    # ícone original de canto (ibtchant.gif do manual do jogo, 29x29):
+    # botão Chant do radial; não existe bmp equivalente no Hooligans.x13
+    chant_src = os.path.join(GAME, 'Manual', 'Images', 'ibtchant.gif')
+    chant = Image.open(chant_src).convert('RGBA')
+    px = chant.load()
+    for y in range(chant.height):
+        for x in range(chant.width):
+            r, g, bl, _a = px[x, y]
+            if r > 200 and g < 80 and bl > 200:
+                px[x, y] = (0, 0, 0, 0)
+    files['chant'] = save(chant, 'icon-chant.png')
     files['check'] = save(check, 'hud-check.png')
     log(f"hud: {len(portraits)} retratos ifup*, {len(icons)} ícones "
         f"brck/loot/att e {len(drunk)} emoticons drunkicn em data/hud/")
@@ -704,14 +717,14 @@ def build_hud(pack):
         list(portraits.values()) + list(icons.values()) +
         [f'drunkicn{int(n):04d}.bmp' for n in drunk])),
         portraits=sorted(portraits), icons=sorted(icons),
-        drunk=sorted(drunk, key=int))
+        drunk=sorted(drunk, key=int), chant='ibtchant.gif')
 
 
 def main():
     t0 = time.time()
     os.makedirs(os.path.join(OUT, 'maps'), exist_ok=True)
     if not os.path.exists(os.path.join(HDATA, 'sprites', 'sprites.json')):
-        log('sprites intermediários não encontrados; a extrair de resource.x13 (pode demorar)…')
+        log('sprites do v3 não encontrados; a extrair de resource.x13 (pode demorar)…')
         import hooligans_extract as hx
         hx.export_bmp_wav = lambda files, out, tag: None
         os.makedirs(HDATA, exist_ok=True)
@@ -1101,7 +1114,7 @@ def main():
     log('recolor_check.png gerado (linha 1 = original; depois camisas '
         + ', '.join(str(s) for s in shirt_ids) + ')')
 
-    manifest = dict(generated_from='game/ (cópia original do usuário)',
+    manifest = dict(generated_from='../game (cópia original do Diego)',
                     maps=manifest_maps,
                     atlas_frames=len(frames), atlas_size=sheet_size,
                     shirts=24, emblems=22, menu=menu, hud=hud,

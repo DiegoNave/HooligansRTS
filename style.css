@@ -727,3 +727,60 @@ body[data-layout="vertical"] #btnStart{min-height:52px}
 .beerRound input[type="range"]{width:180px;accent-color:#f2961e}
 .beerHint{margin:4px 0}
 body[data-layout="vertical"] .beerRound input[type="range"]{width:150px}
+
+/* correção do print de Diego (18 dez 2026): a regra antiga #mapGrid
+   (grade de cartões) vencia .mapList por especificidade e a caixa
+   suspensa abria cartões grandes cortados. Lista de linhas compactas:
+   miniatura ao lado do nome, 7 mapas inteiros dentro do painel. */
+#mapGrid.mapList{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;
+  max-height:100%}
+#mapGrid.mapList .mapCard{display:flex;align-items:center;gap:9px;width:100%;
+  min-height:40px;padding:3px 9px 3px 3px;text-align:left;background:#fff}
+#mapGrid.mapList .mapCard img{width:66px;height:34px;object-fit:cover;flex:none}
+#mapGrid.mapList .mapCard .meta{padding:0;font-size:11.5px;line-height:1.25;
+  min-width:0;overflow:hidden}
+#mapGrid.mapList .mapCard .meta b{display:block;font-size:13px;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+body[data-layout="vertical"] #mapGrid.mapList .mapCard{min-height:46px}
+body[data-layout="vertical"] #mapGrid.mapList .mapCard .meta{font-size:15px}
+/* coluna Jogadores na sala sem corte à direita: conteúdo encolhe,
+   badge e botão × sempre inteiros */
+.brigaGrid{grid-template-columns:minmax(0,.94fr) minmax(0,1.06fr)}
+.players li{min-width:0;gap:7px}
+.players .who{min-width:0}
+.players .who span{display:block;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis}
+.players .tag{flex:none;padding:1px 6px}
+.players li button{flex:none}
+.players img{width:27px;height:27px;flex:none}
+.players img.emblem{width:29px;height:29px}
+/* radial de canto: só o botão original ibtchant, mesmo tamanho */
+#radialMenu.chantOnly{width:43px;height:43px;margin:-22px 0 0 -22px}
+#radialMenu.chantOnly .radialChant{left:0;top:0}
+#radialMenu.chantOnly .radialBrick,#radialMenu.chantOnly .radialLoot,
+#radialMenu.chantOnly .radialThrash{display:none}
+.radialChant{left:38px;top:38px}
+
+/* prints verticais de Diego (18 dez 2026): botão-pílula já traz o
+   texto desenhado no sprite — o rótulo em texto duplicava ao lado
+   (TORCIDA TORCIDA). Rótulo só aparece se a imagem falhar. */
+.menuBtn{padding:0 10px}
+.menuBtnLabel{position:absolute;inset:0;display:flex;align-items:center;
+  justify-content:center;opacity:0}
+.menuBtn:has(.menuBtnImgNormal[hidden]) .menuBtnLabel{opacity:1}
+body[data-layout="vertical"] .menuBtn{padding:0 6px}
+/* seletores de camisa/emblema: miniaturas pequenas, lista inteira
+   na tela; no vertical vira folha suspensa no rodapé, sem corte */
+.pickGrid img{height:52px;object-fit:contain}
+.pickList{max-height:min(62dvh,520px)}
+body[data-layout="vertical"] .pickList{position:fixed;left:8px;right:8px;
+  bottom:8px;top:auto;z-index:70;max-height:56dvh;padding:8px}
+body[data-layout="vertical"] .pickGrid{grid-template-columns:repeat(6,1fr);gap:5px}
+body[data-layout="vertical"] .pickGrid img{height:42px}
+body[data-layout="vertical"] #mapGrid.mapList{position:fixed}
+body[data-layout="vertical"] .idPreviewCompact .profilePickPreview{padding:4px}
+body[data-layout="vertical"] .idPreviewCompact img{width:min(48px,58%)}
+body[data-layout="vertical"] .idPreviewCompact #profileEmblemPreview{width:40px;height:40px}
+body[data-layout="vertical"] .torcidaGrid{gap:2px}
+body[data-layout="vertical"] .panelScroll label{margin:3px 0}
+body[data-layout="vertical"] .pickLabel{margin:6px 0 3px}

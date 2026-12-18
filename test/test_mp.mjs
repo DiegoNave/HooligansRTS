@@ -1706,6 +1706,42 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   }
 }
 
+/* ---------- canto (chant): animação C + lealdade ---------- */
+{
+  const mp1 = MAPS.find(m => m.id === "mp1");
+  const g = SIM.createGame(mp1, { leaders: 1, cash: 0, police: false }, [
+    { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
+    { id: "p2", name: "B", team: "B", shirt: 8, emblem: 1 }]);
+  const mine = g.units.filter(u => u.owner === "p1");
+  const leader = mine.find(u => u.kind === "leader");
+  const sup = g.addUnit("p1", "supporter", leader.x + 30, leader.y + 10, 0);
+  const far = g.addUnit("p1", "supporter", leader.x + 900, leader.y + 400, 0);
+  g.units.filter(u => u.owner === "p2").forEach(u => { u.x += 900; u.y += 400; });
+  ok(["leader","rat","raver","hool","biker","bulch","supporter"]
+       .every(k => Object.keys(SPR.anims[k]).some(a => a[0] === "C")),
+     "animação de canto C existe para todos os tipos jogáveis");
+  const pos = mine.map(u => [u.x, u.y]);
+  let r = SIM.applyCommand(g, "p1", { t: "chant", units: mine.map(u => u.id) });
+  ok(r.ok && mine.every(u => u.order && u.order.t === "chant"),
+     "comando chant aceite para a seleção");
+  step(g, 2);
+  ok(mine.every((u, i) => u.state === "chant" && u.x === pos[i][0] && u.y === pos[i][1]),
+     "cantando parado no lugar, estado chant (animação C)");
+  ok(sup.loyalty > SIM.LOYALTY_START && far.loyalty === SIM.LOYALTY_START,
+     "lealdade do supporter sobe perto do líder cantando, longe não");
+  const snap = SIM.snapshot(g);
+  ok(snap.units.find(x => x[0] === sup.id)[19] > SIM.LOYALTY_START,
+     "snapshot expõe lealdade para clientes");
+  r = SIM.applyCommand(g, "p1", { t: "move", units: [leader.id],
+    x: leader.x + 200, y: leader.y });
+  step(g, 0.5);
+  ok(leader.order && leader.order.t === "move" && leader.state !== "chant",
+     "mover cancela o canto");
+  const rival = g.units.find(u => u.owner === "p2");
+  r = SIM.applyCommand(g, "p1", { t: "attack", units: [mine[1].id], target: rival.id });
+  ok(r.ok && mine[1].order.t === "attack", "atacar cancela o canto");
+}
+
 /* ---------- recolorização ---------- */
 {
   // quadro sintético 12x30: pele no topo, camisa cinzenta no torso, calça azul embaixo

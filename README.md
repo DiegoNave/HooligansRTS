@@ -65,7 +65,9 @@ O que já funciona:
   clique com o botão direito na loja (jogar tijolo, assaltar, quebrar
   sem assaltar) e Ctrl+direito assaltando direto, com o menu de
   contexto do navegador suprimido em toda a área do jogo; torre de
-  tijolos (direito na pilha mostra só o botão do tijolo). Na loja de
+  tijolos (direito na pilha mostra só o botão do tijolo); canto
+  (segurar direito no chão abre o botão original ibtchant, animação C
+  de cada tipo, lealdade de supporter sobe perto do líder cantando). Na loja de
   armas intacta, direito simples entra para comprar e segurar o botão
   direito abre o radial de assaltar; ela tem vida de prédio (Hp
   original 1.0, armour 0.9 → ~100 golpes, barra de vida ao ser
@@ -97,7 +99,7 @@ O que ainda falta (não é “jogo pronto”):
 - Modos Strategic Battle, Hold The Cup e Drink It! (hoje só Last Man
   Standing).
 - Modo História jogável e as fases single-player.
-- Consciência, stamina e lealdade; cerveja, dope, canto e especiais
+- Consciência e stamina; dope e especiais (canto e lealdade básicos já entraram, taxa palpite)
   completos; break-in do rat; donos/defesa e caixa dinâmico dos prédios;
   inocentes; veículos, prisão e riot squad.
 - Reconexão, migração de anfitrião e relay TURN.

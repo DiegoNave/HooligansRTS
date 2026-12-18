@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verifica os dados gerados contra a cópia original em game/:
+"""Verifica os dados gerados contra a cópia original (../game):
 7 mapas, dimensões, slots/spawns, máscara KM, pubs/lojas, pilhas de tijolos, camisas, emblemas,
 SFX pontuais sem música/loops, atlas, assets do menu (5 funções)
 e assets do HUD/radial (retratos ifup* e ícones de comando).
@@ -7,8 +7,9 @@ Uso: python3 build/verify_mp.py  (exit != 0 se algo falhar)"""
 import base64, glob, io, json, os, re, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-GAME = os.environ.get('GAME', os.path.join(ROOT, 'game'))
-sys.path.insert(0, os.path.join(ROOT, 'tools'))
+GAME = os.environ.get('GAME', os.path.join(ROOT, '..', 'game'))
+V3 = os.path.join(ROOT, '..', 'engine_v3')
+sys.path.insert(0, os.path.join(V3, 'tools'))
 sys.path.insert(0, os.path.join(ROOT, 'build'))
 import x13
 import hgt as hgtmod
@@ -284,9 +285,9 @@ hud_files = []
 collect_menu_files(hud.get('files', {}))
 # collect_menu_files acumula em menu_files; separa os de HUD pelo caminho
 hud_files = [rel for rel in menu_files if rel.startswith('data/hud/')]
-check(len(hud_files) == 25 and
+check(len(hud_files) == 26 and
       all(os.path.getsize(os.path.join(ROOT, rel)) > 60 for rel in hud_files),
-      f'25 assets de HUD gerados em data/hud/ ({len(hud_files)} no manifest)')
+      f'26 assets de HUD gerados em data/hud/ ({len(hud_files)} no manifest)')
 check(all(os.path.exists(os.path.join(ROOT, 'data/hud', f'drunk-{n}.png'))
           for n in range(2, 11)) and
       hud.get('drunk') == [str(n) for n in range(2, 11)],
@@ -301,9 +302,9 @@ check(all(Image.open(os.path.join(ROOT, 'data/hud', f'portrait-{kind}.png')).siz
 app_js = open(os.path.join(ROOT, 'app.js')).read()
 net_js = open(os.path.join(ROOT, 'net.js')).read()
 check(re.findall(r'data-radial="([^"]+)"', index_html) ==
-      ['brick', 'loot', 'thrash'] and
+      ['brick', 'loot', 'chant', 'thrash'] and
       all(f'data/hud/icon-{name}.png' in index_html
-          for name in ('brick', 'loot', 'thrash')) and
+          for name in ('brick', 'loot', 'chant', 'thrash')) and
       'data/hud/portrait-' in app_js and
       '<span>Jogar tijolo</span>' not in index_html and
       '<span>Assaltar €</span>' not in index_html and
@@ -312,7 +313,7 @@ check(re.findall(r'data-radial="([^"]+)"', index_html) ==
       '.radialBtn span' not in style_css and
       '#radialHint' not in style_css and
       all(f'aria-label="{label}"' in index_html for label in
-          ('Jogar tijolo', 'Assaltar', 'Quebrar sem assaltar')),
+          ('Jogar tijolo', 'Assaltar', 'Cantar', 'Quebrar sem assaltar')),
       'radial só com desenhos (sem textos visíveis) e retratos no HUD')
 check('function openBrickRadial' in app_js
       and '#radialMenu.pileOnly{width:43px;height:43px' in style_css
@@ -417,3 +418,20 @@ print('  objetos jogáveis fora do mapa excluídos:', excluded or 'nenhum')
 
 print(f"\n{len(fails)} falhas" if fails else "\nTudo confere.")
 sys.exit(1 if fails else 0)
+
+check('#mapGrid.mapList{display:grid;grid-template-columns:minmax(0,1fr)' in style_css
+      and '#mapGrid.mapList .mapCard img{width:66px;height:34px' in style_css
+      and '.players .who span{display:block;white-space:nowrap' in style_css
+      and '.brigaGrid{grid-template-columns:minmax(0,.94fr) minmax(0,1.06fr)}' in style_css,
+      'caixa de mapas em lista compacta de linhas e Jogadores sem corte')
+sim_js = open(os.path.join(ROOT, 'sim.js')).read()
+check('cmd.t === "chant"' in sim_js and 'chant: ["C"]' in app_js
+      and 'function openChantRadial' in app_js
+      and os.path.exists(os.path.join(ROOT, 'data/hud/icon-chant.png'))
+      and Image.open(os.path.join(ROOT, 'data/hud/icon-chant.png')).size == (29, 29),
+      'canto: radial ibtchant original, animação C e comando na simulação')
+
+check('.menuBtn:has(.menuBtnImgNormal[hidden]) .menuBtnLabel{opacity:1}' in style_css
+      and 'body[data-layout="vertical"] .pickList{position:fixed' in style_css
+      and 'Escolher camisa' in index_html and 'Escolher emblema' in index_html,
+      'vertical sem texto duplicado e seletores suspensos cabendo na tela')
