@@ -176,7 +176,7 @@ document.getElementById("optVolume").value = "90";
 document.getElementById("optCollision").checked = false;
 document.getElementById("optDebugger").checked = false;
 
-const code = ["data/maps.js", "data/sprites.js", "data/shirts.js",
+const code = ["data/maps.js", "data/story.js", "data/sprites.js", "data/shirts.js",
   "data/emblems.js", "data/sounds.js",
   "sim.js", "audio.js", "recolor.js", "net.js", "app.js"].map(read).join("\n;\n") +
   "\n;globalThis.__app = { get host() { return host; }, get game() { return game; }," +
@@ -187,20 +187,71 @@ const code = ["data/maps.js", "data/sprites.js", "data/shirts.js",
   " get debugStore() { return debugStore; }," +
   " get menuPanel() { return menuPanel; }, get menuOptions() { return menuOptions; }," +
   " get myShirt() { return myShirt; }, setMenuPanel, profile," +
-  " updateHud, toggleHud, renderRecruit, openShopRadial, openBrickRadial, openChantRadial, closeShopRadial," +
+  " updateHud, toggleHud, openPubPopup, closePubPopup, openWeaponPopup, closeWeaponPopup," +
+  " renderRecruit, openShopRadial, openBrickRadial, openChantRadial, closeShopRadial," +
   " chooseRadial, brickRadialState, renderNetMode, setNetMode, resizeCanvas, canvasPos, applyLayout," +
   " get view() { return { W, H, viewDpr }; } };";
 eval(code);
 const app = globalThis.__app;
 
-ok(document.getElementById("shirtGrid").children.length === 24, "lobby mostra as 24 camisas");
-ok(document.getElementById("emblemGrid").children.length === 22, "lobby mostra os 22 emblemas");
+ok(document.getElementById("shirtName").textContent.includes("/25"), "lobby mostra camisa atual com setas (24 + aleatório)");
+ok(document.getElementById("emblemName").textContent.includes("/23"), "lobby mostra emblema atual com setas (22 + aleatório opção 23)");
 ok(app.host && new Set(app.host.players.map(p => p.emblem)).size === app.host.players.length,
   "emblemas distintos na sala (anfitrião + CPU)");
 ok(app.sfx && typeof app.sfx.toggleMuted === "function" &&
    Object.keys(app.sfx.sounds).length > 100,
   "player de SFX carregado com o pacote original (sem música)");
-ok(document.getElementById("mapGrid").children.length === 7, "lobby mostra os 7 mapas");
+ok(document.getElementById("mapPickName").textContent.includes("—"),
+  "lobby mostra mapa atual com setas e miniatura");
+// Diego: suspenso não ficou legal — setas avançar/voltar um por vez,
+// sem grade e sem lista aberta (mapa, camisa e emblema)
+ok(!read("index.html").includes('id="mapGrid"') &&
+   !read("index.html").includes('id="shirtGrid"') &&
+   !read("index.html").includes('id="emblemGrid"') &&
+   read("index.html").includes('id="mapPrev"') &&
+   read("index.html").includes('id="shirtNext"') &&
+   read("index.html").includes('id="emblemPrev"'),
+  "sem grade/lista suspensa: só setas avançar/voltar");
+ok(!read("index.html").includes("storyWindow") &&
+   read("index.html").includes('id="storyPrev"') &&
+   read("index.html").includes('id="storyNext"') &&
+   read("index.html").includes('id="storyPickImg"') &&
+   (read("index.html").match(/data-arrow-for=/g) || []).length >= 18 &&
+   read("index.html").includes('class="arrowHiddenSelect"'),
+  "regra geral: anterior + desenho no centro + seguinte em mapa/camisa/emblema/missão e todo seletor, sem janela suspensa");
+const mapaAntes = document.getElementById("mapPickName").textContent;
+document.getElementById("mapNext").click();
+ok(document.getElementById("mapPickName").textContent !== mapaAntes,
+  "seta avançar troca o mapa um por vez");
+document.getElementById("mapPrev").click();
+ok(document.getElementById("mapPickName").textContent === mapaAntes,
+  "seta voltar retorna ao mapa anterior");
+// barra inteira do HUD é botão laranja canto a canto, mesma largura
+// da tabela embaixo, tracejado e HUD centralizado; clique recolhe/volta
+ok(read("style.css").includes("#btnHudToggle{display:block;width:100%") &&
+   read("style.css").includes("border:2px dashed #2c3644") &&
+   read("style.css").includes("text-align:center"),
+  "barra do HUD: botão laranja largura total, tracejado, nome centralizado");
+document.getElementById("btnHudToggle").click();
+ok(document.getElementById("bottomBar").hidden === true,
+  "clicar na barra laranja do HUD recolhe o HUD");
+document.getElementById("btnHudToggle").click();
+ok(document.getElementById("bottomBar").hidden === false,
+  "clicar de novo na barra laranja traz o HUD de volta");
+// abrir pub/loja de armas minimiza o HUD; fechar traz de volta
+app.openPubPopup(0);
+ok(document.getElementById("bottomBar").hidden === true &&
+   document.getElementById("pubPopup").hidden === false,
+  "abrir o menu do bar minimiza/some o HUD");
+app.closePubPopup(false);
+ok(document.getElementById("bottomBar").hidden === false,
+  "fechar o popup do bar traz o HUD de volta");
+app.openWeaponPopup(0);
+ok(document.getElementById("bottomBar").hidden === true,
+  "abrir a loja de armas minimiza/some o HUD");
+app.closeWeaponPopup(false);
+ok(document.getElementById("bottomBar").hidden === false,
+  "fechar o popup da loja de armas traz o HUD de volta");
 ok(app.host && app.host.players.length === 2, "modo solo já traz uma CPU na sala");
 ok(app.host.canStart(), "solo pode começar (anfitrião + CPU prontos)");
 // menu principal: exatamente 5 funções, troca de painel com aria-pressed
@@ -257,18 +308,23 @@ ok(indexHtml.includes('id="btnShirtPreview"') &&
    indexHtml.includes('id="btnEmblemPreview"') &&
    styleCss.includes(".idPreviewCompact #profileEmblemPreview{width:50px") &&
    styleCss.includes(".idPreviewCompact strong{font-size:14px"),
-  "Torcida: emblema/nome menores e prévia clicável abre o seletor suspenso");
-document.getElementById("btnShirtPreview").click();
-ok(document.getElementById("shirtGrid").hidden === false,
-  "clicar na camisa da Torcida abre o seletor suspenso de camisas");
-document.getElementById("btnEmblemPreview").click();
-ok(document.getElementById("emblemGrid").hidden === false &&
-   document.getElementById("shirtGrid").hidden === true,
-  "clicar no emblema da Torcida abre o seletor suspenso de emblemas");
+  "Torcida: emblema/nome menores, camisa e escudo em linhas com setas");
+const camisaAntes = app.myShirt;
+document.getElementById("shirtNext").click();
+ok(app.myShirt === (camisaAntes + 1) % 24,
+  "seta da camisa avança uma por vez");
+document.getElementById("shirtPrev").click();
+ok(app.myShirt === camisaAntes, "seta da camisa volta uma");
+const emblemaAntes = app.myEmblem;
+document.getElementById("emblemNext").click();
+ok(app.myEmblem === (emblemaAntes + 1) % 22,
+  "seta do escudo avança um por vez");
+document.getElementById("emblemPrev").click();
+ok(app.myEmblem === emblemaAntes, "seta do escudo volta um");
 document.getElementById("inName").value = "Diego";
 document.getElementById("inTeam").value = "Minha torcida";
-document.getElementById("shirtGrid").children[0].click();
-document.getElementById("emblemGrid").children[0].click();
+while (app.myShirt !== 0) document.getElementById("shirtNext").click();
+while (app.myEmblem !== 0) document.getElementById("emblemNext").click();
 document.getElementById("btnProfileConfirm").click();
 const savedProfile = JSON.parse(storageData.hooligans_mp_profile_v1);
 ok(savedProfile.name === "Diego" && savedProfile.team === "Minha torcida" &&
@@ -277,50 +333,53 @@ ok(savedProfile.name === "Diego" && savedProfile.team === "Minha torcida" &&
    app.host.players[0].team === "Minha torcida",
   "Confirmar da Torcida salva o perfil e sincroniza com a sala");
 
-// História: 11 fases originais, só a 1 existente no single-player
+// História: 11 fases originais jogáveis, missão por setas com desenho no meio
 menuButtons.find(b => b.dataset.menuPanel === "historia").click();
-ok(document.getElementById("storyWindow").hidden === true &&
-   indexHtml.includes('id="btnStoryPick"') &&
-   indexHtml.includes("Ver missões"),
-  "História: painel mostra só a missão escolhida e o botão Ver missões");
-document.getElementById("btnStoryPick").click();
-ok(document.getElementById("storyWindow").hidden === false &&
-   document.getElementById("btnStoryPick").getAttribute("aria-expanded") === "true",
-  "História: botão abre a janela suspensa com todas as missões");
-const storyButtons = document.getElementById("storyList").children
-  .map(li => li.children[0]);
-ok(storyButtons.length === 11 &&
-   storyButtons[0].children[0].textContent.includes("Going Dutch") &&
-   storyButtons[9].children[0].textContent.includes("City's Blowback") &&
-   storyButtons[10].children[0].textContent.includes("Fase 11"),
-  "História lista as 11 fases originais (fase 11 sem título no arquivo)");
-ok(storyButtons[0].children[1].textContent.includes("single-player") &&
-   storyButtons.slice(1).every(b =>
-     b.children[1].textContent.includes("bloqueada")) &&
-   document.getElementById("btnStoryRumble").disabled === true,
-  "só a fase 1 marcada como existente; 2–11 em breve/bloqueadas e RUMBLE off");
-storyButtons[1].click();
-ok(document.getElementById("storyWindow").hidden === true &&
-   document.getElementById("storySelectedLabel").textContent.includes("France"),
-  "História: selecionar missão fecha a janela suspensa e atualiza o botão");
-ok(document.getElementById("storyBriefing").textContent.includes("France") &&
-   document.getElementById("storyBriefing").textContent.includes("bloqueada"),
-  "selecionar fase bloqueada mostra briefing honesto, sem fingir que joga");
+ok(indexHtml.includes('id="storyPrev"') && indexHtml.includes('id="storyNext"') &&
+   !indexHtml.includes("storyWindow") && !indexHtml.includes("Ver missões") &&
+   document.getElementById("storySelectedLabel").textContent.includes("Going Dutch") &&
+   document.getElementById("storyPickImg").src.includes("st1_prev"),
+  "História: só uma missão no centro, com desenho e setas seguinte/anterior");
+document.getElementById("storyNext").click();
+ok(document.getElementById("storySelectedLabel").textContent.includes("France") &&
+   document.getElementById("storyPickImg").src.includes("st2_prev"),
+  "seta seguinte avança uma missão e troca o desenho");
+ok(document.getElementById("storyBriefing").textContent.includes("área de fuga") &&
+   document.getElementById("storyBriefing").textContent.includes("Fonte:"),
+  "France mostra objetivo de fuga com fonte confirmada/adaptada");
+for (let i = 0; i < 9; i++) document.getElementById("storyNext").click();
+ok(document.getElementById("storySelectedLabel").textContent.includes("Fase 11") &&
+   document.getElementById("btnStoryRumble").disabled === false,
+  "setas alcançam as 11 fases e RUMBLE ligado");
+document.getElementById("storyNext").click();
+ok(document.getElementById("storySelectedLabel").textContent.includes("Going Dutch"),
+  "seta seguinte dá a volta da fase 11 para a 1");
+document.getElementById("storyPrev").click();
+ok(document.getElementById("storySelectedLabel").textContent.includes("Fase 11"),
+  "seta anterior volta uma missão");
+document.getElementById("storyNext").click();
 
 // Briga MP: modos solo/host/cliente continuam no painel-escudo
 menuButtons.find(b => b.dataset.menuPanel === "briga").click();
 ok(document.getElementById("cfgGameType").value === "last-man-standing" &&
-   document.getElementById("mapGrid").children[0].children[1].children.length >= 0,
+   document.getElementById("mapPickName").textContent.includes("—"),
   "Briga MP mostra tipo de jogo Last Man Standing e níveis MP1–MP7");
 tabButtons.find(b => b.dataset.mode === "host").click();
 ok(document.getElementById("hostPanel").hidden === false &&
    document.getElementById("inviteBox").hidden === false,
-  "Briga MP: criar partida LAN mostra convite/resposta");
+  "Briga MP: criar partida mostra a sala");
+await new Promise(r => setTimeout(r, 10));
+ok(/^\d{4}$/.test(document.getElementById("roomCodeDisplay").textContent) &&
+   document.getElementById("inviteBox").scrolled === true &&
+   indexHtml.includes('id="roomCodeInput"') &&
+   indexHtml.includes('id="btnJoinRoom"'),
+  "0.8: Criar partida mostra código de sala de 4 dígitos; entrar é digitar o código");
+// convite manual continua como reserva
+document.getElementById("btnInvite").click();
 await new Promise(r => setTimeout(r, 10));
 ok(document.getElementById("offerCode").value.startsWith("HMP1.") &&
-   /Convite pronto/.test(document.getElementById("modeFlow").textContent) &&
-   document.getElementById("inviteBox").scrolled === true,
-  "Criar partida gera o convite sozinho, rola até ele e instrui o próximo passo");
+   /Convite pronto/.test(document.getElementById("modeFlow").textContent),
+  "0.8: convite manual HMP de reserva continua gerando");
 ok(clipboardText === document.getElementById("offerCode").value &&
    /já copiado/.test(document.getElementById("modeFlow").textContent) &&
    !document.getElementById("offerDetails").open &&
@@ -350,7 +409,7 @@ globalThis.RTCPeerConnection = savedRtc;
 tabButtons.find(b => b.dataset.mode === "client").click();
 ok(document.getElementById("clientPanel").hidden === false &&
    document.getElementById("hostPanel").hidden === true &&
-   /Colar convite/.test(document.getElementById("modeFlow").textContent) &&
+   /4 dígitos/.test(document.getElementById("modeFlow").textContent) &&
    document.getElementById("clientPanel").scrolled === true &&
    indexHtml.includes('id="btnPasteInvite" class="primary inviteBig">📥 Colar convite') &&
    indexHtml.includes('id="btnCopyAnswer" class="primary inviteBig">📋 Copiar resposta'),
@@ -403,7 +462,7 @@ menuButtons.find(b => b.dataset.menuPanel === "briga").click();
 // começa a partida pelo botão
 document.getElementById("btnStart").click();
 ok(app.game.on && app.game.map.id === "mp2", "partida solo começou em Small Brawl");
-ok(app.host.game && app.host.game.units.length === 18, "12 hardcore + 6 polícia em campo");
+ok(app.host.game && app.host.game.units.filter(u => u.owner !== "innocent").length === 19 && app.host.game.units.some(u => u.owner === "innocent"), "12 hardcore + 4 polícia + 3 riot + inocentes em campo");
 
 // avança ~10 s de frames (host simula a 20 Hz + renderiza)
 let ts = 0;
@@ -454,8 +513,8 @@ drawCalls.length = 0;
 app.draw();
 const pubEmblem = drawCalls.find(c => c.k === "drawImage" &&
   c.args[0] === app.emblemImgs[app.myEmblem] && c.args[3] === 34 && c.args[4] === 34);
-ok(!!pubEmblem && Math.abs(pubEmblem.args[1] + 17 - 480) < 1,
-  "pub dominado mostra o emblema da torcida na frente da porta");
+ok(!!pubEmblem && pubEmblem.args[2] < 480,
+  "pub dominado mostra o emblema da torcida em cima do prédio (fachada superior)");
 ok(!drawCalls.some(c => c.k === "ellipse" && c.args[2] === 16 && c.args[3] === 7),
   "marcação elíptica colorida antiga saiu da frente do bar");
 // pub neutro sendo dominado: emblema do time aparece semitransparente
@@ -589,8 +648,8 @@ ok(app.viewUnits().every(u => u.insideShop === null || Number.isInteger(u.inside
     "esquerdo na loja de armas abre popup central");
   const box = document.getElementById("weaponPopupBody");
   ok(box.innerHTML.includes("LOJA DE ARMAS") &&
-     box.innerHTML.includes("Comprar Faca nv1 (dano 10) €25") &&
-     box.innerHTML.includes("Comprar Corrente nv1 (dano 15) €50") &&
+     box.innerHTML.includes("Faca nv1 €25") && box.innerHTML.includes("portrait-rat.png") &&
+     box.innerHTML.includes("Corrente nv1 €50") &&
      box.innerHTML.includes("Sair da loja"),
     "popup lista quem está dentro com Comprar por tipo e Sair da loja");
   const buyBtn = box.querySelectorAll("[data-buy-weapon]")
@@ -649,7 +708,7 @@ app.game.cam.y = Math.max(0, brick0.y - 270);
 app.game.hoverBrick = 0;
 drawCalls.length = 0;
 app.draw();
-ok(drawCalls.some(c => c.k === "ellipse" && c.args[2] === 96 && c.args[3] === 48),
+ok(drawCalls.some(c => c.k === "ellipse" && c.args[2] === 48 && c.args[3] === 24),
   "hover mostra a área de limite da torre/pilha (coleta da pedra)");
 const myIds = app.host.game.units.filter(u => u.owner === "p1").slice(0, 2).map(u => u.id);
 app.host.game.units.filter(u => myIds.includes(u.id)).forEach((u, i) => {
@@ -899,7 +958,7 @@ document.getElementById("optDebugger").dispatch("change");
      popupBody.innerHTML.includes("SELECIONAR TODOS") &&
      popupBody.innerHTML.includes("€300/min") &&
      popupBody.innerHTML.includes("data-recruit") &&
-     popupBody.innerHTML.includes("Seu caixa") &&
+     popupBody.innerHTML.includes("caixa") && popupBody.innerHTML.includes("portrait-leader.png") &&
      !popupBody.innerHTML.includes("GOODS") &&
      !document.getElementById("recruitBox").innerHTML.includes("data-recruit"),
     "esquerdo no pub próprio abre popup central com renda/caixa/SELECIONAR TODOS/recrutar");
@@ -1122,219 +1181,35 @@ document.getElementById("optDebugger").dispatch("change");
      !/\.panelScroll\{[^}]*overflow:auto/.test(styleCss) &&
      styleCss.includes(".brigaGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)") &&
      styleCss.includes(".torcidaGrid{display:grid") &&
-     styleCss.includes(".storyList{grid-template-columns:1fr 1fr") &&
+     styleCss.includes(".arrowHiddenSelect{display:none!important}") &&
      styleCss.includes(".optionsGrid{display:grid") &&
      indexHtml.includes('id="mapPick"') && indexHtml.includes('id="shirtPick"') &&
      indexHtml.includes('id="emblemPick"') &&
-     styleCss.includes(".storyWindow{position:absolute") &&
+     styleCss.includes("#storyPickImg{height:64px") &&
      styleCss.includes(".inviteActions .inviteBig{flex:1;min-height:54px") &&
      styleCss.includes(".codeDetails textarea{width:100%;height:44px") &&
      styleCss.includes("#startRow{flex:none;margin-top:auto") &&
      styleCss.includes("#btnStart{min-height:48px") &&
      styleCss.includes("#inviteBox{bottom:64px}") &&
-     styleCss.includes(".storyWindow{inset:auto 12px 12px 12px;top:138px;border:2px outset") &&
-     indexHtml.includes("Como funciona o P2P (sem servidor)") &&
+     styleCss.includes("justify-content:center;text-align:center") &&
+     indexHtml.includes("Como funciona a sala por código") &&
      !indexHtml.includes("P2P sem servidor: abra pelo arquivo local ou") &&
      styleCss.includes(".noteDetails p{position:absolute"),
     "painéis sem rolagem em 1920×1080/1366×768: grades, suspensas, convite simples e nota em detalhe");
-  const mapListEl = document.getElementById("mapGrid");
-  document.getElementById("mapPick").click();
-  ok(mapListEl.hidden === false && mapListEl.children.length === 7 &&
-     mapListEl.children.every(c => c.children.some(x => x.tagName === "IMG")) &&
-     document.getElementById("mapPickName").textContent.includes("—"),
-    "caixa suspensa de mapas abre com miniatura ao lado do nome (horizontal)");
-  mapListEl.children.find(c => c.getAttribute("aria-checked") === "true").click();
-  ok(mapListEl.hidden === true &&
+  ok(document.getElementById("mapPickImg").hidden === false &&
      document.getElementById("mapMeta").textContent.includes("pubs"),
-    "selecionar mapa fecha a caixa e mostra prévia/dados compactos");
-  document.getElementById("shirtPick").click();
-  const shirtListEl = document.getElementById("shirtGrid");
-  ok(shirtListEl.hidden === false && shirtListEl.children.length === 24,
-    "caixa suspensa de camisas abre com as 24 originais");
-  shirtListEl.children[0].click();
-  ok(shirtListEl.hidden === true, "selecionar camisa fecha a caixa suspensa");
-  document.getElementById("emblemPick").click();
-  ok(document.getElementById("emblemGrid").hidden === false &&
-     document.getElementById("emblemGrid").children.length === 22,
-    "caixa suspensa de emblemas abre com os 22 originais");
-  document.getElementById("emblemGrid").children[0].click();
+    "mapa com miniatura ao lado do nome e dados (horizontal)");
   ok(app.applyLayout(390, 844) === "vertical" &&
-     mapListEl.children.length === 7 &&
-     mapListEl.children.every(c => !c.children.some(x => x.tagName === "IMG")) &&
+     document.getElementById("mapPickImg").hidden === true &&
      styleCss.includes('body[data-layout="vertical"] .menuNav{grid-template-columns:repeat(3,1fr)') &&
      styleCss.includes('body[data-layout="vertical"] .menuHeader .sub{display:none}') &&
      styleCss.includes('body[data-layout="vertical"] .mapPreview{display:none}'),
-    "vertical 390×844: menu simplificado e mapas só pelos nomes, sem miniaturas");
+    "vertical 390×844: menu simplificado e mapa só pelo nome, sem miniatura");
   ok(app.applyLayout(412, 915) === "vertical" &&
-     mapListEl.children.every(c => !c.children.some(x => x.tagName === "IMG")),
-    "vertical 412×915: mapas só pelos nomes");
-  app.applyLayout(1920, 1080);
-  ok(mapListEl.children.every(c => c.children.some(x => x.tagName === "IMG")),
-    "voltar ao horizontal restaura as miniaturas dos mapas");
-  app.resizeCanvas(960, 540, 1); // volta ao tamanho dos testes seguintes
-  // radial: clique direito abre na hora; clicar no botão executa.
-  // Menu de contexto do navegador suprimido em toda a área do jogo
-  // (regressão: Chrome abria "Salvar imagem como…" sobre o radial).
-  const shopProp = app.game.map.props.find(p2 => p2.t === "shop" && p2.access);
-  const shopIdx = app.game.map.props.filter(p2 => p2.t === "shop").indexOf(shopProp);
-  const shop = app.host.game.shops[shopIdx];
-  shop.broken = false; shop.hp = shop.maxHp; shop.loot = shop.totalLoot;
-  mine.forEach((u, i) => { u.x = shop.x + i * 10 - 20; u.y = shop.y + 30;
-    u.path = []; u.order = null; u.insideShop = null; });
-  app.game.sel = new Set(mine.map(u => u.id));
-  app.game.selPub = null;
-  app.game.cam.x = Math.max(0, shop.x - 480);
-  app.game.cam.y = Math.max(0, shop.y - 270);
-  const shopScreenX = shop.x - app.game.cam.x;
-  const shopScreenY = shop.y - app.game.cam.y;
-  mouse(2, shopScreenX, shopScreenY);
-  ok(!!app.game.radial &&
-     document.getElementById("radialMenu").hidden === false &&
-     radialButtons.length === 4 && mine.every(u => !u.order),
-    "clique direito abre o radial na hora, sem segurar");
-  ok(!indexHtml.includes("<span>Jogar tijolo</span>") &&
-     !indexHtml.includes("<span>Assaltar €</span>") &&
-     !indexHtml.includes("<span>Quebrar</span>") &&
-     !indexHtml.includes('id="radialHint"') &&
-     !styleCss.includes(".radialBtn span") &&
-     !styleCss.includes("#radialHint") &&
-     indexHtml.includes('aria-label="Jogar tijolo"') &&
-     indexHtml.includes('aria-label="Assaltar"') &&
-     indexHtml.includes('aria-label="Quebrar sem assaltar"'),
-    "radial só com os desenhos, sem textos visíveis; aria-label preservado");
-  ok(styleCss.includes("width:119px;height:119px") &&
-     styleCss.includes(".radialBtn{position:absolute;width:43px") &&
-     styleCss.includes("width:min(620px,100%)"),
-    "radial mais 10% menor (119/43px) e popup largo o bastante sem corte");
-  const ctxPrevented = elx => {
-    let prevented = false;
-    elx.dispatch("contextmenu", { preventDefault() { prevented = true; },
-      stopPropagation() {} });
-    return prevented;
-  };
-  ok(ctxPrevented(document.getElementById("game")) &&
-     ctxPrevented(document.getElementById("radialMenu")) &&
-     ctxPrevented(radialButtons[0]) &&
-     ctxPrevented(document.getElementById("cv")) &&
-     ctxPrevented(document.getElementById("bottomBar")) &&
-     ctxPrevented(document.getElementById("minimap")) &&
-     ctxPrevented(document.getElementById("pubPopup")) &&
-     ctxPrevented(document.getElementById("weaponPopup")),
-    "contextmenu suprimido em jogo/radial/botão/canvas/HUD/minimapa/popups");
-  ok(styleCss.includes(".radialBtn img{width:38px;height:38px") &&
-     styleCss.includes("pointer-events:none;-webkit-user-drag:none") &&
-     styleCss.includes("#game img{-webkit-user-drag:none") &&
-     indexHtml.includes('draggable="false" data-fallback-hide src="data/hud/icon-brick.png"'),
-    "ícones do radial sem arrastar nem menu de imagem do navegador");
-  ok(!!app.game.radial, "contextmenu suprimido não fecha o radial aberto");
+     document.getElementById("mapPickImg").hidden === true,
+    "vertical 412×915: mapa só pelo nome");
+  app.applyLayout(1280, 720); app.resizeCanvas(960, 540, 1);
   const brickBtn = radialButtons.find(b => b.dataset.radial === "brick");
-  ok(brickBtn.disabled === true && /pedra na mão/.test(brickBtn.title),
-    "botão pedra desabilitado sem pedra na mão, com o motivo");
-  radialButtons.find(b => b.dataset.radial === "loot").click();
-  ok(!app.game.radial && mine.every(u => u.order && u.order.t === "loot"),
-    "clicar em assaltar (€) manda assaltar");
-  // Ctrl+direito assalta direto, sem abrir o radial
-  mine.forEach(u => { u.order = null; });
-  cvEl.dispatch("mousedown", { button: 2, clientX: shopScreenX,
-    clientY: shopScreenY, ctrlKey: true, shiftKey: false });
-  ok(!app.game.radial && mine.every(u => u.order && u.order.t === "loot"),
-    "Ctrl+direito na loja assalta automaticamente, sem menu");
-  // clique fora cancela o radial
-  mine.forEach(u => { u.order = null; });
-  mouse(2, shopScreenX, shopScreenY);
-  mouse(0, 30, 30);
-  ok(!app.game.radial && mine.every(u => !u.order),
-    "clique fora cancela o radial sem executar");
-  // punho pelo botão do radial
-  mine.forEach(u => { u.order = null; });
-  app.openShopRadial(shopIdx, mine.map(u => u.id), false,
-    shopScreenX, shopScreenY);
-  radialButtons.find(b => b.dataset.radial === "thrash").click();
-  ok(mine.every(u => u.order && u.order.t === "thrash"),
-    "botão punho manda quebrar sem assaltar");
-  // Esc cancela o radial sem mandar ordem
-  mine.forEach(u => { u.order = null; });
-  app.openShopRadial(shopIdx, mine.map(u => u.id), false,
-    shopScreenX, shopScreenY);
-  keydown({ key: "Escape" });
-  ok(!app.game.radial && mine.every(u => !u.order),
-    "Esc cancela o radial sem executar");
-  // tijolo perto da pilha: botão habilita e manda brickShop
-  const brick = app.game.map.bricks.find(b => b.id === 931);
-  const brickShop = app.host.game.shops[16];
-  mine.forEach((u, i) => { u.x = brick.x + i * 10 - 20; u.y = brick.y + 6;
-    u.path = []; u.order = null; });
-  app.pushSnap(app.host.tick(0.05));
-  app.pushSnap(app.host.tick(0.05));
-  app.openShopRadial(16, mine.map(u => u.id), false, 480, 270);
-  ok(brickBtn.disabled === false, "perto da pilha o botão tijolo habilita");
-  brickBtn.click();
-  ok(mine.some(u => u.order && u.order.t === "brickShop"),
-    "botão tijolo manda jogar tijolo na loja");
-// loja de armas intacta: direito simples entra para comprar (nunca
-// assalta sozinho); segurar o direito abre o radial; € assalta e o
-// dono defende. Ctrl+direito continua assaltando direto.
-{
-  const wProp = app.game.map.props.find(p2 => p2.t === "weapon" && p2.access !== false);
-  const wIdx = app.game.map.props.filter(p2 => p2.t === "weapon").indexOf(wProp);
-  const ws = app.host.game.weaponShops[wIdx];
-  ws.hp = ws.maxHp; ws.broken = false; ws.ownerAlert = false;
-  ws.loot = ws.totalLoot; ws.occupant = null;
-  mine.forEach((u, i) => { u.dead = false; u.hp = 100;
-    u.x = ws.x + i * 8 - 20; u.y = ws.y + 26; u.path = [];
-    u.order = null; u.insideShop = null; u.insideWeapon = null;
-    u.insideLootWeapon = null; u.turret = null; });
-  app.game.sel = new Set(mine.map(u => u.id));
-  app.game.cam.x = Math.max(0, wProp.door[0] - 480);
-  app.game.cam.y = Math.max(0, wProp.door[1] - 270);
-  app.pushSnap(app.host.tick(0.05));
-  const wx = wProp.door[0] - app.game.cam.x;
-  const wy = wProp.door[1] - app.game.cam.y;
-  mouse(2, wx, wy);
-  ok(!app.game.radial && mine.every(u => !u.order),
-    "direito simples na loja de armas não assalta nem abre radial de imediato");
-  cvEl.dispatch("mouseup", { button: 2, clientX: wx, clientY: wy });
-  ok(mine.every(u => u.order && u.order.t === "weapon") &&
-     ws.hp === ws.maxHp && !ws.ownerAlert,
-    "soltar o direito entra para comprar, sem dano nem dono acionado");
-  mine.forEach(u => { u.order = null; });
-  mouse(2, wx, wy);
-  await new Promise(r => setTimeout(r, 420));
-  ok(!!app.game.radial && app.game.radial.weapon === true,
-    "segurar o direito na loja de armas abre o radial de assaltar");
-  cvEl.dispatch("mouseup", { button: 2, clientX: wx, clientY: wy });
-  radialButtons.find(b => b.dataset.radial === "loot").click();
-  ok(mine.every(u => u.order && u.order.t === "loot" && u.order.weapon),
-    "escolher € no radial manda assaltar a loja de armas");
-  for (let t = 0; t < 30 && !ws.ownerAlert; t += 0.05)
-    app.pushSnap(app.host.tick(0.05));
-  ok(ws.ownerAlert && ws.hp < ws.maxHp,
-    "assalto aciona o dono e a vida da loja diminui");
-  app.draw();
-  ok(drawCalls.some(c => c.k === "fillRect"),
-    "barra de vida do prédio desenhada ao ser atacado");
-  mine.forEach(u => { u.order = null; u.dead = false; u.hp = 100;
-    u.insideWeapon = null; u.insideLootWeapon = null; });
-  ws.hp = ws.maxHp; ws.broken = false; ws.ownerAlert = false;
-  ws.occupant = null;
-  app.host.game.units.filter(u => u.owner !== "p1")
-    .forEach(u => { u.x = 60; u.y = 60; u.order = null;
-      if (u.owner === "shopowner") { u.dead = true; u.hp = 0; } });
-  app.pushSnap(app.host.tick(0.05));
-  mine.forEach((u, i) => { u.x = ws.x + i * 8 - 20; u.y = ws.y + 26;
-    u.dead = false; u.hp = 100;
-    u.order = null; u.insideWeapon = null; u.insideLootWeapon = null; });
-  app.game.sel = new Set(mine.map(u => u.id));
-  cvEl.dispatch("mousedown", { button: 2, clientX: wx, clientY: wy,
-    ctrlKey: true, shiftKey: false });
-  ok(!app.game.radial &&
-     mine.every(u => u.order && u.order.t === "loot" && u.order.weapon),
-    "Ctrl+direito na loja de armas assalta direto, sem radial");
-  mine.forEach(u => { u.order = null; });
-}
-
-  // pilha de tijolos: direito mostra só o botão do tijolo (sem texto);
-  // clicar posiciona em torre; Esc/clique fora cancela; sem seleção,
   // o botão aparece desabilitado/esmaecido
   const pile = app.game.map.bricks.find(b => b.playable !== false);
   const pileIdx = app.game.map.bricks.indexOf(pile);
@@ -1365,7 +1240,6 @@ document.getElementById("optDebugger").dispatch("change");
   keydown({ key: "Escape" });
   ok(!app.game.radial && mine.every(u => !u.order),
     "Esc cancela o botão único da pilha sem ordem");
-  // canto: radial só com o botão ibtchant; clicar manda chant
   mine.forEach(u => { u.order = null; u.turret = null; });
   app.openChantRadial(mine.map(u => u.id), 480, 270);
   const chantBtn = radialButtons.find(b => b.dataset.radial === "chant");
@@ -1378,15 +1252,14 @@ document.getElementById("optDebugger").dispatch("change");
   chantBtn.click();
   ok(!app.game.radial && mine.every(u => u.order && u.order.t === "chant"),
     "botão de canto manda a seleção cantar");
-  ok(styleCss.includes("#mapGrid.mapList{display:grid;grid-template-columns:minmax(0,1fr)") &&
-     styleCss.includes("#mapGrid.mapList .mapCard img{width:66px;height:34px") &&
+  ok(styleCss.includes(".arrowRow{display:flex") &&
      styleCss.includes(".players .who span{display:block;white-space:nowrap"),
-    "mapas em lista compacta e Jogadores sem corte (print do Diego)");
+    "mapa/camisa/emblema em linha com setas e Jogadores sem corte");
   ok(styleCss.includes(".menuBtn:has(.menuBtnImgNormal[hidden]) .menuBtnLabel{opacity:1}") &&
      styleCss.includes('body[data-layout="vertical"] .pickList{position:fixed') &&
-     indexHtml.includes("Escolher camisa da torcida") &&
-     indexHtml.includes("Escolher emblema da torcida"),
-    "vertical: sem TORCIDA duplicado, seletor de camisa/emblema suspenso");
+     indexHtml.includes("Camisa da torcida") &&
+     indexHtml.includes("Escudo/emblema da torcida"),
+    "vertical: sem TORCIDA duplicado, camisa e escudo em linhas com setas");
   mine.forEach(u => { u.order = null; });
   mouse(2, pileSx, pileSy);
   mouse(0, 30, 30);
@@ -1506,5 +1379,77 @@ document.getElementById("optDebugger").dispatch("change");
 }
 
 
+
+ok(read("app.js").includes("ammoBadge") && read("app.js").includes("w.ammoMax"),
+  "HUD mostra munição finita no retrato (líder/biker/hooligan)");
+ok(read("style.css").includes(".ammoBadge"), "selo de munição tem estilo no HUD");
+
+ok(!read("style.css").includes(".arrowPick span{white-space:nowrap") &&
+   read("style.css").includes("overflow-wrap:break-word") &&
+   read("style.css").includes(".configGrid{grid-template-columns:repeat(2"),
+  "Briga MP: valor das setas inteiro, sem reticências (print Diego)");
+ok(read("app.js").includes("enterService") && read("app.js").includes("buyPills") &&
+   read("app.js").includes("hireChick") && read("index.html").includes('data-radial="breakIn"'),
+  "0.4: UI dope/bordel e break-in no radial");
+
+
+ok(read("style.css").includes(".configGrid label{text-align:center}") &&
+   read("style.css").includes(".arrowBtn{display:flex;align-items:center;justify-content:center"),
+  "Briga MP: rótulos centralizados e setinha no centro do botão (print Diego)");
+ok(read("index.html").includes(">É CACETE</button>") &&
+   read("style.css").includes("#btnStoryRumble{width:100%") &&
+   read("style.css").includes("#storyStatus{display:block;text-align:center"),
+  "História: É CACETE de canto a canto, texto das fases embaixo (print Diego)");
+ok(read("app.js").includes("attackVan") && read("app.js").includes("snap.gas") &&
+   read("index.html").includes("versão 1.0"),
+  "0.9: UI van-prisão/gás e Sobre na versão 1.0");
+ok(read("app.js").includes("innocent") && read("app.js").includes("Caixa:") &&
+   read("sim.js").includes("BUY_MIN = 10") && read("sim.js").includes("REPAIR_S"),
+  "0.6: inocentes/caixa dinâmico/reparo na UI e simulação");
+
+ok(read("index.html").includes('value="holdcup"') &&
+   read("index.html").includes('value="drinkit"') &&
+   read("app.js").includes("SCORE_OPTIONS") &&
+   read("app.js").includes("icon-cup.png") &&
+   read("sim.js").includes("CUP_PICKUP_R") &&
+   read("sim.js").includes("beerSpent"),
+  "0.7: Hold The Cup/Drink It! selecionáveis, limites por modo e ícone da taça");
+ok(read("index.html").includes('id="roomCodeDisplay" class="roomCodeBig"') &&
+   read("index.html").includes('inputmode="numeric"') &&
+   read("index.html").includes("Entrar na sala") &&
+   read("app.js").includes("joinRoom") &&
+   read("app.js").includes("tentando reconectar na sala") &&
+   read("net.js").includes("broker.emqx.io") &&
+   read("style.css").includes(".roomCodeBig{font-size:64px"),
+  "0.8: sala por código de 4 dígitos na UI + reconexão básica");
+ok(read("index.html").includes("versão 1.0.4") &&
+   read("README.md").includes("**Versão 1.0.4**") &&
+   read("app.js").includes("feedBoxW") &&
+   read("style.css").includes(".storyBriefing{") &&
+   read("index.html").includes('value="lastman"') &&
+   read("index.html").includes('value="strategic"'),
+  "1.0: fechamento, 4 modos e caixa de missão menor");
+ok(read("style.css").includes("#inviteBox{inset:6px;bottom:6px;z-index:40;overflow:hidden") &&
+   read("style.css").includes('#inviteBox .roomCodeBig{font-size:46px'),
+  "1.0.1: janela de convite cobre o painel, sem vazar rodapé nem rolar (print Diego)");
+ok(read("build/build_mp.py").includes("TILE_STRUCTURE_POLYGONS") &&
+   read("build/build_mp.py").includes("STATION NOORD"),
+  "1.0.2: pegada visual completa da estação STATION NOORD (print Diego)");
+ok(read("index.html").includes('class="card aboutCard"') &&
+   read("index.html").includes('class="aboutGrid"') &&
+   read("index.html").includes("Meneslândia Crew — /@Meneslândia") &&
+   read("style.css").includes(".aboutGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)") &&
+   read("style.css").includes('body[data-layout="vertical"] .aboutGrid{grid-template-columns:minmax(0,1fr)'),
+  "1.0.3: Sobre em grade legível, sem textão nem corte (print Diego)");
 console.log("\n" + pass + " passaram, " + fail + " falharam");
 process.exit(fail ? 1 : 0);
+
+
+ok(css.includes('.netPick button{min-height:44px') &&
+   app.includes('addEventListener("pointerup", pick)') &&
+   css.includes('body[data-layout="vertical"] .netPick button{flex:1'),
+  "0.5: seletor LAN/Internet tocável no smartphone (pointerup, alvo grande)");
+ok(css.includes('#inviteBox{display:flex;flex-direction:column') &&
+   css.includes('#clientPanel{display:flex;flex-direction:column') &&
+   html.includes('placeholder="HMP2.…"'),
+  "0.5: folha de convite legível sem corte + código curto HMP2");

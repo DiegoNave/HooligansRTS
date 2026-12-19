@@ -1,7 +1,9 @@
 "use strict";
 /* Rede P2P LAN/Internet: WebRTC DataChannel em estrela, host
-   autoritativo. Sinalização manual por código copiar/colar
-   (offer/answer), sem servidor de sinalização e sem conta.
+   autoritativo. Sala por código de 4 dígitos (0.8): broker MQTT
+   público sobre WebSocket só troca a sinalização (offer/answer)
+   num tópico por código; o jogo em si continua direto P2P, sem
+   servidor próprio nem conta. Código manual HMP2 fica de reserva.
    LAN: iceServers vazio, só candidatos host. Internet: STUN público
    para descobrir candidato srflx (endereço público) e incluí-lo no
    mesmo código manual; sem TURN nesta rodada — NAT fechado/CGNAT pode
@@ -46,31 +48,120 @@
     return [...types];
   }
   const hasSrflx = sdp => candidateTypes(sdp).includes("srflx");
-  function encodeSignal(kind, description, mode) {
-    return "HMP1." + b64urlEncode(JSON.stringify({
-      v: 1, kind, net: normalizeNetMode(mode),
-      type: description.type, sdp: description.sdp,
-    }));
+  /* Código curto HMP2 (pedido de Diego: "senhazinha"): só campos
+     essenciais do SDP (ufrag/pwd/fingerprint/setup/candidatos UDP),
+     deflate-raw + base64url. Leitura do HMP1 antigo mantida. Sem
+     CompressionStream (navegador velho), vai compacto sem deflate. */
+  function compactSdp(kind, description, mode) {
+    const sdp = String(description.sdp || "");
+    const get = re => (sdp.match(re) || [])[1] || "";
+    const ufrag = get(/a=ice-ufrag:(\S+)/), pwd = get(/a=ice-pwd:(\S+)/);
+    const fp = get(/a=fingerprint:(\S+)\s+(\S+)/) ;
+    const fpVal = (sdp.match(/a=fingerprint:\S+\s+(\S+)/) || [])[1] || "";
+    const setup = get(/a=setup:(\S+)/) || (kind === "offer" ? "actpass" : "active");
+    if (!ufrag || !pwd || !fpVal) return null;
+    const cands = [];
+    for (const m of sdp.matchAll(/a=candidate:(\S+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(\d+)\s+typ\s+(\S+)(?:\s+raddr\s+(\S+)\s+rport\s+(\d+))?/g)) {
+      if (m[3].toLowerCase() !== "udp") continue; // datachannel é UDP
+      cands.push([m[1], m[2], m[4], m[5], m[6], m[7], m[8] || "", m[9] || ""].join(","));
+      if (cands.length >= 6) break;
+    }
+    if (!cands.length) return null;
+    return [kind === "offer" ? "o" : "a",
+      normalizeNetMode(mode) === "internet" ? "i" : "l",
+      ufrag, pwd, fp, fpVal.replace(/:/g, ""), setup,
+      cands.join(";")].join("|");
   }
-  function decodeSignal(code, expectKind) {
+  function expandSdp(payload) {
+    const f = String(payload).split("|");
+    if (f.length !== 8) throw new Error("código corrompido ou incompleto");
+    const [k, net, ufrag, pwd, fpAlgo, fpHex, setup, cands] = f;
+    if (!/^[0-9a-fA-F]+$/.test(fpHex) || fpHex.length % 2)
+      throw new Error("código corrompido ou incompleto");
+    const fp = fpHex.match(/../g).join(":").toUpperCase();
+    const candLines = cands.split(";").filter(Boolean).map(c => {
+      const [found, comp, prio, ip, port, typ, raddr, rport] = c.split(",");
+      return "a=candidate:" + found + " " + comp + " udp " + prio + " " +
+        ip + " " + port + " typ " + typ +
+        (raddr ? " raddr " + raddr + " rport " + rport : "");
+    });
+    if (!candLines.length) throw new Error("código corrompido ou incompleto");
+    const sdp = ["v=0", "o=- 0 0 IN IP4 127.0.0.1", "s=-", "t=0 0",
+      "a=group:BUNDLE 0", "a=msid-semantic: WMS",
+      "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
+      "c=IN IP4 0.0.0.0", ...candLines,
+      "a=ice-ufrag:" + ufrag, "a=ice-pwd:" + pwd,
+      "a=ice-options:trickle",
+      "a=fingerprint:" + fpAlgo + " " + fp,
+      "a=setup:" + setup, "a=mid:0", "a=sctp-port:5000",
+      "a=max-message-size:262144", ""].join("\r\n");
+    return { type: k === "o" ? "offer" : "answer",
+      kind: k === "o" ? "offer" : "answer", sdp,
+      net: net === "i" ? "internet" : "lan",
+      candidateTypes: candidateTypes(sdp) };
+  }
+  async function deflateBytes(str) {
+    if (typeof CompressionStream === "undefined") return null;
+    const stream = new Blob([str]).stream()
+      .pipeThrough(new CompressionStream("deflate-raw"));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+  async function inflateBytes(bytes) {
+    const stream = new Blob([bytes]).stream()
+      .pipeThrough(new DecompressionStream("deflate-raw"));
+    return await new Response(stream).text();
+  }
+  const bytesToB64url = bytes => {
+    let bin = "";
+    bytes.forEach(b => { bin += String.fromCharCode(b); });
+    return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  };
+  const b64urlToBytes = s => {
+    s = s.replace(/-/g, "+").replace(/_/g, "/");
+    while (s.length % 4) s += "=";
+    return Uint8Array.from(atob(s), c => c.charCodeAt(0));
+  };
+  async function encodeSignal(kind, description, mode) {
+    const compact = compactSdp(kind, description, mode);
+    if (!compact) // SDP sem campos essenciais: formato antigo inteiro
+      return "HMP1." + b64urlEncode(JSON.stringify({
+        v: 1, kind, net: normalizeNetMode(mode),
+        type: description.type, sdp: description.sdp }));
+    try {
+      const z = await deflateBytes(compact);
+      if (z) return "HMP2.z" + bytesToB64url(z);
+    } catch (e) { /* cai para compacto sem deflate */ }
+    return "HMP2.p" + b64urlEncode(compact);
+  }
+  async function decodeSignal(code, expectKind) {
     if (typeof code !== "string") throw new Error("código inválido");
     const clean = code.trim().replace(/\s+/g, "");
-    if (!clean.startsWith("HMP1.")) throw new Error("código não reconhecido (deve começar por HMP1.)");
-    let obj;
-    try { obj = JSON.parse(b64urlDecode(clean.slice(5))); }
-    catch (e) { throw new Error("código corrompido ou incompleto"); }
-    if (!obj || obj.v !== 1 || typeof obj.sdp !== "string" ||
-        obj.sdp.length > 65536 || !obj.sdp.includes("m=application") ||
-        !["offer", "answer"].includes(obj.type))
+    let obj = null;
+    try {
+      if (clean.startsWith("HMP2.z"))
+        obj = expandSdp(await inflateBytes(b64urlToBytes(clean.slice(6))));
+      else if (clean.startsWith("HMP2.p"))
+        obj = expandSdp(b64urlDecode(clean.slice(6)));
+      else if (clean.startsWith("HMP1.")) {
+        const o = JSON.parse(b64urlDecode(clean.slice(5)));
+        if (!o || o.v !== 1 || typeof o.sdp !== "string" ||
+            o.sdp.length > 65536 || !o.sdp.includes("m=application") ||
+            !["offer", "answer"].includes(o.type))
+          throw new Error("bad");
+        obj = { type: o.type, kind: o.kind, sdp: o.sdp,
+          net: normalizeNetMode(o.net),
+          candidateTypes: candidateTypes(o.sdp) };
+      } else throw new Error("prefix");
+    } catch (e) {
+      if (e && e.message === "prefix")
+        throw new Error("código não reconhecido (deve começar por HMP2. ou HMP1.)");
       throw new Error("código corrompido ou incompleto");
+    }
     if (expectKind && obj.kind !== expectKind)
       throw new Error(expectKind === "answer"
         ? "esse código é um convite (offer), não uma resposta — peça o código de resposta ao outro jogador"
         : "esse código é uma resposta, não um convite — peça o código de convite ao anfitrião");
-    // código LAN antigo não tem "net": continua aceito como LAN
-    return { type: obj.type, sdp: obj.sdp,
-             net: normalizeNetMode(obj.net),
-             candidateTypes: candidateTypes(obj.sdp) };
+    return obj;
   }
 
   /* ---------- mensagens do protocolo ---------- */
@@ -86,8 +177,9 @@
   }
   const cleanName = (s, fallback) =>
     (String(s || "").replace(/[\x00-\x1f<>]/g, "").trim().slice(0, 24) || fallback);
-  const cleanShirt = s => (Number.isInteger(s) && s >= 0 && s < 24) ? s : 0;
-  const cleanEmblem = s => (Number.isInteger(s) && s >= 0 && s < 22) ? s : 0;
+  const cleanShirt = s => (Number.isInteger(s) && s >= 0 && s <= 24) ? s : 0; // 24 = aleatório
+  const cleanEmblem = s => (Number.isInteger(s) && s >= 0 && s <= 22) ? s : 0; // 22 = aleatório (opção 23)
+  const cleanToken = s => (typeof s === "string" && /^[A-Za-z0-9_-]{8,64}$/.test(s)) ? s : null;
 
   /* ---------- lobby / sessão do host ---------- */
   class HostSession {
@@ -95,7 +187,7 @@
       this.send = opts.send;             // (clientId, msgObj) => void; clientId 'host' = local
       this.onEvent = opts.onEvent || (() => {});
       this.config = Object.assign(
-        { mapId: "mp2", leaders: 1, cash: 1000, slots: 4, police: true }, opts.config || {});
+        { mapId: "mp2", leaders: 1, cash: 1000, slots: 4, police: true, mode: "lastman", scoreLimit: 1000000, timeLimit: 0 }, opts.config || {});
       this.players = [];
       this.game = null;
       // linhas do depurador F2 por mapa (só o anfitrião edita)
@@ -117,18 +209,31 @@
       }
       return { value: desired, changed: false };
     }
+    _randomFree(field, total, excludeId) {
+      const used = new Set(this.players.filter(p => p.id !== excludeId).map(p => p[field]));
+      const free = [...Array(total).keys()].filter(v => !used.has(v));
+      return free.length ? free[Math.floor(Math.random() * free.length)] : 0;
+    }
     _resolveShirt(desired, excludeId) {
+      if (desired === 24) return { shirt: this._randomFree("shirt", 24, excludeId), changed: false, random: true };
       const r = this._resolveUnique("shirt", desired, 24, excludeId);
-      return { shirt: r.value, changed: r.changed };
+      return { shirt: r.value, changed: r.changed, random: false };
     }
     _resolveEmblem(desired, excludeId) {
+      if (desired === 22) return { emblem: this._randomFree("emblem", 22, excludeId), changed: false, random: true };
       const r = this._resolveUnique("emblem", desired, 22, excludeId);
-      return { emblem: r.value, changed: r.changed };
+      return { emblem: r.value, changed: r.changed, random: false };
+    }
+    _rerollRandom() { // sorteia ao começar, sem repetir entre jogadores
+      for (const p of this.players) {
+        if (p.shirtRandom) p.shirt = this._randomFree("shirt", 24, p.id);
+        if (p.emblemRandom) p.emblem = this._randomFree("emblem", 22, p.id);
+      }
     }
     _addPlayer(clientId, hello, isHost, cpu) {
       const id = isHost ? "p1" : "p" + (++this.seq);
       const desired = cleanShirt(hello.shirt);
-      const { shirt, changed } = this._resolveShirt(desired, null);
+      const { shirt, changed, random: shirtRandom } = this._resolveShirt(desired, null);
       const desiredEmblem = hello.emblem === undefined
         ? (this.players.length * 3) % 22 : cleanEmblem(hello.emblem);
       const er = this._resolveEmblem(desiredEmblem, null);
@@ -136,7 +241,8 @@
         id, clientId, host: !!isHost, cpu: !!cpu, ready: !!cpu,
         name: cleanName(hello.name, cpu ? "CPU" : "Jogador"),
         team: cleanName(hello.team, ""),
-        shirt, emblem: er.emblem,
+        shirt, emblem: er.emblem, shirtRandom: !!shirtRandom, emblemRandom: !!er.random,
+        token: cleanToken(hello.token),
       };
       if (!p.team) p.team = p.name;
       this.players.push(p);
@@ -152,6 +258,7 @@
         started: !!this.game,
         players: this.players.map(p => ({
           id: p.id, name: p.name, team: p.team, shirt: p.shirt, emblem: p.emblem,
+          shirtRandom: !!p.shirtRandom, emblemRandom: !!p.emblemRandom,
           cpu: p.cpu, host: p.host, ready: p.ready,
         })),
       };
@@ -166,6 +273,26 @@
     notice(text) { this.broadcast({ t: "notice", text }); this.onEvent({ t: "notice", text }); }
 
     addClient(clientId, hello) {
+      // reconexão básica: mesmo token (guardado no aparelho) retoma o
+      // time, no lobby ou no meio da partida (CPU tinha assumido)
+      const token = cleanToken(hello && hello.token);
+      const back = token && this.players.find(x => !x.host && x.token === token);
+      if (back) {
+        back.clientId = clientId; back.cpu = false;
+        this.send(clientId, { t: "welcome", yourId: back.id, lobby: this.lobbyState() });
+        if (this.game) {
+          const gp = this.game.players.find(x => x.id === back.id);
+          if (gp) { gp.connected = true; gp.cpu = false; }
+          this.send(clientId, { t: "start", mapId: this.config.mapId,
+            config: Object.assign({}, this.config),
+            players: this.lobbyState().players,
+            debugLines: this.debugLinesFor(this.config.mapId) });
+          this.send(clientId, { t: "snap", snap: SIM.snapshot(this.game) });
+        }
+        this.notice(back.name + " reconectou.");
+        this.broadcastLobby();
+        return back;
+      }
       if (this.game) { this.send(clientId, { t: "error", text: "a partida já começou" }); return null; }
       if (this.players.length >= this.config.slots) {
         this.send(clientId, { t: "error", text: "sala cheia (" + this.config.slots + " jogadores)" });
@@ -214,8 +341,8 @@
       if (profile.team !== undefined) p.team = cleanName(profile.team, p.team);
       if (profile.shirt !== undefined) {
         const desired = cleanShirt(profile.shirt);
-        const { shirt, changed } = this._resolveShirt(desired, p.id);
-        p.shirt = shirt;
+        const { shirt, changed, random } = this._resolveShirt(desired, p.id);
+        p.shirt = shirt; p.shirtRandom = !!random;
         if (changed) {
           const text = "Camisa já usada por outro jogador — " + p.name + " ficou com outra camisa.";
           this.send(p.clientId, { t: "notice", text });
@@ -224,8 +351,8 @@
       }
       if (profile.emblem !== undefined) {
         const desired = cleanEmblem(profile.emblem);
-        const { emblem, changed } = this._resolveEmblem(desired, p.id);
-        p.emblem = emblem;
+        const { emblem, changed, random } = this._resolveEmblem(desired, p.id);
+        p.emblem = emblem; p.emblemRandom = !!random;
         if (changed) {
           const text = "Emblema já usado por outro jogador — " + p.name + " ficou com outro emblema.";
           this.send(p.clientId, { t: "notice", text });
@@ -260,12 +387,14 @@
     }
     start(map) {
       if (!this.canStart()) return { ok: false, error: "faltam jogadores prontos (mínimo 2, todos prontos)" };
+      this._rerollRandom();
       const debugLines = SIM.validateDebugLines(
         this.debugLinesByMap[map.id] || [], map);
       this.debugLinesByMap[map.id] = debugLines;
       this.game = SIM.createGame(map,
-        { leaders: this.config.leaders, cash: this.config.cash,
-          police: this.config.police, debugLines },
+        { leaders: this.config.leaders, cash: this.config.cash, police: this.config.police,
+          mode: this.config.mode, scoreLimit: this.config.scoreLimit,
+          timeLimit: this.config.timeLimit, debugLines },
         this.players.map(p => ({ id: p.id, name: p.name, team: p.team, shirt: p.shirt,
           emblem: p.emblem, cpu: p.cpu })));
       this.broadcast({
@@ -274,6 +403,31 @@
       });
       this.onEvent({ t: "started" });
       return { ok: true };
+    }
+    /* História solo: jogador + torcida rival CPU da fase, unidades e
+       dinheiro originais do arquivo. Sem clientes remotos. */
+    startStory(map, me, rival) {
+      this.game = null;
+      this.players = [];
+      this.seq = 1;
+      const hp = this._addPlayer("host", me || {}, true, false);
+      hp.ready = true;
+      const rp = this._addPlayer("cpu-story", rival || {}, false, true);
+      rp.ready = true;
+      this._rerollRandom();
+      this.config.mapId = map.id;
+      const debugLines = SIM.validateDebugLines(
+        this.debugLinesByMap[map.id] || [], map);
+      this.debugLinesByMap[map.id] = debugLines;
+      const cashOf = slot => map.teams && map.teams[slot]
+        ? map.teams[slot].cash : 1000;
+      this.game = SIM.createGame(map,
+        { story: true, police: false, debugLines,
+          cashById: { p1: cashOf(1), p2: cashOf(2) } },
+        this.players.map(p => ({ id: p.id, name: p.name, team: p.team,
+          shirt: p.shirt, emblem: p.emblem, cpu: p.cpu })));
+      this.onEvent({ t: "started", story: true });
+      return this.lobbyState().players;
     }
     /* Anfitrião encerra a partida e volta todos à mesma sala, sem fechar
        peers: perfil/camisa/emblema/mapa/config/CPU ficam; clientes humanos
@@ -353,7 +507,8 @@
     }
     hello(profile) {
       this.send({ t: "hello", name: profile.name, team: profile.team,
-        shirt: profile.shirt, emblem: profile.emblem });
+        shirt: profile.shirt, emblem: profile.emblem,
+        token: cleanToken(profile.token) || undefined });
     }
     setReady(ready) { this.send({ t: "ready", ready: !!ready }); }
     setProfile(profile) { this.send(Object.assign({ t: "profile" }, profile)); }
@@ -472,27 +627,454 @@
     wirePeer(peer.pc, channel, peer);
     await peer.pc.setLocalDescription(await peer.pc.createOffer());
     await finishIce(peer, opts || {});
-    peer.offerCode = encodeSignal("offer", peer.pc.localDescription, peer.netMode);
+    peer.offerCode = await encodeSignal("offer", peer.pc.localDescription, peer.netMode);
     peer.acceptAnswer = async code => {
-      const signal = decodeSignal(code, "answer");
+      const signal = await decodeSignal(code, "answer");
       assertModeMatches(signal, peer.netMode, "código de resposta");
       await peer.pc.setRemoteDescription(signal);
     };
     return peer;
   }
   async function createClientPeer(offerCode, opts) {
-    const signal = decodeSignal(offerCode, "offer");
+    const signal = await decodeSignal(offerCode, "offer");
     assertModeMatches(signal, opts && opts.mode, "convite");
     const peer = basePeer(opts);
     peer.pc.ondatachannel = e => wirePeer(peer.pc, e.channel, peer);
     await peer.pc.setRemoteDescription(signal);
     await peer.pc.setLocalDescription(await peer.pc.createAnswer());
     await finishIce(peer, opts || {});
-    peer.answerCode = encodeSignal("answer", peer.pc.localDescription, peer.netMode);
+    peer.answerCode = await encodeSignal("answer", peer.pc.localDescription, peer.netMode);
     return peer;
   }
+
+  /* ---------- sala por código de 4 dígitos (MQTT público) ----------
+     Sem servidor próprio: um broker MQTT público sobre WebSocket
+     (EMQX/Mosquitto/HiveMQ, anônimo) só carrega a sinalização
+     WebRTC num tópico por código de sala. Quem souber o código
+     pode tentar entrar — é uma senhazinha de sala entre amigos,
+     não uma conta. O jogo (comandos/snapshots) vai direto P2P. */
+  const MQTT_BROKERS = [
+    "wss://broker.emqx.io:8084/mqtt",
+    "wss://test.mosquitto.org:8081/mqtt",
+    "wss://broker.hivemq.com:8884/mqtt",
+  ];
+  const normalizeRoomCode = s => {
+    const d = String(s === undefined || s === null ? "" : s).replace(/\D/g, "");
+    return d.length === 4 ? d : null;
+  };
+  const generateRoomCode = rand =>
+    String(Math.floor((rand || Math.random)() * 10000)).padStart(4, "0");
+  const roomTopics = code => ({
+    presence: "hooligansrts/v1/room/" + code + "/presence",
+    toHost: "hooligansrts/v1/room/" + code + "/to-host",
+    toClient: nonce => "hooligansrts/v1/room/" + code + "/to-client/" + nonce,
+  });
+  const randomId = () =>
+    Math.random().toString(36).slice(2, 10) +
+    Math.random().toString(36).slice(2, 6);
+
+  /* MQTT 3.1.1 mínimo (QoS 0): CONNECT/SUBSCRIBE/PUBLISH/PING.
+     Codec puro e testável; MqttSignaling é o transporte. */
+  const mqttEncLen = n => {
+    const out = [];
+    do { let d = n % 128; n = Math.floor(n / 128); if (n) d |= 128; out.push(d); } while (n);
+    return out;
+  };
+  const mqttEncStr = s => {
+    const b = new TextEncoder().encode(String(s));
+    return [b.length >> 8, b.length & 255, ...b];
+  };
+  const mqttPacket = (type, body) =>
+    new Uint8Array([type, ...mqttEncLen(body.length), ...body]);
+  const mqttConnectPacket = (clientId, keepAlive) => mqttPacket(0x10,
+    [...mqttEncStr("MQTT"), 4, 2, (keepAlive || 30) >> 8, (keepAlive || 30) & 255,
+     ...mqttEncStr(clientId)]);
+  const mqttSubscribePacket = (id, topic) =>
+    mqttPacket(0x82, [id >> 8, id & 255, ...mqttEncStr(topic), 0]);
+  const mqttUnsubscribePacket = (id, topic) =>
+    mqttPacket(0xa2, [id >> 8, id & 255, ...mqttEncStr(topic)]);
+  const mqttPublishPacket = (topic, payload, retain) => mqttPacket(
+    retain ? 0x31 : 0x30,
+    [...mqttEncStr(topic), ...new TextEncoder().encode(String(payload))]);
+  const mqttPingPacket = () => new Uint8Array([0xc0, 0]);
+  const mqttDisconnectPacket = () => new Uint8Array([0xe0, 0]);
+  function mqttDecode(buf) {
+    const packets = [];
+    let off = 0;
+    while (off < buf.length) {
+      if (buf.length - off < 2) break;
+      let len = 0, mult = 1, i = off + 1, digit;
+      do {
+        if (i >= buf.length) return { packets, rest: buf.slice(off) };
+        digit = buf[i++]; len += (digit & 127) * mult; mult *= 128;
+        if (mult > 128 * 128 * 128) return { packets, rest: new Uint8Array(0) };
+      } while (digit & 128);
+      if (buf.length - i < len) break;
+      const body = buf.slice(i, i + len);
+      const type = buf[off] >> 4, flags = buf[off] & 15;
+      const pkt = { type, flags, retain: !!(flags & 1) };
+      if (type === 2) pkt.returnCode = body.length > 1 ? body[1] : 255;
+      else if (type === 3 && body.length >= 2) {
+        const tlen = (body[0] << 8) | body[1];
+        let at = 2 + tlen;
+        pkt.topic = new TextDecoder().decode(body.slice(2, at));
+        if ((flags >> 1) & 3) at += 2; // packet id (QoS > 0)
+        pkt.payload = new TextDecoder().decode(body.slice(at));
+      }
+      packets.push(pkt);
+      off = i + len;
+    }
+    return { packets, rest: buf.slice(off) };
+  }
+
+  class MqttSignaling {
+    constructor(opts) {
+      opts = opts || {};
+      this.brokers = (opts.brokers && opts.brokers.length) ? opts.brokers : MQTT_BROKERS;
+      this.WebSocketCtor = opts.WebSocket || root.WebSocket ||
+        (typeof WebSocket !== "undefined" ? WebSocket : null);
+      this.onMessage = opts.onMessage || (() => {});
+      this.onStatus = opts.onStatus || (() => {});
+      this.onReconnect = opts.onReconnect || (() => {});
+      this.clientId = "hmp-" + randomId();
+      this.subscriptions = new Set();
+      this.ws = null; this.connected = false; this.broker = null;
+      this.userClosed = false; this.attempt = 0; this.subId = 1;
+      this._buf = new Uint8Array(0); this._ping = null; this._retry = null;
+      this._connecting = null;
+    }
+    async connect() {
+      if (this.connected) return this.broker;
+      if (this._connecting) return this._connecting;
+      if (!this.WebSocketCtor)
+        throw new Error("WebSocket indisponível neste navegador/contexto.");
+      this.userClosed = false;
+      this._connecting = (async () => {
+        let lastErr = null;
+        for (let k = 0; k < this.brokers.length; k++) {
+          const url = this.brokers[(this.attempt + k) % this.brokers.length];
+          try { await this._connectOne(url); this.attempt += k; return url; }
+          catch (e) { lastErr = e; }
+        }
+        throw lastErr || new Error("nenhum broker MQTT respondeu");
+      })();
+      try { return await this._connecting; }
+      finally { this._connecting = null; }
+    }
+    _connectOne(url) {
+      return new Promise((resolve, reject) => {
+        let ws, settled = false;
+        const fail = e => {
+          if (settled) return; settled = true;
+          clearTimeout(to);
+          try { ws && ws.close(); } catch (x) {}
+          reject(e instanceof Error ? e : new Error("broker não respondeu: " + url));
+        };
+        const to = setTimeout(() => fail(new Error("tempo esgotado no broker " + url)), 8000);
+        try { ws = new this.WebSocketCtor(url, ["mqtt"]); }
+        catch (e) { clearTimeout(to); reject(e); return; }
+        ws.binaryType = "arraybuffer";
+        this._buf = new Uint8Array(0);
+        ws.onopen = () => { try { ws.send(mqttConnectPacket(this.clientId, 30)); } catch (e) { fail(e); } };
+        ws.onerror = () => { if (!settled) fail(new Error("erro no broker " + url)); };
+        ws.onclose = () => {
+          if (!settled) { fail(new Error("broker fechou: " + url)); return; }
+          if (this.ws === ws) this._onDrop();
+        };
+        ws.onmessage = ev => {
+          const data = ev.data instanceof ArrayBuffer ? new Uint8Array(ev.data)
+            : ArrayBuffer.isView(ev.data) ? new Uint8Array(ev.data.buffer, ev.data.byteOffset, ev.data.byteLength)
+            : null;
+          if (!data) return;
+          const merged = new Uint8Array(this._buf.length + data.length);
+          merged.set(this._buf); merged.set(data, this._buf.length);
+          const { packets, rest } = mqttDecode(merged);
+          this._buf = rest;
+          for (const pkt of packets) {
+            if (pkt.type === 2) { // CONNACK
+              if (pkt.returnCode !== 0) { fail(new Error("broker recusou (código " + pkt.returnCode + ")")); return; }
+              if (!settled) {
+                settled = true; clearTimeout(to);
+                this.ws = ws; this.connected = true; this.broker = url;
+                for (const t of this.subscriptions) this._sendSubscribe(t);
+                this._startPing();
+                this.onStatus("connected", url);
+                resolve(url);
+              }
+            } else if (pkt.type === 3 && pkt.topic !== undefined) {
+              if (pkt.payload.length <= 16384)
+                this.onMessage(pkt.topic, pkt.payload, pkt.retain);
+            }
+          }
+        };
+      });
+    }
+    _startPing() {
+      this._stopPing();
+      if (typeof setInterval === "undefined") return;
+      this._ping = setInterval(() => {
+        if (this.connected && this.ws) {
+          try { this.ws.send(mqttPingPacket()); } catch (e) { this._onDrop(); }
+        }
+      }, 20000);
+      if (this._ping && this._ping.unref) this._ping.unref();
+    }
+    _stopPing() { if (this._ping) { clearInterval(this._ping); this._ping = null; } }
+    _onDrop() {
+      if (!this.connected && !this.ws) return;
+      this.connected = false; this.ws = null; this._stopPing();
+      if (this.userClosed) return;
+      this.onStatus("reconnecting");
+      const delay = Math.min(10000, 1000 * Math.pow(2, Math.min(3, this.attempt)));
+      this.attempt++;
+      this._retry = setTimeout(async () => {
+        if (this.userClosed) return;
+        try { await this.connect(); this.onReconnect(); }
+        catch (e) { this._onDrop(); }
+      }, delay);
+      if (this._retry && this._retry.unref) this._retry.unref();
+    }
+    _sendSubscribe(topic) {
+      try { this.ws.send(mqttSubscribePacket(this.subId = (this.subId % 60000) + 1, topic)); }
+      catch (e) { /* reconecta e reassina */ }
+    }
+    subscribe(topic) {
+      this.subscriptions.add(topic);
+      if (this.connected && this.ws) this._sendSubscribe(topic);
+    }
+    unsubscribe(topic) {
+      this.subscriptions.delete(topic);
+      if (this.connected && this.ws) {
+        try { this.ws.send(mqttUnsubscribePacket(this.subId = (this.subId % 60000) + 1, topic)); }
+        catch (e) {}
+      }
+    }
+    publish(topic, payload, retain) {
+      if (!this.connected || !this.ws) return false;
+      try {
+        this.ws.send(mqttPublishPacket(topic,
+          typeof payload === "string" ? payload : JSON.stringify(payload), !!retain));
+        return true;
+      } catch (e) { return false; }
+    }
+    close() {
+      this.userClosed = true;
+      if (this._retry) { clearTimeout(this._retry); this._retry = null; }
+      this._stopPing();
+      if (this.ws) {
+        try { this.ws.send(mqttDisconnectPacket()); } catch (e) {}
+        try { this.ws.close(); } catch (e) {}
+      }
+      this.ws = null; this.connected = false;
+    }
+  }
+
+  const parseSignalJson = raw => {
+    if (typeof raw !== "string" || raw.length > 16384) return null;
+    try { const o = JSON.parse(raw); return o && typeof o === "object" ? o : null; }
+    catch (e) { return null; }
+  };
+  const freshPresence = (o, now) => !!o && o.t === "host" &&
+    typeof o.hostId === "string" && /^[a-z0-9]{6,32}$/.test(o.hostId) &&
+    typeof o.ts === "number" && Math.abs((now || Date.now()) - o.ts) < 45000;
+
+  class RoomHost {
+    constructor(opts) {
+      opts = opts || {};
+      this.code = normalizeRoomCode(opts.code) || generateRoomCode(opts.rand);
+      this.autoCode = !normalizeRoomCode(opts.code);
+      this.netMode = normalizeNetMode(opts.netMode);
+      this.hostId = opts.hostId || randomId();
+      this.signaling = opts.signaling || new MqttSignaling(opts);
+      this.makePeer = opts.makePeer || (o => createHostPeer(o));
+      this.onPeer = opts.onPeer || (() => {});
+      this.onStatus = opts.onStatus || (() => {});
+      this.probeMs = opts.probeMs === undefined ? 600 : opts.probeMs;
+      this.maxPeers = opts.maxPeers || 6;
+      this.peers = new Map(); // nonce do cliente -> {peer, clientId, answered}
+      this.opened = false; this._heartbeat = null; this._seenPresence = null;
+      this.signaling.onMessage = (topic, payload) => this._onMessage(topic, payload);
+      const prevReconnect = this.signaling.onReconnect;
+      this.signaling.onReconnect = () => {
+        if (this.opened) this._publishPresence();
+        if (prevReconnect) prevReconnect();
+      };
+    }
+    _publishPresence() {
+      const t = roomTopics(this.code);
+      this.signaling.publish(t.presence,
+        { t: "host", hostId: this.hostId, netMode: this.netMode, ts: Date.now() }, true);
+    }
+    async open() {
+      await this.signaling.connect();
+      for (let attempt = 0; attempt < 6; attempt++) {
+        const topics = roomTopics(this.code);
+        this._seenPresence = null;
+        this.signaling.subscribe(topics.presence);
+        await new Promise(r => setTimeout(r, this.probeMs));
+        const seen = this._seenPresence;
+        if (seen && seen.hostId !== this.hostId && freshPresence(seen)) {
+          this.signaling.unsubscribe(topics.presence);
+          if (!this.autoCode)
+            throw new Error("código " + this.code + " já está em uso por outra sala");
+          this.code = generateRoomCode();
+          continue;
+        }
+        this.signaling.subscribe(topics.toHost);
+        this.opened = true;
+        this._publishPresence();
+        if (typeof setInterval !== "undefined") {
+          this._heartbeat = setInterval(() => this._publishPresence(), 10000);
+          if (this._heartbeat.unref) this._heartbeat.unref();
+        }
+        this.onStatus("open", this.code);
+        return this.code;
+      }
+      throw new Error("não achei um código de sala livre; tente criar de novo");
+    }
+    async _onMessage(topic, payload) {
+      const topics = roomTopics(this.code);
+      const msg = parseSignalJson(payload);
+      if (!msg) return;
+      if (topic === topics.presence) {
+        if (msg.hostId !== this.hostId) this._seenPresence = msg;
+        return;
+      }
+      if (topic !== topics.toHost || !this.opened) return;
+      if (msg.hostId !== this.hostId) return;
+      const from = typeof msg.from === "string" && /^[a-z0-9]{6,32}$/.test(msg.from)
+        ? msg.from : null;
+      if (!from) return;
+      if (msg.t === "join") {
+        let entry = this.peers.get(from);
+        if (!entry) {
+          if (this.peers.size >= this.maxPeers) return;
+          entry = { peer: null, clientId: "room" + from, answered: false, making: true };
+          this.peers.set(from, entry);
+          try {
+            entry.peer = await this.makePeer({ mode: this.netMode });
+          } catch (e) {
+            this.peers.delete(from);
+            this.onStatus("peer-error", e.message);
+            return;
+          }
+          entry.making = false;
+          this.onPeer(entry.peer, entry.clientId);
+        }
+        if (entry.peer && !entry.answered)
+          this.signaling.publish(topics.toClient(from),
+            { t: "offer", hostId: this.hostId, netMode: this.netMode,
+              code: entry.peer.offerCode });
+      } else if (msg.t === "answer") {
+        const entry = this.peers.get(from);
+        if (!entry || !entry.peer || entry.answered) return;
+        if (typeof msg.code !== "string" || msg.code.length > 8192 ||
+            !msg.code.startsWith("HMP")) return;
+        try {
+          await entry.peer.acceptAnswer(msg.code);
+          entry.answered = true;
+          this.onStatus("answered", entry.clientId);
+        } catch (e) { this.onStatus("answer-error", e.message); }
+      }
+    }
+    close() {
+      if (this._heartbeat) { clearInterval(this._heartbeat); this._heartbeat = null; }
+      if (this.opened)
+        this.signaling.publish(roomTopics(this.code).presence, "", true);
+      this.opened = false;
+      this.signaling.close();
+    }
+  }
+
+  class RoomClient {
+    constructor(opts) {
+      opts = opts || {};
+      this.code = normalizeRoomCode(opts.code);
+      if (!this.code) throw new Error("código de sala precisa ter 4 dígitos");
+      this.nonce = opts.nonce || randomId();
+      this.signaling = opts.signaling || new MqttSignaling(opts);
+      this.makePeer = opts.makePeer || ((code, o) => createClientPeer(code, o));
+      this.onPeer = opts.onPeer || (() => {});
+      this.onStatus = opts.onStatus || (() => {});
+      this.hostId = null; this.netMode = null; this.peer = null;
+      this._waiters = [];
+      this.signaling.onMessage = (topic, payload) => this._onMessage(topic, payload);
+      const prevReconnect = this.signaling.onReconnect;
+      this.signaling.onReconnect = () => {
+        if (this.hostId && !this.peer) this._sendJoin();
+        if (prevReconnect) prevReconnect();
+      };
+    }
+    _sendJoin() {
+      this.signaling.publish(roomTopics(this.code).toHost,
+        { t: "join", from: this.nonce, hostId: this.hostId });
+    }
+    _onMessage(topic, payload) {
+      const topics = roomTopics(this.code);
+      const msg = parseSignalJson(payload);
+      if (!msg) return;
+      if (topic === topics.presence && freshPresence(msg) && !this.hostId) {
+        this.hostId = msg.hostId;
+        this.netMode = normalizeNetMode(msg.netMode);
+        this._wake();
+      } else if (topic === topics.toClient(this.nonce) &&
+                 msg.t === "offer" && msg.hostId === this.hostId &&
+                 typeof msg.code === "string" && msg.code.length <= 8192 &&
+                 msg.code.startsWith("HMP") && !this._offer) {
+        this._offer = msg;
+        this._wake();
+      }
+    }
+    _wake() { this._waiters.splice(0).forEach(r => r()); }
+    _waitUntil(cond, timeoutMs, what) {
+      return new Promise((resolve, reject) => {
+        const started = Date.now();
+        const check = () => {
+          if (cond()) { cleanup(); resolve(); }
+          else if (Date.now() - started > timeoutMs) {
+            cleanup(); reject(new Error(what));
+          }
+        };
+        const timer = setInterval(check, 100);
+        const cleanup = () => clearInterval(timer);
+        this._waiters.push(check);
+        check();
+      });
+    }
+    async join(timeoutMs) {
+      const timeout = timeoutMs || 20000;
+      await this.signaling.connect();
+      const topics = roomTopics(this.code);
+      this.signaling.subscribe(topics.presence);
+      this.signaling.subscribe(topics.toClient(this.nonce));
+      this.onStatus("searching", this.code);
+      await this._waitUntil(() => !!this.hostId, Math.min(timeout, 12000),
+        "não achei sala com o código " + this.code +
+        ". Confira os 4 dígitos e se o anfitrião já criou a partida.");
+      this.onStatus("found", this.code);
+      this._sendJoin();
+      const resend = setInterval(() => { if (!this._offer) this._sendJoin(); }, 3000);
+      try {
+        await this._waitUntil(() => !!this._offer, timeout,
+          "a sala " + this.code + " não respondeu. Peça ao anfitrião " +
+          "para recriar a partida ou use o convite manual de reserva.");
+      } finally { clearInterval(resend); }
+      this.peer = await this.makePeer(this._offer.code, { mode: this.netMode });
+      this.onPeer(this.peer);
+      this.signaling.publish(topics.toHost,
+        { t: "answer", from: this.nonce, hostId: this.hostId,
+          code: this.peer.answerCode });
+      this.onStatus("answered", this.code);
+      return { peer: this.peer, hostId: this.hostId, netMode: this.netMode, code: this.code };
+    }
+    close() { this.signaling.close(); }
+  }
+
   const api = {
     encodeSignal, decodeSignal, parseMsg, cleanName, cleanShirt, cleanEmblem,
+    MQTT_BROKERS, normalizeRoomCode, generateRoomCode, roomTopics,
+    mqttConnectPacket, mqttSubscribePacket, mqttPublishPacket, mqttDecode,
+    MqttSignaling, RoomHost, RoomClient,
     STUN_SERVERS, normalizeNetMode, iceServersForMode, candidateTypes, hasSrflx,
     HostSession, ClientSession, createHostPeer, createClientPeer,
   };

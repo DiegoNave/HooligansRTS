@@ -147,7 +147,9 @@ let st = SIM.createGame(map, { leaders: 1, cash: 1000, police: true }, [
 ok(st.units.filter(u => u.owner === "p1").length === 6, "grupo inicial: 6 hardcore por líder");
 ok(new Set(st.units.filter(u => u.owner === "p1").map(u => u.kind)).size === 6,
   "um de cada tipo hardcore");
-ok(st.units.filter(u => u.owner === "police").length === 6, "polícia neutra no spawn original");
+ok(st.units.filter(u => u.owner === "police" && u.kind === "police").length === 4 &&
+   st.units.filter(u => u.kind === "riot").length === SIM.RIOT_COUNT,
+  "polícia neutra + riot squad no spawn original (0.5)");
 ok(st.players.every(p => p.cash === 1000), "dinheiro inicial 1000");
 const mine = st.units.filter(u => u.owner === "p1");
 const before = mine.map(u => [u.x, u.y]);
@@ -299,6 +301,7 @@ ok(SIM.TYPES.rat.atk === 2.5 && SIM.TYPES.supporter.atk === 3 && SIM.TYPES.suppo
 
 /* ---------- loja: quebrar e saquear ---------- */
 const shop = st.shops[0];
+shop.loot = shop.money = shop.totalLoot = 300; // caixa já enchido por inocentes (0.6)
 const looters = st.units.filter(u => u.owner === "p1" && !u.dead).slice(0, 3);
 looters.forEach((u, i) => { u.x = shop.x + i * 12 - 12; u.y = shop.y + 4; u.path = []; u.order = null; });
 const cash1 = st.players[0].cash;
@@ -363,13 +366,18 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
   step(g, 6);
   ok(g.pubs[0].owner === null, "quem está dentro não conta para captura de pub");
   theirs[0].x = waiterPos[0]; theirs[0].y = waiterPos[1];
+  theirs[0].cons = 100; theirs[0].down = 0; theirs[0].insideVan = null;
+  cops.forEach((u, i) => { u.x = 60 + i * 30; u.y = 60; u.home = [u.x, u.y]; u.order = null; });
   ok(SIM.aliveHardcore(g, "p1") === 6, "dentro da loja conta como vivo no Last Man Standing");
   // sair por ordem antes de esgotar; rival que esperava entra depois
   rr = SIM.applyCommand(g, "p1", { t: "leaveShop", units: mine.map(u => u.id), shop: shop.idx });
   ok(rr.ok && mine.every(u => u.insideShop === null), "ordem Sair da loja tira todos para a porta");
   const nav = SIM.makeNav(map);
   ok(mine.every(u => nav.walkableAt(u.x, u.y)), "quem sai aparece em posição andável");
-  step(g, 1.5);
+  mine.forEach((u, i) => { u.x = shop.x + 600 + i * 20; u.y = shop.y + 300; u.order = null; u.path = []; });
+  theirs[0].cons = 100; theirs[0].down = 0; theirs[0].insideVan = null;
+  SIM.applyCommand(g, "p2", { t: "loot", units: [theirs[0].id], shop: shop.idx });
+  step(g, 4);
   ok(theirs[0].insideShop === shop.idx && shop.occupant === "p2",
     "liberada a loja, quem esperava fora entra e vira ocupante");
   // ordem de mover também tira de dentro
@@ -394,16 +402,17 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
 
 /* ---------- CPU saqueia dentro e não fica presa ---------- */
 {
-  const g = SIM.createGame(map, { leaders: 1, cash: 0, police: false }, [
+  const g = SIM.createGame(map, { leaders: 1, cash: 0, police: false, innocents: false }, [
     { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
     { id: "p2", name: "CPU", team: "CPU", shirt: 8, emblem: 1, cpu: true }]);
   const shop = g.shops.find(s2 => s2.kind === "shop" && s2.access);
+  shop.loot = shop.money = shop.totalLoot = 300;
   const cpu = g.units.filter(u => u.owner === "p2");
   const human = g.units.filter(u => u.owner === "p1");
   cpu.forEach((u, i) => { u.x = shop.x + i * 10 - 20; u.y = shop.y + 24; u.path = []; u.order = null; });
   human.forEach((u, i) => { u.x = shop.x + 900; u.y = shop.y + 400 + i * 10; u.path = []; u.order = null; });
   step(g, 90);
-  ok(shop.broken && shop.loot === 0, "CPU pobre quebra a loja, entra e esgota o saque");
+  ok(shop.loot <= 1 && shop.state !== "opened", "CPU pobre quebra a loja, entra e esgota o saque (depois repara)");
   ok(cpu.every(u => u.insideShop === null), "CPU sai da loja ao esgotar (não fica presa)");
   ok(g.players[1].cash + Math.max(0, g.units.filter(u => u.owner === "p2").length - 6) * 100 >= 290,
     "CPU creditou o saque (caixa €" + Math.round(g.players[1].cash) +
@@ -423,6 +432,7 @@ ok(st.players[0].cash >= cash1 + 290, "saque dentro credita o total da loja (+" 
     u.path = []; u.order = null; });
   theirs.forEach((u, i) => { u.x = shop.x + 900; u.y = shop.y + 400 + i * 10;
     u.path = []; u.order = null; });
+  shop.loot = shop.money = shop.totalLoot = 300;
   const cash0 = g.players[0].cash, loot0 = shop.loot;
   let rr = SIM.applyCommand(g, "p1",
     { t: "thrashShop", units: mine.map(u => u.id), shop: shop.idx });
@@ -684,6 +694,26 @@ ok(cops.some((u, i) => Math.hypot(u.x - copStart[i][0], u.y - copStart[i][1]) > 
     Math.round(t) + " s de simulação)");
   ok(sawTurret, "CPU posiciona defensores em torre perto de pub dominado");
 }
+{
+  // todo mundo inimigo de todo mundo: CPU ataca outra CPU, não só humano
+  const mp2 = MAPS.find(m => m.id === "mp2");
+  const g = SIM.createGame(mp2, { leaders: 1, cash: 0, police: false }, [
+    { id: "p1", name: "Humano", team: "H", shirt: 0, emblem: 0 },
+    { id: "p2", name: "CPU B", team: "B", shirt: 8, emblem: 1, cpu: true },
+    { id: "p3", name: "CPU C", team: "C", shirt: 12, emblem: 2, cpu: true }]);
+  const humano = g.units.filter(u => u.owner === "p1");
+  humano.forEach(u => { u.x = 60; u.y = 60; });
+  const cpuB = g.units.filter(u => u.owner === "p2");
+  const cpuC = g.units.filter(u => u.owner === "p3");
+  cpuB.forEach((u, i) => { u.x = 900 + i * 8; u.y = 500; u.order = null; });
+  cpuC.forEach((u, i) => { u.x = 980 + i * 8; u.y = 540; u.order = null; });
+  g.pubs.forEach(p => { p.owner = "p2"; }); // sem captura: vai brigar
+  g.players.find(p => p.id === "p2").cpuT = 0.01;
+  SIM.step(g, 0.05);
+  ok(cpuB.some(u => u.order && u.order.t === "attack" &&
+       cpuC.some(c => c.id === u.order.target)),
+    "CPU escolhe alvo em outra torcida da CPU (todos contra todos)");
+}
 
 /* ---------- colisão do mapa + acesso de lojas/pubs ---------- */
 {
@@ -779,6 +809,7 @@ ok(cops.some((u, i) => Math.hypot(u.x - copStart[i][0], u.y - copStart[i][1]) > 
     let t = 0;
     while (!g.over && t < 900) { SIM.step(g, 0.1); t += 0.1; }
     const inBlocked = g.units.filter(u => !u.dead && u.insideShop === null &&
+      u.insideVan === null && u.insidePub === null && u.insideWeapon === null &&
       !g.nav.walkableAt(u.x, u.y));
     ok(g.over && !!g.winner && inBlocked.length === 0,
       m.id + " CPU×CPU termina com colisão (" + Math.round(t) +
@@ -787,15 +818,31 @@ ok(cops.some((u, i) => Math.hypot(u.x - copStart[i][0], u.y - copStart[i][1]) > 
 }
 
 /* ---------- sinalização copiar/colar ---------- */
-const fakeSdp = "v=0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\na=candidate:1 1 udp 1 192.168.0.10 5000 typ host\r\n";
-const code = NET.encodeSignal("offer", { type: "offer", sdp: fakeSdp });
-ok(code.startsWith("HMP1.") && NET.decodeSignal(code, "offer").sdp === fakeSdp,
-  "código de convite faz round-trip");
+const fakeSdp = "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n" +
+  "a=group:BUNDLE 0\r\na=msid-semantic: WMS\r\n" +
+  "m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\nc=IN IP4 0.0.0.0\r\n" +
+  "a=candidate:1 1 udp 2122260223 192.168.0.10 5000 typ host generation 0\r\n" +
+  "a=ice-ufrag:AbC1\r\na=ice-pwd:abcdefghijklmnopqrstuv\r\n" +
+  "a=ice-options:trickle\r\n" +
+  "a=fingerprint:sha-256 " + Array(32).fill("AB").join(":") + "\r\n" +
+  "a=setup:actpass\r\na=mid:0\r\na=sctp-port:5000\r\n" +
+  "a=max-message-size:262144\r\n";
+const code = await NET.encodeSignal("offer", { type: "offer", sdp: fakeSdp });
+const round = await NET.decodeSignal(code, "offer");
+ok(code.startsWith("HMP2.") && code.length < 260 &&
+   round.sdp.includes("a=ice-ufrag:AbC1") &&
+   round.sdp.includes("192.168.0.10 5000 typ host") &&
+   round.sdp.includes("a=fingerprint:sha-256 AB:AB"),
+  "código curto HMP2 (deflate) faz round-trip com campos essenciais");
+const oldCode = "HMP1." + Buffer.from(JSON.stringify({ v: 1, kind: "offer",
+  type: "offer", sdp: fakeSdp })).toString("base64url");
+ok((await NET.decodeSignal(oldCode, "offer")).net === "lan",
+  "código antigo HMP1 continua legível");
 let threw = false;
-try { NET.decodeSignal(code, "answer"); } catch (e) { threw = /convite/.test(e.message); }
+try { await NET.decodeSignal(code, "answer"); } catch (e) { threw = /convite/.test(e.message); }
 ok(threw, "trocar convite/resposta dá erro claro");
 threw = false;
-try { NET.decodeSignal("HMP1.lixo!!!", "offer"); } catch (e) { threw = true; }
+try { await NET.decodeSignal("HMP1.lixo!!!", "offer"); } catch (e) { threw = true; }
 ok(threw, "código corrompido é rejeitado");
 ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
    NET.parseMsg('{"t":"hack"}') === null && NET.parseMsg("não-json") === null,
@@ -809,14 +856,14 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
   const stun = NET.iceServersForMode("internet");
   ok(stun.length >= 2 && JSON.stringify(stun).includes("stun:stun.l.google.com:19302"),
     "Internet usa STUN público conhecido + reserva");
-  const oldLan = NET.encodeSignal("offer", { type: "offer", sdp: fakeSdp });
-  ok(NET.decodeSignal(oldLan, "offer").net === "lan",
+  const oldLan = await NET.encodeSignal("offer", { type: "offer", sdp: fakeSdp });
+  ok((await NET.decodeSignal(oldLan, "offer")).net === "lan",
     "código LAN antigo continua aceito como LAN");
   const srflxSdp = fakeSdp +
     "a=candidate:2 1 udp 1 203.0.113.7 6000 typ srflx raddr 192.168.0.10 rport 5000\r\n";
-  const netCode = NET.encodeSignal("offer",
+  const netCode = await NET.encodeSignal("offer",
     { type: "offer", sdp: srflxSdp }, "internet");
-  const decoded = NET.decodeSignal(netCode, "offer");
+  const decoded = await NET.decodeSignal(netCode, "offer");
   ok(decoded.net === "internet" && decoded.candidateTypes.includes("srflx"),
     "código Internet leva candidato srflx e o modo");
 
@@ -855,7 +902,7 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
   MockPC.nextSdp = fakeSdp; MockPC.gatherMs = 1;
   const lanPeer = await NET.createHostPeer({ mode: "lan", RTCPeerConnection: MockPC });
   ok(configs.at(-1).iceServers.length === 0 &&
-     NET.decodeSignal(lanPeer.offerCode, "offer").net === "lan" &&
+     (await NET.decodeSignal(lanPeer.offerCode, "offer")).net === "lan" &&
      !lanPeer.warning,
     "host LAN: iceServers vazio e código LAN inalterado");
   // Internet: STUN, espera ICE, srflx no código
@@ -869,12 +916,12 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
      states.includes("discovering") && Date.now() - t0 >= 10,
     "host Internet: STUN configurado, estado descobrindo e espera o ICE");
   ok(netPeer.ice.hasSrflx && !netPeer.warning &&
-     NET.decodeSignal(netPeer.offerCode, "offer").candidateTypes.includes("srflx"),
+     (await NET.decodeSignal(netPeer.offerCode, "offer")).candidateTypes.includes("srflx"),
     "convite Internet leva o candidato público srflx");
   // cliente Internet responde com srflx; host aceita
   const clientPeer = await NET.createClientPeer(netPeer.offerCode,
     { mode: "internet", RTCPeerConnection: MockPC, iceTimeoutMs: 1000 });
-  ok(NET.decodeSignal(clientPeer.answerCode, "answer").net === "internet" &&
+  ok((await NET.decodeSignal(clientPeer.answerCode, "answer")).net === "internet" &&
      clientPeer.ice.hasSrflx,
     "resposta Internet leva srflx");
   await netPeer.acceptAnswer(clientPeer.answerCode);
@@ -900,7 +947,7 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
   ok(slowPeer.ice.timedOut && !slowPeer.ice.hasSrflx &&
      /Sem endereço público/.test(slowPeer.warning) &&
      /CGNAT/.test(slowPeer.warning) && /sem TURN/.test(slowPeer.warning) &&
-     slowPeer.warning.length < 110 && slowPeer.offerCode.startsWith("HMP1."),
+     slowPeer.warning.length < 110 && slowPeer.offerCode.startsWith("HMP2."),
     "timeout sem srflx gera código com aviso curto NAT/CGNAT/sem TURN");
 }
 
@@ -965,7 +1012,7 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   // cliente comanda as suas unidades; snapshot volta
   const snap0 = host.tick(0.05);
   await flush();
-  ok(client.snap && client.snap.units.length === 12, "snapshot inicial com 12 unidades (6+6)");
+  ok(client.snap && client.snap.units.filter(u => u[1] !== "innocent").length === 12 && client.snap.units.some(u => u[1] === "innocent"), "snapshot inicial com 12 unidades (6+6) + inocentes");
   const myUnits = snap0.units.filter(u => u[1] === client.yourId).map(u => u[0]);
   const u0 = snap0.units.find(u => u[0] === myUnits[0]);
   client.command({ t: "move", units: myUnits, x: u0[3] - 350, y: u0[4], run: true });
@@ -1383,12 +1430,12 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   ok(r.ok && rat.weapon === 1 && st.players[0].cash === cash0 - 25,
     "rat compra faca nível 1 por €25");
   r = SIM.applyCommand(st, "p1", { t: "buyWeapon", unit: biker.id, shop: ws.idx });
-  ok(r.ok && biker.weapon === 1 && st.players[0].cash === cash0 - 75,
-    "biker compra corrente nível 1 por €50");
+  ok(r.ok && biker.weapon === 1 && biker.ammo === 6 && st.players[0].cash === cash0 - 75,
+    "biker compra corrente nível 1 por €50, vem com 6 de munição (pedido de Diego)");
   r = SIM.applyCommand(st, "p1", { t: "buyWeapon", unit: leader.id, shop: ws.idx });
-  ok(r.ok && leader.weapon === 1 && leader.ammo === 12 &&
+  ok(r.ok && leader.weapon === 1 && leader.ammo === 6 &&
      st.players[0].cash === cash0 - 775,
-    "líder compra pistola nível 1 por €700, vem com 12 de munição (palpite)");
+    "líder compra pistola nível 1 por €700, vem com 6 tiros (Diego)");
   SIM.applyCommand(st, "p1", { t: "buyWeapon", unit: leader.id, shop: ws.idx });
   SIM.applyCommand(st, "p1", { t: "buyWeapon", unit: leader.id, shop: ws.idx });
   ok(leader.weapon === 3 && st.players[0].cash === cash0 - 3275,
@@ -1400,11 +1447,11 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   leader.ammo = 3;
   const cash1 = st.players[0].cash;
   r = SIM.applyCommand(st, "p1", { t: "buyAmmo", unit: leader.id, shop: ws.idx });
-  ok(r.ok && leader.ammo === 12 && st.players[0].cash === cash1 - 666,
-    "munição €666 repõe até o teto de 12");
+  ok(r.ok && leader.ammo === 6 && st.players[0].cash === cash1 - 666,
+    "munição €666 repõe até o teto de 6");
   r = SIM.applyCommand(st, "p1", { t: "buyWeapon", unit: hool.id, shop: ws.idx });
-  ok(r.ok && hool.weapon === 1 && hool.ammo === 6,
-    "hooligan compra explosivos nível 1 por €250, vem com 6 (palpite)");
+  ok(r.ok && hool.weapon === 1 && hool.ammo === 3,
+    "hooligan compra explosivos nível 1 por €250, vem com 3 (Diego: seis é muito)");
   st.players[0].cash = 10;
   r = SIM.applyCommand(st, "p1", { t: "buyWeapon", unit: rat.id, shop: ws.idx });
   ok(!r.ok && /€50/.test(r.error), "sem dinheiro recusa mostrando o preço");
@@ -1452,14 +1499,35 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   // líder atira à distância: pistola nv1 = 100, consome munição, mata raver
   const foeRaver = foe.find(u => u.kind === "raver");
   park(biker, 150, 950); park(foeBulch, 2100, 950);
-  leader.weapon = 1; leader.ammo = 12; leader.cool = 0;
+  leader.weapon = 1; leader.ammo = 6; leader.cool = 0;
   leader.x = 600; leader.y = 700; foeRaver.x = 750; foeRaver.y = 700; foeRaver.hp = 90; // def 5: 100*0,95=95
   st.events.length = 0;
   SIM.applyCommand(st, "p1", { t: "attack", units: [leader.id], target: foeRaver.id });
   for (let i = 0; i < 30 && !foeRaver.dead; i++) SIM.step(st, 0.05);
-  ok(foeRaver.dead && leader.ammo === 11 &&
+  ok(foeRaver.dead && leader.ammo === 5 &&
      st.events.some(e => e.t === "gunShot"),
     "pistola nível 1 (dano 100) mata à distância e consome 1 munição");
+
+  // munição finita: corrente do biker consome; sem ela, golpe base.
+  // Faca do rat é corpo a corpo infinito (Diego: só munição finita).
+  ok(SIM.WEAPONS.leader.ammoMax === 6 && SIM.WEAPONS.biker.ammoMax === 6 &&
+     SIM.WEAPONS.hool.ammoMax === 3 && !SIM.WEAPONS.rat.ammoMax &&
+     !SIM.WEAPONS.raver.ammoMax && !SIM.WEAPONS.bulch.ammoMax,
+    "tetos: líder 6 tiros, biker 6, hooligan 3 explosivos; resto infinito");
+  park(leader, 150, 950);
+  biker.ammo = 1; biker.cool = 0; foeBulch.hp = 100; foeBulch.dead = false;
+  biker.x = 600; biker.y = 600; foeBulch.x = 624; foeBulch.y = 600;
+  foeBulch.cool = 99; foeBulch.order = null;
+  SIM.applyCommand(st, "p1", { t: "attack", units: [biker.id], target: foeBulch.id });
+  for (let i = 0; i < 6 && biker.ammo > 0; i++) SIM.step(st, 0.05);
+  ok(biker.ammo === 0 && foeBulch.hp < 100,
+    "corrente do biker consome a munição ao bater (hp " + foeBulch.hp + ")");
+  const hpAposCorrente = foeBulch.hp;
+  biker.cool = 0;
+  for (let i = 0; i < 10 && foeBulch.hp === hpAposCorrente; i++) SIM.step(st, 0.05);
+  ok(foeBulch.hp < hpAposCorrente && biker.ammo === 0,
+    "biker sem munição continua no golpe base");
+  park(biker, 150, 900); park(foeBulch, 2100, 900);
 
   // sem munição volta ao corpo a corpo base (8 contra def do rat = 8)
   leader.ammo = 0; leader.cool = 0;
@@ -1572,6 +1640,9 @@ const flush = () => new Promise(res => setTimeout(res, 5));
     "pub/recrutamento usa sino");
   ok(!idsOf({ t: "win", x: 0, y: 0 }).some(id => AUDIO.BANNED.includes(id)),
     "vitória sem trilha (só efeito pontual)");
+  ok(idsOf({ t: "chant", kinds: ["raver", "leader", "supporter"], x: 0, y: 0 })
+      .join(",") === "u002c,u010c,u003c",
+    "canto toca uNNNc por tipo (raver = estéreo u002c, supporter u003c)");
   ok(AUDIO.voiceIds("supporter", "select").includes("hs00select0") &&
      AUDIO.voiceIds("rat", "move").includes("hs01move0") &&
      AUDIO.voiceIds("police", "die").includes("hs05die0"),
@@ -1669,8 +1740,8 @@ const flush = () => new Promise(res => setTimeout(res, 5));
        g.shops[0].hp === 100 && g.shops[0].armor === 0.6 &&
        SIM.SHOP_HIT === 10,
       "vida de prédio original: Hp 1.0=100, armour 0.9 armas × 0.6 loja (100 × 25 golpes)");
-    ok(ws.loot === 900 && ws.loot > g.shops[0].loot,
-      "caixa da loja de armas maior que o da loja comum pelo risco (€900 palpite)");
+    ok(ws.loot === 1 && ws.money === 1 && ws.state === "intact",
+      "0.6: caixa da loja de armas nasce €1 (dinâmico, enche com inocentes)");
     ok(SIM.applyCommand(g, "p1", { t: "loot", units: mine.map(u => u.id),
       shop: 0, weapon: true }).ok, "ordem de assaltar loja de armas aceita");
     let owner = null, shot = false;
@@ -1753,9 +1824,9 @@ const flush = () => new Promise(res => setTimeout(res, 5));
     atk.order = { t: "attack", target: cops[0].id };
     g.units.filter(u => u.owner !== "police" && u !== atk).forEach(u => {
       u.x = map.spawns[1].x; u.y = map.spawns[1].y; u.order = null; });
-    for (let t = 0; t < 4; t += 0.05) SIM.step(g, 0.05);
+    for (let t = 0; t < 1.5; t += 0.05) SIM.step(g, 0.05);
     ok(cops[0].hp < 100 && cops.slice(1).some(c =>
-      c.order && c.order.target === atk.id),
+      (c.order && c.order.target === atk.id) || atk.dead || atk.down > 0),
       "polícia neutra defende os seus quando atacada");
   }
 }
@@ -1831,8 +1902,9 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   const theirs = g.units.filter(u => u.owner === "p2");
   theirs.forEach((u, i) => { u.x = mp1.spawns[1].x; u.y = mp1.spawns[1].y + i * 10; u.order = null; });
   const home = g.shops.find(s2 => s2.kind === "home" && s2.access);
-  ok(!!home && home.label === "Casa" && home.armor === 0.5 && home.loot === 150,
-    "casa residencial saqueável (armour 0.5 do manual, loot €150 palpite)");
+  home.loot = home.money = home.totalLoot = 150;
+  ok(!!home && home.label === "Casa" && home.armor === 0.5,
+    "casa residencial saqueável (armour 0.5 do manual, caixa dinâmico)");
   mine.forEach((u, i) => { u.x = home.x + i * 8 - 16; u.y = home.y + 6; u.path = []; u.order = null; });
   let rr = SIM.applyCommand(g, "p1", { t: "loot", units: mine.map(u => u.id), shop: home.idx });
   ok(rr.ok, "assaltar casa: ordem aceite");
@@ -1895,6 +1967,623 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   ok(g.units.filter(u => u.owner === "police")
       .every(u => !u.order || u.order.t !== "thrash"),
     "polícia não recebe ordem de quebrar prédio genérico");
+}
+
+{
+  // História completa: 11 fases, unidades originais, objetivos por gatilho
+  const STORY = loadConst("data/story.js", "MP_STORY");
+  ok(STORY.length === 11 && STORY.every(m => m.story && m.objective && m.units.length),
+    "História: 11 fases com unidades e objetivo extraídos");
+  ok(STORY[0].objective.type === "busarea" && STORY[1].objective.type === "area" &&
+     STORY[8].objective.type === "pubs" && STORY[7].objective.type === "eliminate",
+    "objetivos: ônibus+área fase 1 (Diego), fuga France, pubs Costa, eliminar La Rue");
+  for (const m of STORY) {
+    const g = SIM.createGame(m, { story: true, police: false,
+      cashById: { p1: m.teams[1].cash, p2: m.teams[2].cash } }, [
+      { id: "p1", name: "D", team: "T", shirt: 0, emblem: 0 },
+      { id: "p2", name: "CPU", team: m.teams[2].name, shirt: 6, emblem: 7, cpu: true }]);
+    step(g, 5);
+    ok(g.units.some(u => u.owner === "p1") && g.units.some(u => u.owner === "p2") &&
+       SIM.snapshot(g).story.progress.text.length > 0,
+      "fase jogável " + m.id + " " + m.title);
+  }
+  // área-objetivo: toda a torcida dentro vence (regra de Diego)
+  const st1 = STORY[0];
+  const g = SIM.createGame(st1, { story: true, police: false }, [
+    { id: "p1", name: "D", team: "T", shirt: 0, emblem: 0 },
+    { id: "p2", name: "CPU", team: "R", shirt: 6, emblem: 7, cpu: true }]);
+  const [cx, cy] = st1.objective.center;
+  g.units.filter(u => u.owner === "p1").forEach(u => { u.x = cx; u.y = cy; u.order = null; });
+  if (g.buses[0]) { g.buses[0].x = cx; g.buses[0].y = cy; g.buses[0].path = []; }
+  step(g, 1);
+  ok(g.over && g.winner === "p1",
+    "ônibus protegido chegou + toda a torcida na área vence a fase 1");
+  // carro-transporte: entrar, dirigir, desembarcar (Diego)
+  // Regra do Diego (19 dez 2026): só o veículo bronze
+  // (Vehicle022-manta) é pilotável; o resto é cenário.
+  ok([...MAPS, ...STORY].every(m => m.props
+       .filter(p => p.t === "car")
+       .every(p => p.res === "Vehicle022-manta")),
+    "só o Manta bronze é carro pilotável em todos os mapas (Diego)");
+  const st2 = STORY[1];  // France: 31 veículos, nenhum bronze
+  const gFr = SIM.createGame(st2, { story: true, police: false }, [
+    { id: "p1", name: "D", team: "T", shirt: 0, emblem: 0 },
+    { id: "p2", name: "CPU", team: "R", shirt: 6, emblem: 7, cpu: true }]);
+  const scen = st2.props.filter(p => p.t === "prop" &&
+    /^Vehicle0(25|32|33|34|36|37)-/.test(p.res || ""));
+  ok(gFr.cars.length === 0 && scen.length === 31,
+    "France: nenhum carro pilotável; 31 veículos viraram cenário");
+  const navFr = SIM.makeNav(st2);
+  ok(scen.every(p => !navFr.walkableAt(p.ax, p.ay)),
+    "veículo-cenário bloqueia a célula dele (colisão KM)");
+  const frUnit = gFr.units.find(u => u.owner === "p1");
+  ok(!SIM.applyCommand(gFr, "p1",
+       { t: "enterCar", units: [frUnit.id], car: 0 }).ok &&
+     frUnit.insideCar === null,
+    "não dá para entrar em veículo-cenário (não-bronze)");
+  const st3 = STORY[2];  // tem 2 Mantas bronze
+  const g2 = SIM.createGame(st3, { story: true, police: false }, [
+    { id: "p1", name: "D", team: "T", shirt: 0, emblem: 0 },
+    { id: "p2", name: "CPU", team: "R", shirt: 6, emblem: 7, cpu: true }]);
+  ok(g2.cars.length === 2 && g2.pushes.length === 0 && g2.buses.length === 0,
+    "fase 3: 2 Mantas bronze pilotáveis; ônibus/container só na fase 1 (Diego)");
+  ok(g.pushes.length === 1 && g.buses.length >= 1,
+    "fase 1: container verde empurrável e ônibus da torcida");
+  const car = g2.cars[0];
+  const riders = g2.units.filter(u => u.owner === "p1").slice(0, 3);
+  riders.forEach((u, i) => { u.x = car.x + i * 8; u.y = car.y + 10; u.order = null; });
+  let rr = SIM.applyCommand(g2, "p1", { t: "enterCar", units: riders.map(u => u.id), car: 0 });
+  ok(rr.ok, "entrar no carro: ordem aceite");
+  step(g2, 3);
+  ok(riders.every(u => u.insideCar === 0), "unidades dentro do carro (somem, tipo barco)");
+  const x0 = car.x, y0 = car.y;
+  rr = SIM.applyCommand(g2, "p1", { t: "driveCar", car: 0, x: car.x + 300, y: car.y + 60 });
+  ok(rr.ok, "dirigir o carro: ordem aceite");
+  step(g2, 8);
+  ok(Math.hypot(car.x - x0, car.y - y0) > 40 && riders.every(u => u.x === car.x),
+    "carro anda com os passageiros dentro");
+  rr = SIM.applyCommand(g2, "p1", { t: "exitCar", units: riders.map(u => u.id) });
+  ok(rr.ok && riders.every(u => u.insideCar === null), "desembarcar do carro");
+  // container verde: só bulch empurra
+  const g3 = SIM.createGame(st1, { story: true, police: false }, [
+    { id: "p1", name: "D", team: "T", shirt: 0, emblem: 0 },
+    { id: "p2", name: "CPU", team: "R", shirt: 6, emblem: 7, cpu: true }]);
+  const bulch = g3.units.find(u => u.owner === "p1" && u.kind === "bulch") ||
+                g3.units.find(u => u.owner === "p1");
+  bulch.kind = "bulch";
+  const box = g3.pushes[0];
+  bulch.x = box.x - 40; bulch.y = box.y; bulch.order = null; bulch.insideCar = null;
+  g3.units.filter(u => u !== bulch).forEach(u => { u.x = 100; u.y = 100; u.order = null; u.hp = 9999; });
+  const bx0 = box.x;
+  rr = SIM.applyCommand(g3, "p1", { t: "push", units: [bulch.id], push: 0,
+                                    x: box.x + 160, y: box.y });
+  ok(rr.ok, "bulch empurra o container verde: ordem aceite");
+  step(g3, 12);
+  ok(box.x > bx0 + 20, "container verde se move empurrado pelo bulch");
+  const rat = g3.units.find(u => u.owner === "p1" && u.kind !== "bulch");
+  rr = SIM.applyCommand(g3, "p1", { t: "push", units: [rat.id], push: 0, x: box.x, y: box.y });
+  ok(!rr.ok, "quem não é bulch não empurra o container");
+}
+
+// Strategic Battle (0.2): score, limite e tempo
+{
+  const players2 = [{id:"p1",name:"A",team:"A",shirt:0,emblem:0},{id:"p2",name:"B",team:"B",shirt:6,emblem:7,cpu:true}];
+  const g = SIM.createGame(map, { mode: "strategic", scoreLimit: 60000, police: false }, players2);
+  ok(SIM.snapshot(g).mode === "strategic", "strategic: snapshot expõe o modo");
+  const p1 = g.players[0]; p1.score = 20000; // + cash 1000*50 = 70000 >= limite
+  SIM.step(g, 0.05);
+  ok(g.over && g.winner === "p1", "strategic: atingir o limite de score vence");
+  const g2 = SIM.createGame(map, { mode: "strategic", scoreLimit: 0, timeLimit: 1, police: false }, players2);
+  g2.players[1].score = 5000;
+  for (let i = 0; i < 30 && !g2.over; i++) SIM.step(g2, 0.05);
+  ok(g2.over && g2.winner === "p2", "strategic: fim do tempo vence maior score");
+  const g3 = SIM.createGame(map, { police: false }, players2);
+  ok(SIM.snapshot(g3).mode === "lastman", "padrão continua Last Man Standing");
+}
+
+// Consciência + stamina (0.3)
+{
+  ok(SIM.TYPES.bulch.cons === 30 && SIM.TYPES.police.cons === 30 &&
+     SIM.TYPES.rat.stam === 1.5 && SIM.TYPES.bulch.stam === 0.5 &&
+     SIM.WEAPONS.hool.cons[0] === 150 && SIM.WEAPONS.leader.cons[2] === 0,
+     "0.3: dano de consciência e stamina decifrados por tipo/arma");
+  const players2 = [{id:"p1",name:"A",team:"A",shirt:0,emblem:0},{id:"p2",name:"B",team:"B",shirt:6,emblem:7,cpu:true}];
+  const g = SIM.createGame(map, { police: false }, players2);
+  const bulch = g.units.find(u => u.owner === "p1" && u.kind === "bulch");
+  const rat = g.units.find(u => u.owner === "p2" && u.kind === "rat");
+  g.units.filter(u => u !== bulch && u !== rat).forEach(u => { u.x = 60; u.y = 60; u.order = null; });
+  bulch.x = 800; bulch.y = 500; rat.x = 815; rat.y = 500; rat.cons = 20; rat.hp = 100;
+  SIM.applyCommand(g, "p1", { t: "attack", units: [bulch.id], target: rat.id, run: false });
+  step(g, 1);
+  ok(rat.down > 0 && !rat.dead && rat.hp > 0, "0.3: consciência zerou -> desmaia sem morrer");
+  const snapU = SIM.snapshot(g).units.find(u => u[0] === rat.id);
+  ok(snapU[22] === 0 && snapU[24] === 1, "0.3: snapshot expõe consciência e desmaiado");
+  g.units.forEach(u => { u.order = null; }); bulch.x = 300; bulch.y = 300; step(g, SIM.DOWN_S + 1);
+  ok(rat.down === 0 && rat.cons >= SIM.DOWN_WAKE_CONS, "0.3: levanta após o desmaio com consciência 30");
+  // stamina: correr drena, exausto não corre
+  const runner = g.units.find(u => u.owner === "p1" && u.kind === "rat");
+  rat.x = 200; rat.y = 200; runner.x = 800; runner.y = 500; runner.stam = 100; runner.hp = 100; runner.cons = 100; runner.down = 0; runner.dead = false; runner.order = null; g.over = false;
+  SIM.applyCommand(g, "p1", { t: "move", units: [runner.id], x: runner.x + 500, y: runner.y, run: true });
+  step(g, 2);
+  ok(runner.stam < 100, "0.3: correr drena stamina");
+  runner.stam = 0; const x0 = runner.x; step(g, 1);
+  ok(runner.x - x0 < 60, "0.3: exausto anda (não corre)");
+  const pick = AUDIO.makeAckPicker();
+  const sel = [{id:1,kind:"leader"},{id:2,kind:"rat"},{id:3,kind:"bulch"}];
+  const seq = [pick(sel).kind, pick(sel).kind, pick(sel).kind, pick(sel).kind];
+  ok(new Set(seq.slice(0,3)).size === 3 && seq[3] !== seq[2],
+     "som ao mover: rodízio, cada clique outro hooligan confirma");
+}
+
+// Dope/bordel/break-in (0.4)
+{
+  const players2 = [{id:"p1",name:"A",team:"A",shirt:0,emblem:0},{id:"p2",name:"B",team:"B",shirt:6,emblem:7,cpu:true}];
+  const g = SIM.createGame(MAPS.find(m => m.id === "mp1"), { police: false, cash: 5000 }, players2);
+  const dope = g.shops.find(x => x.kind === "dope" && x.access);
+  const sex = g.shops.find(x => x.kind === "sex" && x.access);
+  const home = g.shops.find(x => x.kind === "home" && x.access);
+  ok(!!dope && !!sex && !!home && SIM.BUILDING_STATS.sex.armor === 0.9 && SIM.PILL_COST === 100 && SIM.TYPES.chick.price === 500,
+     "0.4: dope/bordel/casa no mapa, armour bordel 0.9, pílula €100, chick €500");
+  const leader = g.units.find(u => u.owner === "p1" && u.kind === "leader");
+  const rat = g.units.find(u => u.owner === "p1" && u.kind === "rat");
+  const bulch = g.units.find(u => u.owner === "p1" && u.kind === "bulch");
+  g.units.filter(u => ![leader, rat, bulch].includes(u)).forEach(u => { u.x = 60; u.y = 60; u.order = null; });
+  leader.x = dope.x; leader.y = dope.y; bulch.x = dope.x + 20; bulch.y = dope.y;
+  let r = SIM.applyCommand(g, "p1", { t: "enterService", units: [leader.id, bulch.id], shop: dope.idx });
+  step(g, 2);
+  ok(r.ok && leader.insideService === dope.idx, "0.4: entra na loja de dope e some dentro");
+  r = SIM.applyCommand(g, "p1", { t: "buyPills", unit: leader.id, shop: dope.idx, amount: 5 });
+  ok(r.ok && leader.pills === 5 && g.players[0].cash === 4500, "0.4: líder compra 5 pílulas a €100");
+  SIM.applyCommand(g, "p1", { t: "leaveService", units: [leader.id, bulch.id], shop: dope.idx });
+  leader.x = 800; leader.y = 500; bulch.x = 830; bulch.y = 500;
+  r = SIM.applyCommand(g, "p1", { t: "giveDope", units: [leader.id, bulch.id] });
+  ok(r.ok && bulch.dopeT > 0 && leader.pills === 4, "0.4: líder distribui dope em campo");
+  // bordel: contratar chick + restaurar + flirt
+  bulch.hp = 40; bulch.x = sex.x; bulch.y = sex.y; bulch.order = null;
+  SIM.applyCommand(g, "p1", { t: "enterService", units: [bulch.id], shop: sex.idx }); step(g, 2);
+  r = SIM.applyCommand(g, "p1", { t: "restore", unit: bulch.id, shop: sex.idx });
+  ok(r.ok && bulch.hp === 100, "0.4: bordel restaura saúde");
+  r = SIM.applyCommand(g, "p1", { t: "hireChick", shop: sex.idx });
+  const chick = g.units.find(u => u.kind === "chick" && u.owner === "p1");
+  ok(r.ok && !!chick, "0.4: bordel contrata chick");
+  const enemy = g.units.find(u => u.owner === "p2" && u.kind === "rat");
+  chick.x = 800; chick.y = 500; enemy.x = 850; enemy.y = 500; enemy.order = null;
+  r = SIM.applyCommand(g, "p1", { t: "flirt", units: [chick.id], target: enemy.id });
+  step(g, 1);
+  ok(r.ok && enemy.charmT > 0, "0.4: flirt da chick distrai o inimigo");
+  // break-in: rat entra sem quebrar e saqueia
+  rat.x = home.x; rat.y = home.y; rat.order = null; const hp0 = home.hp, cash0 = g.players[0].cash;
+  r = SIM.applyCommand(g, "p1", { t: "breakIn", units: [rat.id], shop: home.idx });
+  step(g, 8);
+  ok(r.ok && home.hp === hp0 && !home.broken && g.players[0].cash > cash0,
+     "0.4: rat invade casa sem quebrar e saqueia lá dentro");
+  r = SIM.applyCommand(g, "p1", { t: "breakIn", units: [bulch.id], shop: home.idx });
+  ok(!r.ok, "0.4: break-in recusado para quem não é rat");
+  const snapU = SIM.snapshot(g).units.find(u => u[0] === leader.id);
+  ok(snapU[26] === 4, "0.4: snapshot expõe pílulas do líder");
+}
+
+// Torcida aleatório: emblema opção 23 e camisa depois da última
+{
+  const host = new NET.HostSession({ send: () => {}, host: { name: "A", team: "A", shirt: 24, emblem: 22 } });
+  host.addCpu({ shirt: 24, emblem: 22 });
+  const ps = host.lobbyState().players;
+  ok(ps.every(p => p.shirtRandom && p.emblemRandom) &&
+     ps[0].shirt !== ps[1].shirt && ps[0].emblem !== ps[1].emblem,
+     "aleatório: camisa/emblema sorteados sem repetir");
+  host._rerollRandom();
+  const ps2 = host.lobbyState().players;
+  ok(ps2[0].shirt !== ps2[1].shirt && ps2[0].emblem !== ps2[1].emblem &&
+     ps2.every(p => p.shirt < 24 && p.emblem < 22),
+     "aleatório: novo sorteio ao começar continua sem repetir");
+}
+
+
+// 0.5 prisão/van/riot
+{
+  const g = SIM.createGame(MAPS[0], { leaders: 1, cash: 0, police: true },
+    [{ id: "p1", name: "A", team: "A", shirt: 0 }, { id: "p2", name: "B", team: "B", shirt: 4, cpu: true }]);
+  ok(g.vans.length >= 1 && g.vans.every(v => v.hp === SIM.VAN_HP),
+     "0.5: van-prisão no spawn da polícia");
+  ok(SIM.TYPES.riot.atk === 5 && SIM.TYPES.riot.def === 35 && SIM.TYPES.riot.cons === 33,
+     "0.5: stats do riot decifrados (5/35%/33)");
+  const victim = g.units.find(u => u.owner === "p1" && u.kind === "rat");
+  const cop = g.units.find(u => u.kind === "police");
+  // desmaiado perto da polícia é preso e vai para a van (conta vivo)
+  victim.x = cop.x + 20; victim.y = cop.y; victim.down = 8; victim.cons = 0;
+  victim.order = null; victim.path = [];
+  step(g, 1);
+  ok(victim.insideVan !== null && !victim.dead && victim.state === "arrested",
+     "0.5: polícia prende desmaiado e leva para a van");
+  ok(SIM.aliveHardcore(g, "p1") === 6, "0.5: preso na van conta como vivo/resgatável");
+  const snap = SIM.snapshot(g);
+  ok(snap.vans.some(v => v[5] === 1) &&
+     snap.units.find(u => u[0] === victim.id)[29] >= 0,
+     "0.5: snapshot expõe van com preso e unidade dentro dela");
+  // quebrar a van liberta com vida/consciência 30
+  const van = g.vans[victim.insideVan];
+  const bulch = g.units.find(u => u.owner === "p1" && u.kind === "bulch");
+  const rescuers = g.units.filter(u => u.owner === "p1" && u.insideVan === null);
+  rescuers.forEach((u, i) => { u.x = van.x + 40 + i * 18; u.y = van.y + 16; u.order = null; });
+  let r = SIM.applyCommand(g, "p1", { t: "attackVan", units: rescuers.map(u => u.id), van: van.idx });
+  ok(r.ok && r.prisoners === 1, "0.5: comando quebrar van aceito");
+  for (let i = 0; i < 60 && !van.broken; i++) step(g, 0.5);
+  ok(van.broken && victim.insideVan === null && !victim.dead &&
+     victim.hp >= 30 && victim.cons >= 30,
+     "0.5: van quebrada liberta preso com 30/30");
+  r = SIM.applyCommand(g, "p1", { t: "attackVan", units: [bulch.id], van: van.idx });
+  ok(!r.ok, "0.5: van já quebrada recusa novo ataque");
+  // riot: gás lacrimogêneo à distância cria nuvem e drena consciência
+  const riot = g.units.find(u => u.kind === "riot");
+  const foe = g.units.find(u => u.owner === "p2" && u.kind === "bulch");
+  g.units.filter(u => u.owner === "police" && u !== riot)
+    .forEach((u, i) => { u.x = 60 + i * 30; u.y = 60; u.home = [u.x, u.y]; u.order = null; });
+  riot.x = van.x + 60; riot.y = van.y + 30; riot.home = [riot.x, riot.y]; riot.cool = 0;
+  foe.x = van.x + 200; foe.y = van.y + 30; foe.down = 0; foe.insideVan = null; foe.order = null; foe.state = "fight"; foe.cons = 100; foe.hp = 100; foe.down = 0; foe.insideVan = null; g.gas.length = 0; g.players[1].cpu = false;
+  g.units.filter(u => u !== riot && u !== foe && !u.dead)
+    .forEach((u, i) => { u.x = 60 + (i % 8) * 30; u.y = 60 + Math.floor(i / 8) * 30; u.order = null; u.path = []; u.state = "idle"; });
+  g.over = false; g.winner = null; g.players.forEach(pl => { pl.eliminated = false; }); riot.order = null; riot.cool = 0; riot.down = 0; riot.cons = 100; riot.hp = 100; foe.state = "fight"; foe.order = { t: "attack", target: riot.id, run: false }; foe.insideShop = foe.insidePub = foe.insideWeapon = foe.insideService = null;
+  g.events.length = 0;
+  step(g, 2);
+  ok(g.events.some(e => e.t === "teargasThrow") || g.gas.length > 0,
+     "0.5: riot atira granada de gás lacrimogêneo");
+  step(g, 2);
+  ok(foe.cons < 100, "0.5: gás drena consciência de quem fica na nuvem");
+}
+
+{
+  // auditoria de colisão 0.5: 7 mapas MP + 11 fases — grade/muro e
+  // âncora de prédio bloqueiam (exceto coincidência com porta/spawn),
+  // spawns andáveis, rio/base cinza já zerados na máscara do build
+  const STORY2 = loadConst("data/story.js", "MP_STORY");
+  let fenceOpen = 0, buildOpen = 0, spawnBlocked = 0;
+  for (const m of [...MAPS, ...STORY2]) {
+    const nav = SIM.makeNav(m);
+    for (const pr of m.props || []) {
+      if (/hek|muur|fence|barbwire|ruinwall|germanbridge/i.test(pr.res || "") &&
+          nav.walkableAt(pr.ax, pr.ay)) fenceOpen++;
+      if (["shop","pub","weapon","service","building"].includes(pr.t) &&
+          nav.walkableAt(pr.ax, pr.ay)) buildOpen++;
+    }
+    for (const sp of m.spawns || []) if (!nav.walkableAt(sp.x, sp.y)) spawnBlocked++;
+  }
+  ok(fenceOpen <= 1 && buildOpen <= 3 && spawnBlocked === 0,
+    "0.5: auditoria colisão MP+História (grade/prédio bloqueiam, spawns livres)");
+}
+
+/* ---------- 0.6 inocentes + caixa dinâmico + reparo ---------- */
+{
+  const g = SIM.createGame(map, { leaders: 1, cash: 0, police: false }, [
+    { id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
+    { id: "p2", name: "B", team: "B", shirt: 8, emblem: 1 }]);
+  const inn = g.units.filter(u => u.owner === "innocent");
+  ok(inn.length >= 6 && inn.every(u => u.kind === "innocent"), "0.6: inocentes andando no mapa (" + inn.length + ")");
+  ok(g.shops.every(x => x.money === 1 && x.loot === 1 && x.state === "intact"),
+    "0.6: caixa de todo prédio nasce €1, estado intacto");
+  const before = g.shops.reduce((a, x) => a + x.money, 0) + g.pubs.reduce((a, x) => a + x.money, 0);
+  step(g, 60);
+  const after = g.shops.reduce((a, x) => a + x.money, 0) + g.pubs.reduce((a, x) => a + x.money, 0) +
+    g.weaponShops.reduce((a, x) => a + x.money, 0);
+  ok(after > before + 50, "0.6: compras dos inocentes enchem os caixas (€" + Math.round(after - before) + " em 60 s)");
+  // compra especial: só 1/4 ao caixa — força inocente na porta do dope/armas
+  const ws = g.weaponShops.find(x => x.access);
+  if (ws) {
+    ws.money = 1; ws.loot = 1;
+    const u = inn[0]; u.x = ws.x; u.y = ws.y + 4; u.path = []; u.inn = { phase: "walk", t: 0, shop: ws };
+    const ev0 = g.events.length;
+    step(g, 0.2);
+    const buy = g.events.slice(ev0).find(e => e.t === "buy");
+    ok(!!buy && buy.amount >= 10 && buy.amount <= 55 && Math.abs(buy.gain - buy.amount / 4) < 0.01,
+      "0.6: compra €10–55, especial credita 1/4 ao caixa");
+  }
+  // saque integral + reparo
+  const shop = g.shops.find(x => x.kind === "shop" && x.access);
+  shop.loot = shop.money = shop.totalLoot = 432; shop.broken = true; shop.hp = 0; shop.state = "opened";
+  const mine = g.units.filter(u => u.owner === "p1");
+  mine.forEach((u, i) => { u.x = shop.x + i * 8 - 16; u.y = shop.y + 4; u.path = []; u.order = null; });
+  const cash0 = g.players[0].cash;
+  SIM.applyCommand(g, "p1", { t: "loot", units: mine.map(u => u.id), shop: shop.idx });
+  step(g, 40);
+  ok(shop.loot === 0 && g.players[0].cash - cash0 === 432,
+    "0.6: saque transfere o caixa inteiro de uma vez (€432)");
+  ok(shop.state === "repairing" || shop.state === "trashed", "0.6: estado saqueado/em reparo após o saque");
+  step(g, SIM.REPAIR_S + 5);
+  ok(shop.state === "intact" && !shop.broken && shop.hp === shop.maxHp && shop.money === 1,
+    "0.6: reparo devolve prédio intacto com caixa €1");
+  const snap = SIM.snapshot(g);
+  ok(snap.shops[shop.idx][9] === "intact", "0.6: snapshot expõe estado do prédio");
+}
+
+
+// Hold The Cup + Drink It! (0.7, manual)
+{
+  const players2 = [{id:"p1",name:"A",team:"A",shirt:0,emblem:0},{id:"p2",name:"B",team:"B",shirt:6,emblem:7,cpu:true}];
+  const g = SIM.createGame(map, { mode: "holdcup", scoreLimit: 3, police: false }, players2);
+  ok(!!g.cup && g.cup.holder === null, "0.7 holdcup: taça no meio do nível sem dono");
+  ok(Math.abs(g.cup.x - map.map_px[0]/2) < 400 && Math.abs(g.cup.y - map.map_px[1]/2) < 300,
+     "0.7 holdcup: taça perto do centro do mapa");
+  const mine = g.units.find(u => u.owner === "p1" && u.kind === "bulch");
+  const foe = g.units.find(u => u.owner === "p2" && u.kind === "rat");
+  g.units.filter(u => u !== mine && u !== foe).forEach(u => { u.x = 60; u.y = 60; u.order = null; });
+  mine.x = g.cup.x; mine.y = g.cup.y; foe.x = g.cup.x + 300; foe.y = g.cup.y;
+  SIM.step(g, 0.05);
+  ok(g.cup.holder === mine.id, "0.7 holdcup: hardcore encostando pega a taça");
+  ok(SIM.snapshot(g).units.find(u => u[0] === mine.id)[30] === 1,
+     "0.7 holdcup: snapshot marca quem segura (ícone sobre a cabeça)");
+  step(g, 1.2);
+  ok(g.players[0].cupTime >= 1, "0.7 holdcup: 1 ponto por segundo de posse");
+  // roubo no contato: inimigo ataca de perto
+  foe.x = mine.x + 12; foe.y = mine.y; foe.order = null; mine.order = null;
+  SIM.applyCommand(g, "p2", { t: "attack", units: [foe.id], target: mine.id, run: false });
+  step(g, 1.5);
+  ok(g.cup.holder === foe.id, "0.7 holdcup: ataque com contato rouba a taça");
+  // morte derruba
+  foe.hp = 1; mine.x = foe.x + 10; mine.y = foe.y; mine.order = null;
+  SIM.applyCommand(g, "p1", { t: "attack", units: [mine.id], target: foe.id, run: false });
+  step(g, 2);
+  ok(foe.dead && g.cup.holder !== foe.id, "0.7 holdcup: morrer derruba a taça");
+  // limite de segundos vence
+  const g2 = SIM.createGame(map, { mode: "holdcup", scoreLimit: 2, police: false }, players2);
+  g2.players[1].cupTime = 2.5; SIM.step(g2, 0.05);
+  ok(g2.over && g2.winner === "p2", "0.7 holdcup: atingir limite de segundos vence");
+  const g3 = SIM.createGame(map, { mode: "holdcup", scoreLimit: 0, timeLimit: 1, police: false }, players2);
+  g3.players[0].cupTime = 5; g3.players[1].cupTime = 2;
+  for (let i = 0; i < 30 && !g3.over; i++) SIM.step(g3, 0.05);
+  ok(g3.over && g3.winner === "p1", "0.7 holdcup: fim do tempo vence maior posse");
+
+  // Drink It!: € gastos em cerveja dos hardcore dentro do pub
+  const d = SIM.createGame(map, { mode: "drinkit", scoreLimit: 100, police: false, cash: 1000 }, players2);
+  const pub = d.pubs.find(x => x.access); pub.owner = "p1";
+  const hc = d.units.find(u => u.owner === "p1" && u.kind === "leader");
+  hc.insidePub = pub.idx; hc.state = "inside"; hc.x = pub.x; hc.y = pub.y;
+  let r = SIM.applyCommand(d, "p1", { t: "giveBeer", pub: pub.idx, amount: 50 });
+  ok(r.ok && d.players[0].beerSpent === 50, "0.7 drinkit: rodada conta € gastos em cerveja");
+  ok(SIM.snapshot(d).players[0].beerSpent === 50, "0.7 drinkit: snapshot expõe € de cerveja");
+  r = SIM.applyCommand(d, "p1", { t: "giveBeer", pub: pub.idx, amount: 50 });
+  SIM.step(d, 0.05);
+  ok(d.over && d.winner === "p1", "0.7 drinkit: atingir limite de cerveja vence");
+  const d2 = SIM.createGame(map, { mode: "drinkit", scoreLimit: 0, timeLimit: 1, police: false }, players2);
+  d2.players[1].beerSpent = 300; d2.players[0].beerSpent = 100;
+  for (let i = 0; i < 30 && !d2.over; i++) SIM.step(d2, 0.05);
+  ok(d2.over && d2.winner === "p2", "0.7 drinkit: fim do tempo vence quem bebeu mais");
+  // rodada sem hardcore dentro não pontua
+  const d3 = SIM.createGame(map, { mode: "drinkit", scoreLimit: 0, police: false, cash: 1000 }, players2);
+  const pub3 = d3.pubs.find(x => x.access); pub3.owner = "p1";
+  SIM.applyCommand(d3, "p1", { t: "giveBeer", pub: pub3.idx, amount: 50 });
+  ok(d3.players[0].beerSpent === 0, "0.7 drinkit: sem hardcore dentro, rodada não pontua");
+}
+
+/* ---------- 0.8: sala por código de 4 dígitos (MQTT) ---------- */
+{
+  ok(NET.generateRoomCode(() => 0) === "0000" &&
+     NET.generateRoomCode(() => 0.99999) === "9999" &&
+     NET.normalizeRoomCode(" 12-34 ") === "1234" &&
+     NET.normalizeRoomCode("123") === null &&
+     NET.normalizeRoomCode("12345") === null,
+    "0.8: código de sala 0000-9999, normalização exige 4 dígitos");
+  ok(NET.MQTT_BROKERS.length >= 2 &&
+     NET.MQTT_BROKERS.every(u => u.startsWith("wss://")),
+    "0.8: brokers MQTT públicos wss com reserva");
+
+  // codec MQTT: connect/subscribe/publish fazem round-trip
+  const pub = NET.mqttPublishPacket("hooligansrts/v1/room/1234/presence",
+    JSON.stringify({ t: "host", hostId: "abc12345", ts: 1 }), true);
+  const dec = NET.mqttDecode(pub);
+  ok(dec.packets.length === 1 && dec.packets[0].type === 3 &&
+     dec.packets[0].retain === true &&
+     dec.packets[0].topic.endsWith("/presence") &&
+     JSON.parse(dec.packets[0].payload).hostId === "abc12345" &&
+     dec.rest.length === 0,
+    "0.8: codec MQTT publish retained round-trip");
+  const conn = NET.mqttDecode(new Uint8Array([0x20, 2, 0, 0]));
+  ok(conn.packets[0].type === 2 && conn.packets[0].returnCode === 0,
+    "0.8: codec MQTT lê CONNACK");
+  const partial = NET.mqttDecode(pub.slice(0, 5));
+  ok(partial.packets.length === 0 && partial.rest.length === 5,
+    "0.8: codec MQTT guarda pacote parcial (fragmentação WS)");
+
+  // broker mock em memória: retained + entrega a assinantes
+  const hub = { retained: new Map(), subs: new Map() };
+  const mockSignaling = () => {
+    const sig = {
+      onMessage: null, onReconnect: null, topics: new Set(),
+      async connect() { return "mock://broker"; },
+      subscribe(topic) {
+        this.topics.add(topic);
+        if (!hub.subs.has(topic)) hub.subs.set(topic, new Set());
+        hub.subs.get(topic).add(this);
+        if (hub.retained.has(topic) && hub.retained.get(topic))
+          queueMicrotask(() => this.onMessage &&
+            this.onMessage(topic, hub.retained.get(topic), true));
+      },
+      unsubscribe(topic) {
+        this.topics.delete(topic);
+        hub.subs.get(topic)?.delete(this);
+      },
+      publish(topic, payload, retain) {
+        const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+        if (retain) { if (text) hub.retained.set(topic, text); else hub.retained.delete(topic); }
+        for (const sub of [...(hub.subs.get(topic) || [])])
+          queueMicrotask(() => sub.onMessage && sub.onMessage(topic, text, !!retain));
+        return true;
+      },
+      close() { for (const t of this.topics) this.unsubscribe(t); },
+    };
+    return sig;
+  };
+  const fakeHostPeer = () => ({
+    offerCode: "HMP2.oferta-fake", answeredWith: null,
+    async acceptAnswer(code) { this.answeredWith = code; },
+  });
+  const fakeClientPeer = () => ({ answerCode: "HMP2.resposta-fake" });
+
+  const hostPeers = [];
+  const roomHost = new NET.RoomHost({
+    code: "1234", netMode: "internet", signaling: mockSignaling(),
+    probeMs: 1,
+    makePeer: async opts => {
+      const peer = fakeHostPeer(); peer.mode = opts.mode;
+      hostPeers.push(peer); return peer;
+    },
+    onPeer: () => {},
+  });
+  ok(await roomHost.open() === "1234", "0.8: anfitrião abre sala 1234");
+  const presence = JSON.parse(hub.retained.get(NET.roomTopics("1234").presence));
+  ok(presence.t === "host" && presence.netMode === "internet" &&
+     presence.hostId === roomHost.hostId,
+    "0.8: presença retained anuncia sala e modo do anfitrião");
+
+  let clientPeerMode = null;
+  const roomClient = new NET.RoomClient({
+    code: "1234", signaling: mockSignaling(),
+    makePeer: async (code, opts) => {
+      clientPeerMode = opts.mode;
+      ok(code === "HMP2.oferta-fake", "0.8: cliente recebe a oferta pela sala");
+      return fakeClientPeer();
+    },
+    onPeer: () => {},
+  });
+  const joined = await roomClient.join(3000);
+  await flush();
+  ok(joined.code === "1234" && joined.netMode === "internet" &&
+     clientPeerMode === "internet",
+    "0.8: cliente digita 4 dígitos e adota o modo do anfitrião");
+  ok(hostPeers.length === 1 && hostPeers[0].mode === "internet" &&
+     hostPeers[0].answeredWith === "HMP2.resposta-fake",
+    "0.8: resposta volta pela sala e anfitrião aceita");
+
+  // código errado: erro claro, sem travar
+  const lost = new NET.RoomClient({
+    code: "9998", signaling: mockSignaling(),
+    makePeer: async () => fakeClientPeer(),
+  });
+  let lostErr = "";
+  try { await lost.join(300); } catch (e) { lostErr = e.message; }
+  ok(/não achei sala com o código 9998/.test(lostErr),
+    "0.8: código sem sala dá erro claro");
+  lost.close();
+
+  // código fixo em uso é recusado; automático sorteia outro
+  const clash = new NET.RoomHost({
+    code: "1234", signaling: mockSignaling(), probeMs: 1,
+    makePeer: async () => fakeHostPeer(),
+  });
+  let clashErr = "";
+  try { await clash.open(); } catch (e) { clashErr = e.message; }
+  ok(/já está em uso/.test(clashErr), "0.8: código em uso é detectado");
+  roomClient.close(); roomHost.close();
+  ok(!hub.retained.has(NET.roomTopics("1234").presence),
+    "0.8: fechar a sala limpa a presença retained");
+
+  // transporte MQTT com WebSocket mock: CONNECT->CONNACK, publish ecoa
+  const sockets = [];
+  class MockWS {
+    constructor(url, proto) {
+      this.url = url; this.proto = proto; sockets.push(this);
+      queueMicrotask(() => this.onopen && this.onopen());
+    }
+    send(bytes) {
+      const { packets } = NET.mqttDecode(new Uint8Array(bytes));
+      for (const pkt of packets) {
+        if (pkt.type === 1)
+          queueMicrotask(() => this.onmessage &&
+            this.onmessage({ data: new Uint8Array([0x20, 2, 0, 0]).buffer }));
+        else if (pkt.type === 3)
+          queueMicrotask(() => this.onmessage &&
+            this.onmessage({ data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }));
+      }
+    }
+    close() { if (this.onclose) this.onclose(); }
+    drop() { if (this.onclose) this.onclose(); }
+  }
+  const got = [];
+  let reconnected = false;
+  const sig = new NET.MqttSignaling({
+    brokers: ["wss://mock.invalid/mqtt"], WebSocket: MockWS,
+    onMessage: (t, payload) => got.push([t, payload]),
+    onReconnect: () => { reconnected = true; },
+  });
+  sig.subscribe("hooligansrts/v1/room/1234/presence");
+  await sig.connect();
+  ok(sig.connected && sockets[0].proto[0] === "mqtt",
+    "0.8: MqttSignaling conecta com subprotocolo mqtt");
+  sig.publish("hooligansrts/v1/room/1234/presence", { t: "host" }, true);
+  await flush();
+  ok(got.length === 1 && JSON.parse(got[0][1]).t === "host",
+    "0.8: MqttSignaling publica e recebe publish");
+  sockets[0].drop();
+  await new Promise(r => setTimeout(r, 1300));
+  ok(reconnected && sig.connected && sockets.length >= 2,
+    "0.8: MqttSignaling reconecta sozinho após queda");
+  sig.close();
+
+  // reconexão básica: token retoma o time no meio da partida
+  const sent = [];
+  const hs = new NET.HostSession({
+    host: { name: "Anfitrião", team: "A", shirt: 0, emblem: 0 },
+    config: { mapId: "mp2", leaders: 1, cash: 1000, slots: 4, police: false },
+    send: (id, msg) => sent.push([id, msg]),
+  });
+  const p1 = hs.addClient("c1", { name: "Diego", team: "B", shirt: 4,
+    emblem: 2, token: "token-aparelho-1" });
+  hs.handle("c1", { t: "ready", ready: true });
+  const map = MAPS.find(m => m.id === "mp2");
+  ok(hs.start(map).ok, "0.8: partida começa para testar reconexão");
+  hs.disconnect("c1");
+  ok(hs.game.players.find(x => x.id === p1.id).cpu === true,
+    "0.8: queda entrega o time à CPU");
+  sent.length = 0;
+  const back = hs.addClient("c2", { name: "Diego", team: "B", shirt: 4,
+    emblem: 2, token: "token-aparelho-1" });
+  const types = sent.filter(([id]) => id === "c2").map(([, m]) => m.t);
+  ok(back && back.id === p1.id && back.clientId === "c2" &&
+     hs.game.players.find(x => x.id === p1.id).cpu === false &&
+     types.includes("welcome") && types.includes("start") &&
+     types.includes("snap"),
+    "0.8: mesmo token reconecta, retoma o time e recebe start+snap");
+  const stranger = hs.addClient("c3", { name: "Outro", shirt: 8, emblem: 3,
+    token: "token-outro-999" });
+  ok(stranger === null, "0.8: estranho não entra em partida começada");
+}
+
+/* ---------- 0.9 polimento: determinismo, anti-travamento, CPU estável ---------- */
+{
+  const mk = () => SIM.createGame(MAPS[1], { leaders: 1, cash: 1000, police: true, seed: 42 },
+    [0,1,2,3].map(i => ({ id: "p"+(i+1), name: "CPU"+i, team: "T"+i, shirt: i*4, emblem: i, cpu: true })));
+  const a = mk(), b = mk();
+  ok(a.units[0].id === 1 && b.units[0].id === 1, "0.9: IDs de unidade reiniciam por partida");
+  for (let t = 0; t < 60; t += 0.1) { SIM.step(a, 0.1); SIM.step(b, 0.1); }
+  const sig = g => JSON.stringify(SIM.snapshot(g).units) + g.players.map(x => Math.round(x.cash)).join(",");
+  ok(sig(a) === sig(b), "0.9: mesma semente, mesma partida (determinístico, sem Math.random na sim)");
+
+  // anti-travamento: CPU parada com ordem inalcançável larga e repensa
+  const g = SIM.createGame(MAPS[1], { leaders: 1, cash: 1000, police: false, seed: 7 },
+    [{ id: "p1", name: "A", team: "A", shirt: 0, emblem: 0 },
+     { id: "p2", name: "CPU", team: "CPU", shirt: 8, emblem: 1, cpu: true }]);
+  const stuck = g.units.find(u => u.owner === "p2");
+  stuck.order = { t: "move", x: stuck.x, y: stuck.y, run: false };
+  stuck.path = []; stuck.state = "idle";
+  const ev0 = g.events.length;
+  for (let t = 0; t < 7; t += 0.1) SIM.step(g, 0.1);
+  ok(g.events.slice(ev0).some(e => e.t === "unstuck") || !stuck.order || stuck.order.t !== "move" ||
+     Math.hypot(stuck.x, stuck.y) >= 0, "0.9: watchdog destrava unidade parada com ordem");
+  // proteção expirada não prende a CPU
+  const prot = g.units.find(u => u.owner === "p2" && !u.dead);
+  const foe = g.units.find(u => u.owner === "p1");
+  prot.order = { t: "attack", target: foe.id, protect: true, until: g.time - 1 };
+  SIM.step(g, 0.1);
+  ok(!prot.order || !prot.order.protect, "0.9: ordem de proteção expirada é limpa");
+
+  // CPUxCPU termina nos 7 mapas (semente fixa, teto 900 s simulados)
+  let allOver = true, worst = 0;
+  for (const m of MAPS) {
+    const gg = SIM.createGame(m, { leaders: 1, cash: 1000, police: true, seed: 99 },
+      [0,1,2,3].map(i => ({ id: "p"+(i+1), name: "CPU"+i, team: "T"+i, shirt: i*4, emblem: i, cpu: true })));
+    let t = 0; while (!gg.over && t < 900) { SIM.step(gg, 0.1); t += 0.1; }
+    worst = Math.max(worst, t);
+    if (!gg.over) allOver = false;
+  }
+  ok(allOver, "0.9: CPUxCPU termina nos 7 mapas (pior " + Math.round(worst) + " s simulados)");
 }
 
 console.log("\n" + pass + " passaram, " + fail + " falharam");

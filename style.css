@@ -197,7 +197,7 @@ button:disabled,input:disabled,select:disabled,textarea:disabled{opacity:.55;cur
 .idPreview figcaption{font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#8f1218}
 .idPreview img{width:min(150px,80%);aspect-ratio:1;object-fit:contain;image-rendering:pixelated;display:block;margin:8px auto}
 .idPreview strong{display:block;overflow-wrap:anywhere}
-.storyBriefing{background:#fff;border-left:6px solid #b5121b;padding:10px 12px;font-weight:700}
+.storyBriefing{background:#fff;border-left:6px solid #b5121b;padding:10px 12px;font-weight:700;max-width:560px;overflow-wrap:break-word}
 .storyList{list-style:none;margin:12px 0;padding:0;display:grid;gap:7px}
 .storyList button{width:100%;display:flex;justify-content:space-between;gap:12px;text-align:left;align-items:center}
 .storyList .state{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#8f1218;white-space:nowrap}
@@ -784,3 +784,200 @@ body[data-layout="vertical"] .idPreviewCompact #profileEmblemPreview{width:40px;
 body[data-layout="vertical"] .torcidaGrid{gap:2px}
 body[data-layout="vertical"] .panelScroll label{margin:3px 0}
 body[data-layout="vertical"] .pickLabel{margin:6px 0 3px}
+
+/* print de Diego (18 dez 2026): lista de mapas já nascia aberta —
+   #mapGrid.mapList{display:grid} vencia .pickList[hidden] por
+   especificidade (ID). Idem camisa/emblema. Suspenso fechado é
+   fechado: só abre ao clicar no botão. */
+#mapGrid[hidden],#shirtGrid[hidden],#emblemGrid[hidden],
+.pickList[hidden],.storyWindow[hidden]{display:none!important}
+
+/* nativo <dialog> (camisa/emblema/missões): janela suspensa do
+   navegador com showModal, visual anos 2000 mantido; fechado por
+   padrão (sem open não aparece). Mapa segue suspenso próprio porque
+   o <select> nativo não mostra miniatura ao lado do nome. */
+dialog.pickList,dialog.storyWindow{margin:auto;color:inherit}
+dialog.pickList{width:min(680px,calc(100vw - 24px));max-height:min(72dvh,560px)}
+dialog.storyWindow{width:min(760px,calc(100vw - 24px));max-height:min(78dvh,620px)}
+dialog.pickList::backdrop,dialog.storyWindow::backdrop{background:rgba(0,0,0,.45)}
+body[data-layout="vertical"] dialog.pickList{width:auto;margin:0}
+
+/* barra inteira do HUD vira botão laranja (Diego): canto a canto,
+   mesma largura da tabela do HUD embaixo, tracejadozinho e nome
+   HUD centralizado; clicar recolhe, clicar de novo traz de volta.
+   Espaço continua atalho. */
+#btnHudToggle{display:block;width:100%;box-sizing:border-box;flex:none;
+  align-self:stretch;margin:6px 0 0;padding:5px 10px;text-align:center;
+  font-size:13px;letter-spacing:3px;cursor:pointer;
+  background:linear-gradient(#ffb25e,#e8892b 55%,#b45f12);color:#101216;
+  border:2px dashed #2c3644;border-radius:3px 3px 0 0;font-weight:900}
+#btnHudToggle:hover{filter:brightness(1.07)}
+body[data-layout="vertical"] #btnHudToggle{min-height:38px}
+
+/* setas avançar/voltar (Diego): uma linha camisa, embaixo escudo;
+   mapa idem — um por vez, sem grade nem lista aberta */
+.arrowRow{display:flex;align-items:stretch;gap:6px;margin:4px 0 8px}
+.arrowBtn{flex:none;width:44px;min-height:48px;font-size:18px;font-weight:900;
+  cursor:pointer;background:linear-gradient(#ffb25e,#e8892b 55%,#b45f12);
+  color:#101216;border:2px solid #2c3644;border-radius:4px}
+.arrowBtn:hover{filter:brightness(1.07)}
+.arrowPick{flex:1;min-width:0;display:flex;align-items:center;justify-content:center;text-align:center;gap:10px;
+  padding:6px 10px;background:#fff;border:2px solid #8b98a8;border-radius:4px;
+  font-weight:700;overflow:hidden}
+.arrowPick img{height:42px;width:auto;max-width:84px;object-fit:contain;flex:none}
+.arrowPick span{white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:break-word;line-height:1.1}
+body[data-layout="vertical"] .arrowBtn{width:52px;min-height:54px}
+body[data-layout="vertical"] #mapPickImg{display:none}
+
+/* munição finita visível no retrato do HUD (líder/biker/hooligan) */
+.ammoBadge{position:absolute;right:1px;bottom:5px;background:rgba(20,24,32,.88);color:#ffd27a;font-size:10px;font-weight:700;line-height:1;padding:2px 3px;border-radius:3px;pointer-events:none}
+.ammoBadge.empty{color:#ff7a6b}
+
+/* 0.2 auditoria Briga MP: config com modo/score/tempo sem estourar
+   o painel — grade compacta, Começar sempre visível, sem rolagem */
+.configGrid{grid-template-columns:repeat(2,minmax(0,1fr));gap:3px 8px}
+.configGrid label{font-size:12px;line-height:1.15;margin:1px 0;min-width:0}
+.configGrid select{min-height:30px;padding:2px 4px;font-size:13px}
+.configGrid .check{align-self:center;padding-bottom:0}
+.mapPreview{margin:4px 0}.mapPreview img{width:118px;height:56px}
+.configHint{margin:4px 0 0;font-size:12px}
+.brigaCol h3{margin:4px 0 3px}
+#startRow{flex-wrap:wrap;gap:6px}
+#startHint{flex-basis:100%}
+body[data-layout="vertical"] .configGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+body[data-layout="vertical"] .configGrid select{min-height:38px}
+body[data-layout="vertical"] .configGrid label{font-size:12px}
+body[data-layout="vertical"] #playerList{flex:none}
+body[data-layout="vertical"] #startRow{position:sticky;bottom:0;background:inherit}
+
+/* regra geral: anterior + desenho/item no centro + seguinte */
+.arrowHiddenSelect{display:none!important}
+.arrowRowSmall{margin:2px 0}
+.arrowRowSmall .arrowBtn{width:34px;min-height:34px;font-size:14px}
+.arrowRowSmall .arrowPick{padding:4px 6px;font-size:13px}
+#storyPickImg{height:64px;max-width:150px}
+body[data-layout="vertical"] #storyPickImg{display:none}
+
+.hpBar.consBar{background:#4da3ff;display:block;height:3px}
+.hpBar.stamBar{background:#ffd76a;display:block;height:2px}
+
+/* Diego: recrutar = foto do boneco numa linha só, sem texto/corte */
+#pubPopupBody .recruitGrid{display:flex;flex-wrap:nowrap;gap:5px}
+#pubPopupBody .recruitGrid button{flex:1;min-width:0;min-height:52px;padding:3px 1px;
+  display:flex;flex-direction:column;align-items:center;gap:1px;font-size:11px}
+#pubPopupBody .recruitGrid img{width:34px;height:34px;object-fit:contain}
+body[data-layout="vertical"] #pubPopupBody .recruitGrid{display:flex}
+body[data-layout="vertical"] #pubPopupBody .recruitGrid img{width:30px;height:30px}
+#weaponPopupBody .weaponRow{grid-template-columns:auto minmax(0,1fr) auto auto}
+#weaponPopupBody .weaponFace{width:34px;height:34px;object-fit:contain}
+
+/* Briga MP: valor das setas inteiro e legível, sem reticências */
+.configGrid .arrowRowSmall .arrowBtn{width:26px;min-height:34px}
+.configGrid .arrowRowSmall .arrowPick{padding:3px 4px;font-size:12px}
+body[data-layout="vertical"] .configGrid .arrowRowSmall .arrowBtn{width:28px}
+.radialBreak{left:70px;top:5px;font-size:20px}
+
+/* Jogadores na sala: lista inteira visível, ninguém atrás dos botões */
+#playerList{flex:none;overflow:visible;gap:4px}
+#playerList li{min-height:36px;padding:3px 7px}
+#playerList img{width:24px;height:24px}
+#playerList img.emblem{width:26px;height:26px}
+#startRow{margin-top:6px;position:static;z-index:auto}
+
+/* Diego: rótulos da Briga MP centralizados e setinha no centro do botão */
+.configGrid label{text-align:center}
+.arrowBtn{display:flex;align-items:center;justify-content:center;padding:0;line-height:1;text-align:center}
+/* História: botão de canto a canto, texto das fases embaixo */
+#btnStoryRumble{width:100%;display:block;font-size:20px;font-weight:900;letter-spacing:1px;padding:12px}
+.storyStartRow{display:block}
+#storyStatus{display:block;text-align:center;margin-top:6px}
+
+/* 0.5 prints Diego: seletor LAN/Internet tocável no smartphone e
+   folha de convite legível sem corte nos dois layouts */
+.netPick{position:relative;z-index:5;flex-wrap:wrap}
+.netPick button{min-height:44px;padding:8px 14px;font-size:14px;
+  touch-action:manipulation;cursor:pointer}
+.netPick button[aria-pressed="true"]{background:#8f1218;color:#fff;
+  border-color:#5c0b10;font-weight:900}
+body[data-layout="vertical"] .netPick{width:100%}
+body[data-layout="vertical"] .netPick button{flex:1;min-height:48px;font-size:15px}
+#inviteBox{display:flex;flex-direction:column;gap:6px;overflow-y:auto}
+#inviteBox[hidden]{display:none}
+#inviteBox .inviteSteps,#clientPanel .inviteSteps{margin:2px 0;padding-left:20px;
+  line-height:1.35}
+#inviteBox .status,#clientPanel .status{white-space:normal;overflow-wrap:anywhere}
+.codeDetails textarea{width:100%;box-sizing:border-box;resize:vertical;
+  font-size:12px;overflow-wrap:anywhere}
+#clientPanel{display:flex;flex-direction:column;gap:6px;min-height:0;
+  overflow-y:auto;padding-right:2px}
+#clientPanel[hidden]{display:none}
+#clientPanel .brigaCol{flex:none}
+body[data-layout="vertical"] #clientPanel .inviteSteps{display:block;font-size:13px}
+body[data-layout="vertical"] .codeDetails textarea{height:56px;font-size:13px}
+body[data-layout="vertical"] #inviteBox{bottom:8px}
+
+/* 0.8: sala por código de 4 dígitos */
+.roomCodeBig{font-size:64px;font-weight:900;letter-spacing:18px;text-align:center;
+  line-height:1.05;padding:8px 0 8px 18px;color:#8f1218;background:#fff;
+  border:3px solid #8f1218;border-radius:12px}
+.roomHint{text-align:center;margin:4px 0}
+.roomJoinRow{align-items:stretch}
+.roomCodeInput{flex:0 0 150px;font-size:40px;font-weight:900;letter-spacing:10px;
+  text-align:center;padding:6px 0 6px 10px;border:3px solid #8f1218;border-radius:12px}
+body[data-layout="vertical"] .roomCodeBig{font-size:56px}
+body[data-layout="vertical"] .roomCodeInput{flex:1;font-size:36px;min-height:64px}
+body[data-layout="vertical"] #btnJoinRoom{min-height:64px;font-size:17px}
+
+/* 1.0.1 print Diego: janela de convite cobrindo o painel inteiro,
+   sem vazar rodapé (limites/setinhas/texto vermelho) e sem rolagem */
+#inviteBox{inset:6px;bottom:6px;z-index:40;overflow:hidden;gap:4px;
+  padding:10px 14px;background:#f8f5ee}
+#inviteBox .roomCodeBig{font-size:46px;padding:2px 0 2px 14px}
+#inviteBox h3{margin:2px 0}
+#inviteBox .roomHint{margin:0;font-size:13px;line-height:1.3}
+#inviteBox .status{margin:0;min-height:0;font-size:13px}
+#inviteBox .inviteSteps{font-size:13px;line-height:1.3}
+#inviteBox .inviteActions .inviteBig{min-height:44px;padding:6px 10px;font-size:15px}
+#inviteBox .codeDetails{margin:0}
+#inviteBox .codeDetails summary{padding:2px 0;font-size:13px}
+body[data-layout="vertical"] #inviteBox{inset:4px;bottom:4px;padding:8px 10px}
+body[data-layout="vertical"] #inviteBox .roomCodeBig{font-size:42px}
+
+/* 1.0.3 print Diego: Sobre reorganizado para bater com o layout do
+   menu — cabeçalho com selo de versão, grade O jogo | Controles,
+   nota curta e créditos no rodapé. Sem textão, sem rolagem, sem
+   corte embaixo, nos dois layouts. */
+#panel-sobre .aboutCard{display:flex;flex-direction:column;gap:8px;
+  height:100%;overflow:hidden;padding:12px 16px}
+.aboutHead{display:flex;align-items:center;justify-content:space-between;
+  gap:12px;border-bottom:4px solid #b5121b;padding-bottom:6px}
+.aboutHead h2{margin:0;border-bottom:none;padding:0}
+.aboutVersion{flex:none;background:#b5121b;color:#fff;font-weight:900;
+  letter-spacing:.04em;text-transform:uppercase;font-size:12.5px;
+  padding:4px 12px;border-radius:999px;border:2px solid #5f090f}
+#panel-sobre .aboutLead{margin:0;font-size:14.5px;line-height:1.4;color:#26282e}
+.aboutGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);
+  gap:12px;flex:1;min-height:0}
+.aboutBox{background:rgba(255,255,255,.72);border:2px solid rgba(20,20,22,.45);
+  border-radius:4px;padding:10px 12px;overflow:hidden}
+.aboutBox h3{margin:0 0 7px;font-size:14px}
+.aboutList{margin:0;padding-left:18px;display:grid;gap:6px;
+  font-size:13.5px;line-height:1.38;color:#33353b}
+#panel-sobre .aboutBox .help{gap:5px 12px;margin:0;font-size:13.5px;
+  line-height:1.38}
+#panel-sobre .aboutNote{margin:0;font-size:12.5px;line-height:1.38;color:#55585f}
+.aboutFoot{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap;
+  border-top:2px solid rgba(20,20,22,.35);padding-top:8px}
+#panel-sobre .aboutFoot p{margin:0;font-size:13px;line-height:1.38;color:#33353b}
+#panel-sobre .aboutCrew{text-align:right}
+body[data-layout="vertical"] #panel-sobre .aboutCard{gap:6px;padding:10px 12px}
+body[data-layout="vertical"] .aboutGrid{grid-template-columns:minmax(0,1fr);
+  gap:8px}
+body[data-layout="vertical"] #panel-sobre .aboutLead{font-size:13px}
+body[data-layout="vertical"] .aboutList{font-size:12.5px;gap:4px}
+body[data-layout="vertical"] #panel-sobre .aboutBox{padding:8px 10px}
+body[data-layout="vertical"] #panel-sobre .aboutBox .help{font-size:12.5px;gap:4px 10px}
+body[data-layout="vertical"] #panel-sobre .aboutNote{font-size:11.5px}
+body[data-layout="vertical"] .aboutFoot{gap:6px;padding-top:6px}
+body[data-layout="vertical"] #panel-sobre .aboutFoot p{font-size:12px}
+body[data-layout="vertical"] #panel-sobre .aboutCrew{text-align:left}

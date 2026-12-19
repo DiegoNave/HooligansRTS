@@ -11,6 +11,8 @@ GAME = os.environ.get('GAME', os.path.join(ROOT, '..', 'game'))
 V3 = os.path.join(ROOT, '..', 'engine_v3')
 sys.path.insert(0, os.path.join(V3, 'tools'))
 sys.path.insert(0, os.path.join(ROOT, 'build'))
+if os.path.isdir(os.path.join(ROOT, 'tools')):
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))
 import x13
 import hgt as hgtmod
 from levelparse import parse_logix_objects
@@ -87,7 +89,7 @@ for m in maps:
           f"{m['id']} spawns = slots Player1/2/3/4 do original")
     check(m['police']['orig'] == [slots[3]['x'], slots[3]['y']],
           f"{m['id']} spawn da polícia = slot Police do original")
-    gw, gh, km_walk, _water, terrain = km_data(files['Logix'])
+    gw, gh, km_walk, _water, terrain, _sectors = km_data(files['Logix'])
     # pegada/base dos edifícios (Diego): nenhuma célula andável dentro do
     # paralelogramo atrás da fachada de prédio/loja/casa/pub/armas
     foot = set()
@@ -213,7 +215,8 @@ required_sfx = ['hs01select0', 'hs01move0', 'hs02enter0', 'hs07loot0',
                 'u001p', 'u002k', 'u005p', 'u007h', 'u009f', 'u010p', 'u012k',
                 'alarm', 'bell', 'brick1', 'mnbtclick2', 'mnbtclick3',
                 'obstglass1', 'spb1', 'spc1', 'spd1', 'polkick1',
-                'shotgun', 'explode', 'bomb', 'molotov']
+                'shotgun', 'explode', 'bomb', 'molotov',
+                'u001c', 'u002c', 'u003c', 'u007c', 'u009c', 'u010c', 'u012c']
 check(all(sid in sfx for sid in required_sfx),
       f'SFX essenciais presentes ({len(sfx)} no pacote)')
 check(all(len(v) > 1000 for v in sfx.values()), 'SFX em mp3/base64 não vazios')
@@ -240,6 +243,21 @@ check(all(m.get('walk_components') and
           m.get('terrain', {}).get('water_walkable') == 0
           for m in manifest['maps']),
       'manifest: rotas viáveis, pegada/base cinza/rio sem célula andável nos 7 mapas')
+check(len(manifest.get('story', [])) == 11 and all(
+          m.get('footprint_walkable') == 0 and
+          m.get('terrain', {}).get('base_walkable') == 0 and
+          m.get('terrain', {}).get('water_walkable') == 0
+          for m in manifest['story']),
+      'manifest: pegada/base cinza/rio sem célula andável nas 11 fases da História')
+check(all(k in open('build/build_mp.py').read() for k in
+          ('stationlvl', 'stationloods', 'treinloods', 'havenloods',
+           'busstation', 'gasstationsides', 'minigarage')),
+      'colisão: estação/telhado e galpões semelhantes na pegada profunda')
+_st1 = next(m for m in manifest.get('story', []) if m['id'] == 'st1')
+check(_st1.get('tile_structure_cells', 0) > 1000 and
+      _st1.get('tile_structure_walkable') == 0,
+      'colisão 1.0.2: estação STATION NOORD (só-de-tile) sem célula '
+      f"andável ({_st1.get('tile_structure_cells')} células de pegada)")
 # Menu no layout original: assets gerados dos arquivos de menu do jogo,
 # exatamente 5 funções em português e nenhum controle removido pelo Diego.
 menu = manifest.get('menu') or {}
@@ -292,8 +310,10 @@ check(all(f'<span class="menuBtnLabel">{label}</span>' in index_html
 check(not re.search(r'game\s*speed|scroll\s*speed', index_html, re.I),
       'sem controle de velocidade de jogo/rolagem no menu')
 check('id="optVolume"' in index_html and 'id="btnProfileConfirm"' in index_html and
-      'id="storyList"' in index_html and 'Last Man Standing' in index_html,
-      'menu tem Confirmar da Torcida, lista da História, Briga MP e volume SFX')
+      'id="storyPrev"' in index_html and 'id="storyNext"' in index_html and
+      'storyWindow' not in index_html and 'Last Man Standing' in index_html and
+      index_html.count('data-arrow-for=') >= 18,
+      'menu tem Confirmar, missão por setas (sem janela suspensa), Briga MP, volume e todo seletor em setas')
 # Regressão 18 dez 2026: zip só-código sem data/ gerado abria com menu morto
 # (app.js morria em MP_MAPS). Sem dados: aviso + menu vivo + começar travado.
 app_js_early = open(os.path.join(ROOT, 'app.js')).read()
@@ -310,23 +330,25 @@ check('id="dataMissingNotice"' in index_html and
 # HUD dentro do jogo + radial da loja: retratos e ícones originais.
 hud = manifest.get('hud') or {}
 check(all(src in main_pack for src in hud.get('sources', [])) and
-      len(hud.get('sources', [])) == 23,
+      len(hud.get('sources', [])) == 25,
       'fontes do HUD existem no Hooligans.x13 original '
-      '(ifup01/02/03/05/07/09/10/12 + brck/loot/att e versões claras)')
+      '(ifup01/02/03/05/06/07/09/10/11/12 + brck/loot/att e versões claras)')
 hud_files = []
 collect_menu_files(hud.get('files', {}))
 # collect_menu_files acumula em menu_files; separa os de HUD pelo caminho
 hud_files = [rel for rel in menu_files if rel.startswith('data/hud/')]
-check(len(hud_files) == 26 and
+check(len(hud_files) == 30 and
       all(os.path.getsize(os.path.join(ROOT, rel)) > 60 for rel in hud_files),
-      f'26 assets de HUD gerados em data/hud/ ({len(hud_files)} no manifest)')
+      f'30 assets de HUD gerados em data/hud/ ({len(hud_files)} no manifest)')
 check(all(os.path.exists(os.path.join(ROOT, 'data/hud', f'drunk-{n}.png'))
           for n in range(2, 11)) and
       hud.get('drunk') == [str(n) for n in range(2, 11)],
       'emoticon DRUNK original drunkicn0002-0010 gerado em data/hud/')
+check(os.path.exists(os.path.join(ROOT, 'data/hud/icon-cup.png')),
+      'ícone da taça original cup.gif gerado em data/hud/ (Hold The Cup)')
 check(all(Image.open(os.path.join(ROOT, 'data/hud', f'portrait-{kind}.png')).size == (42, 42)
           for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch',
-                       'supporter', 'police', 'owner')) and
+                       'supporter', 'police', 'owner', 'chick')) and
       all(Image.open(os.path.join(ROOT, 'data/hud', f'icon-{name}.png')).size == (29, 29)
           for name in ('brick', 'brick-light', 'loot', 'loot-light',
                        'thrash', 'thrash-light')),
@@ -334,9 +356,9 @@ check(all(Image.open(os.path.join(ROOT, 'data/hud', f'portrait-{kind}.png')).siz
 app_js = open(os.path.join(ROOT, 'app.js')).read()
 net_js = open(os.path.join(ROOT, 'net.js')).read()
 check(re.findall(r'data-radial="([^"]+)"', index_html) ==
-      ['brick', 'loot', 'chant', 'thrash'] and
+      ['brick', 'loot', 'chant', 'breakIn', 'thrash'] and
       all(f'data/hud/icon-{name}.png' in index_html
-          for name in ('brick', 'loot', 'chant', 'thrash')) and
+          for name in ('brick', 'loot', 'chant', 'breakin', 'thrash')) and
       'data/hud/portrait-' in app_js and
       '<span>Jogar tijolo</span>' not in index_html and
       '<span>Assaltar €</span>' not in index_html and
@@ -345,7 +367,7 @@ check(re.findall(r'data-radial="([^"]+)"', index_html) ==
       '.radialBtn span' not in style_css and
       '#radialHint' not in style_css and
       all(f'aria-label="{label}"' in index_html for label in
-          ('Jogar tijolo', 'Assaltar', 'Cantar', 'Quebrar sem assaltar')),
+          ('Jogar tijolo', 'Assaltar', 'Cantar', 'Break-in do rat', 'Quebrar sem assaltar')),
       'radial só com desenhos (sem textos visíveis) e retratos no HUD')
 check('function openBrickRadial' in app_js
       and '#radialMenu.pileOnly{width:43px;height:43px' in style_css
@@ -430,17 +452,17 @@ check('.panelScroll{overflow:hidden;padding:24px 52px 62px;' in style_css
       and all(x in index_html for x in
               ('id="mapPick"', 'id="shirtPick"', 'id="emblemPick"',
                'id="btnInviteClose"', 'id="btnShowInvite"'))
-      and 'function togglePick' in app_js and 'namesOnly' in app_js
+      and 'function cycleMap' in app_js and 'namesOnly' in app_js
       and '.brigaGrid{display:grid' in style_css
       and 'body[data-layout="vertical"] .menuNav{grid-template-columns:repeat(3,1fr)' in style_css
       and 'body[data-layout="vertical"] .mapPreview{display:none}' in style_css,
-      'menu sem rolagem 16:9/vertical, caixas suspensas, mapas só nomes no smartphone')
+      'menu sem rolagem 16:9/vertical, setas avançar/voltar, mapa só nome no smartphone')
 sim_js = open(os.path.join(ROOT, 'sim.js')).read()
 check('shopowner' in sim_js and 'OWNER_SHOT_DMG = 100' in sim_js
       and 'PROTECT_RADIUS' in sim_js and 'mnshirt00' in app_js
       and 'owner' in sprites['anims'],
       'dono de camiseta vermelha com espingarda + proteção da IA no sim')
-for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'police', 'owner'):
+for kind in ('leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'police', 'owner', 'chick'):
     check(kind in sprites['anims'] and 'S4' in sprites['anims'][kind],
           f'animações de {kind}')
 check(os.path.getsize(os.path.join(ROOT, 'data/recolor_check.png')) > 10000,

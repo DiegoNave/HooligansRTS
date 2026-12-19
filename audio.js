@@ -8,13 +8,13 @@
 (function (root) {
   // falas hsNN (mesmo mapa do engine_v3; rat=01 é o que faltava lá)
   const VOICE_CODE = {
-    supporter: "00", rat: "01", raver: "02", police: "05",
+    supporter: "00", rat: "01", raver: "02", police: "05", riot: "05", // riot sem hs06 completo (só hs06die0): voz da polícia
     biker: "07", bulch: "09", leader: "10", hool: "12",
   };
   // efeitos uNNN (p=soco, k=chute, h=levar, f=cair, x=morrer).
   // supporter não tem u000 no original: cai para u001, como no v3.
   const EFFECT_CODE = {
-    supporter: "001", rat: "001", raver: "002", police: "005",
+    supporter: "001", rat: "001", raver: "002", police: "005", riot: "005",
     biker: "007", bulch: "009", leader: "010", hool: "012",
   };
   const BANNED = ["audioloop", "fightloop", "stadium1", "stadium3",
@@ -26,6 +26,30 @@
     return [0, 1, 2].map(i => "hs" + c + type + i);
   };
   const effectId = (kind, suffix) => "u" + (EFFECT_CODE[kind] || "012") + suffix;
+  // canto original por tipo (uNNNc): raver = som de estéreo, demais cantam;
+  // supporter tem u003c próprio
+  const CHANT_CODE = { supporter: "003", rat: "001", raver: "002",
+    biker: "007", bulch: "009", leader: "010", hool: "012" };
+  const chantId = kind => "u" + (CHANT_CODE[kind] || "012") + "c";
+  /* Confirmação de ordem (Diego): cada clique direito, um hooligan
+     DIFERENTE da seleção faz o som — rodízio entre as unidades/tipos,
+     nunca o mesmo duas vezes seguidas havendo alternativa. */
+  function makeAckPicker() {
+    let idx = 0, lastId = null, lastKind = null;
+    return units => {
+      const list = (units || []).filter(u => u && !u.dead);
+      if (!list.length) return null;
+      for (let k = 0; k < list.length; k++) {
+        const u = list[(idx + k) % list.length];
+        if (list.length > 1 && (u.id === lastId || u.kind === lastKind) &&
+            list.some(o => o.id !== lastId && o.kind !== lastKind)) continue;
+        idx = (idx + k + 1) % list.length;
+        lastId = u.id; lastKind = u.kind;
+        return u;
+      }
+      return list[0];
+    };
+  }
 
   /* Mapeamento evento da simulação -> sons. Devolve lista de
      {ids:[candidatos], vol, delay, cat, x, y}. O player escolhe um candidato
@@ -114,6 +138,12 @@
           at("bell", 0.8, "pub"),
           at(voiceIds(ev.kind, "select"), 0.85, "voice", 0.12),
         ];
+      case "chant": {
+        // um cantozinho por tipo presente, escalonado, posicional
+        const kinds = [...new Set(ev.kinds || (ev.kind ? [ev.kind] : []))];
+        return kinds.slice(0, 4).map((kind, i) =>
+          at(chantId(kind), 0.85, "chant", i * 0.18));
+      }
       case "eliminated":
         return [at("runaway", 0.7, "ui")];
       case "win":
@@ -126,8 +156,8 @@
   const THROTTLE_MS = { voice: 450, "voice-brick": 900, brick: 180,
     lootvoice: 1400, hit: 90, hurt: 110,
     shop: 140, loot: 650, door: 200, glass: 300, alarm: 2500, die: 160,
-    pub: 400, ui: 120, select: 300, gun: 220, explosive: 500,
-    explosion: 350 };
+    pub: 400, ui: 120, select: 300, ack: 150, gun: 220, explosive: 500,
+    explosion: 350, chant: 4000 };
   const MAX_ACTIVE = 14;
   /* Pan suave: nunca jogar a fonte mono num ouvido só. No fone, pan ±1
      some com o outro lado (relato do Diego); ±0,6 mantém direção sem
@@ -293,12 +323,12 @@
       }
       return played;
     }
-    voice(kind, type, x, y, camCenter) {
+    voice(kind, type, x, y, camCenter, cat) {
       let ids = voiceIds(kind, type);
       if (type === "brick" && !this.available(ids).length)
         ids = voiceIds(kind, "fight"); // supporter não tem voz brick no pacote
       return this.playAt(ids, x, y, camCenter,
-        { vol: 0.9, cat: type === "select" ? "select" : "voice" });
+        { vol: 0.9, cat: cat || (type === "select" ? "select" : "voice") });
     }
     uiClick() {
       return this.playCandidates(["mnbtclick2", "mnbtclick3"], { vol: 0.55, cat: "ui" });
@@ -309,7 +339,7 @@
   }
 
   const api = { VOICE_CODE, EFFECT_CODE, BANNED, MAX_PAN, clampPan,
-    voiceIds, effectId, eventSounds, SfxPlayer };
+    voiceIds, effectId, eventSounds, SfxPlayer, makeAckPicker };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   root.HMP_AUDIO = api;
 })(typeof window !== "undefined" ? window : globalThis);

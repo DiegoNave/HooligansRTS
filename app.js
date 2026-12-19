@@ -17,6 +17,8 @@ const HAS_DATA =
     Array.isArray(MP_SPRITES.frames) && MP_SPRITES.frames.length > 0 &&
   typeof MP_SFX !== "undefined" && MP_SFX && Object.keys(MP_SFX).length > 0;
 const MAPS = HAS_DATA ? MP_MAPS : [];
+const STORY = HAS_DATA && typeof MP_STORY !== "undefined" && Array.isArray(MP_STORY)
+  ? MP_STORY : [];
 const SHIRTS = HAS_DATA ? MP_SHIRTS : Array.from({ length: 24 }, (_, i) => ({
   id: i, name: "Camisa " + (i + 1) + " (dados não gerados)", img: "",
   primary: "#8f1218", secondary: "#ffffff",
@@ -44,6 +46,10 @@ let lobbyPlayers = [];             // última lista conhecida (host ou cliente)
 let pendingPeers = [];             // convites aguardando resposta
 let inviteGenerating = false, lastInviteMode = null;
 let clientPeer = null;
+let roomHost = null;               // NET.RoomHost (sala por código de 4 dígitos)
+let roomClient = null;             // NET.RoomClient
+let clientRoomCode = null;         // código da sala em que o cliente está
+let clientReconnects = 0;
 let clientLeaving = false;         // saída voluntária: não mostrar "conexão perdida"
 let ready = false;
 
@@ -100,6 +106,12 @@ const drunkImgs = [2, 3, 4, 5, 6, 7, 8, 9, 10].map(n => {
    do manual (ibtbric.gif -> data/hud/icon-brick.png). */
 const brickIconImg = new Image();
 if (HAS_DATA) brickIconImg.src = "data/hud/icon-brick.png";
+/* Ícone da taça original do manual (cup.gif -> data/hud/icon-cup.png):
+   emoticon CUP, "displayed when holding the cup". */
+const cupIconImg = new Image();
+if (HAS_DATA) cupIconImg.src = "data/hud/icon-cup.png";
+const MODE_NAMES = { lastman: "Last Man Standing", strategic: "Strategic Battle",
+  holdcup: "Hold The Cup", drinkit: "Drink It!" };
 const shirtPixels = new Array(24).fill(null);
 let recolorUnavailable = false; // leitura de pixels bloqueada (file://)
 function getShirtPixels(i) {
@@ -186,121 +198,133 @@ document.querySelectorAll(".sfxToggle").forEach(b => b.onclick = () => {
 function camCenter() {
   return { x: game.cam.x + W / 2, y: game.cam.y + H / 2 };
 }
-function voiceFor(kind, type, x, y) {
-  if (kind) sfx.voice(kind, type, x, y, game.on ? camCenter() : null);
+function voiceFor(kind, type, x, y, cat) {
+  if (kind) sfx.voice(kind, type, x, y, game.on ? camCenter() : null, cat);
 }
+const ackPicker = AUDIO.makeAckPicker(); // rodízio de vozes (Diego)
 function commandVoice(cmd) {
   // voz local de quem deu a ordem (host não gera evento: sem duplicar)
-  const units = viewUnits().filter(u => (cmd.units || []).includes(u.id));
-  const first = units[0];
+  const units = viewUnits().filter(u => (cmd.units || []).includes(u.id) && !u.dead);
+  const first = ackPicker(units); // cada clique, outro hooligan confirma
   if (!first) return;
   const type = { move: "move", capture: "enter", attack: "fight",
     loot: "loot", thrashShop: "fight", brickShop: "brick",
     stop: "select", leaveShop: "move", turret: "brick",
     enterWeapon: "enter", leaveWeapon: "move",
     enterPub: "enter", leavePub: "move" }[cmd.t];
-  if (type) voiceFor(first.kind, type, first.x, first.y);
+  if (type) voiceFor(first.kind, type, first.x, first.y, "ack");
 }
 function selectVoice(units) {
-  const first = units.find(u => u.owner === myId && !u.dead);
+  const first = ackPicker(units.filter(u => u.owner === myId && !u.dead));
   if (first) voiceFor(first.kind, "select", first.x, first.y);
 }
 
-/* Caixas suspensas do menu (mapa/camisa/emblema): clicar abre a lista
-   sobre o painel, selecionar fecha — nenhum painel precisa de rolagem. */
-const PICK_LISTS = ["shirtGrid", "emblemGrid", "mapGrid"];
-const PICK_BUTTONS = { shirtGrid: "shirtPick", emblemGrid: "emblemPick",
-                       mapGrid: "mapPick" };
-function closePicks(exceptId) {
-  for (const id of PICK_LISTS) {
-    if (id === exceptId) continue;
-    const list = $(id);
-    if (list) list.hidden = true;
-    const btn = $(PICK_BUTTONS[id]);
-    if (btn) btn.setAttribute("aria-expanded", "false");
-  }
+/* Regra geral de Diego: tudo que era janela flutuante/suspensa vira
+   botão anterior + desenho/item no meio, no centro + botão seguinte.
+   Vale mapa, camisa, emblema, missão da História e qualquer seletor
+   (os <select> ficam ocultos só como estado; quem troca são as setas). */
+function closePicks() { /* legado: sem suspensos de mapa/camisa/emblema */ }
+function cycleShirt(d) {
+  if (!HAS_DATA || !SHIRTS.length) return;
+  myShirt = (myShirt + d + SHIRTS.length + 1) % (SHIRTS.length + 1); // última = aleatório
+  buildShirtGrid(); syncProfile(); sfx.uiClick();
 }
-function togglePick(listId) {
-  const list = $(listId);
-  if (!list) return false;
-  const open = !!list.hidden;
-  closePicks(open ? listId : null);
-  list.hidden = !open;
-  const btn = $(PICK_BUTTONS[listId]);
-  if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
-  return open;
+function cycleEmblem(d) {
+  if (!HAS_DATA || !EMBLEMS.length) return;
+  myEmblem = (myEmblem + d + EMBLEMS.length + 1) % (EMBLEMS.length + 1); // 23ª = aleatório
+  buildEmblemGrid(); syncProfile(); sfx.uiClick();
 }
-for (const id of PICK_LISTS) {
-  const btn = $(PICK_BUTTONS[id]);
-  if (btn) btn.onclick = () => { togglePick(id); sfx.uiClick(); };
+function cycleMap(d) {
+  if (!HAS_DATA || !MAPS.length || !host) return;
+  const i = Math.max(0, MAPS.findIndex(m => m.id === host.config.mapId));
+  const next = MAPS[(i + d + MAPS.length) % MAPS.length];
+  host.setConfig({ mapId: next.id });
+  buildMapGrid(); renderHostLobby(); sfx.uiClick();
 }
-/* Torcida compacta: clicar na prévia da camisa/emblema abre o mesmo
-   seletor suspenso do botão ao lado (fácil de ajustar após o print). */
-if ($("btnShirtPreview"))
-  $("btnShirtPreview").onclick = () => { togglePick("shirtGrid"); sfx.uiClick(); };
-if ($("btnEmblemPreview"))
-  $("btnEmblemPreview").onclick = () => { togglePick("emblemGrid"); sfx.uiClick(); };
-if (typeof document !== "undefined" && document.addEventListener)
-  document.addEventListener("click", e => {
-    const t = e && e.target;
-    const wrap = t && t.closest && t.closest(".pickWrap");
-    if (!wrap) closePicks();
+if ($("shirtPrev")) $("shirtPrev").onclick = () => cycleShirt(-1);
+if ($("shirtNext")) $("shirtNext").onclick = () => cycleShirt(1);
+if ($("emblemPrev")) $("emblemPrev").onclick = () => cycleEmblem(-1);
+if ($("emblemNext")) $("emblemNext").onclick = () => cycleEmblem(1);
+if ($("mapPrev")) $("mapPrev").onclick = () => cycleMap(-1);
+if ($("mapNext")) $("mapNext").onclick = () => cycleMap(1);
+
+function syncSelectLabel(id) {
+  const sel = $(id), label = $(id + "Label");
+  if (!sel || !label) return;
+  const opt = sel.options && sel.options[sel.selectedIndex];
+  label.textContent = opt ? opt.textContent : String(sel.value || "");
+}
+function cycleSelect(id, d) {
+  const sel = $(id);
+  if (!sel || !sel.options || !sel.options.length) return;
+  sel.selectedIndex = (sel.selectedIndex + d + sel.options.length) % sel.options.length;
+  sel.value = sel.options[sel.selectedIndex].value;
+  syncSelectLabel(id);
+  if (sel.dispatchEvent && typeof Event !== "undefined")
+    sel.dispatchEvent(new Event("change", { bubbles: true }));
+  else if (sel.dispatch) sel.dispatch("change");
+  sfx.uiClick();
+}
+const ARROW_SELECTS = ["cfgGameType","cfgLeaders","cfgCash","cfgSlots",
+  "cfgMode","cfgScore","cfgTime","optLayout","debugWidth"];
+if (typeof document !== "undefined" && document.querySelectorAll) {
+  document.querySelectorAll("[data-arrow-for]").forEach(btn => {
+    btn.onclick = () => cycleSelect(btn.dataset.arrowFor, +btn.dataset.arrowDir || 1);
   });
+}
+ARROW_SELECTS.forEach(id => {
+  syncSelectLabel(id);
+  const sel = $(id);
+  if (sel && sel.addEventListener) sel.addEventListener("change", () => syncSelectLabel(id));
+});
 
 /* ---------------- lobby: perfil, camisas e emblemas ---------------- */
+function clientToken() {
+  try {
+    let t = localStorage.getItem("hooligans_mp_client_token");
+    if (!t) {
+      t = Math.random().toString(36).slice(2, 12) +
+          Math.random().toString(36).slice(2, 8);
+      localStorage.setItem("hooligans_mp_client_token", t);
+    }
+    return t;
+  } catch (e) { return "aparelho-sem-storage"; }
+}
 function profile() {
   return { name: $("inName").value.trim() || "Jogador",
            team: $("inTeam").value.trim() || "Minha torcida",
-           shirt: myShirt, emblem: myEmblem };
+           shirt: myShirt, emblem: myEmblem, token: clientToken() };
 }
 function buildShirtGrid() {
-  const grid = $("shirtGrid");
-  grid.innerHTML = "";
   if (!HAS_DATA) {
     $("shirtName").textContent =
       "As 24 camisas originais aparecem depois de gerar os dados (build/build_mp.py).";
     if (typeof updateProfilePreview === "function") updateProfilePreview();
     return;
   }
-  SHIRTS.forEach(s => {
-    const b = document.createElement("button");
-    b.type = "button"; b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", s.id === myShirt ? "true" : "false");
-    b.title = s.name;
-    const im = document.createElement("img"); im.src = s.img; im.alt = s.name;
-    b.appendChild(im);
-    b.onclick = () => { myShirt = s.id; buildShirtGrid(); closePicks(); syncProfile(); sfx.uiClick(); };
-    grid.appendChild(b);
-  });
-  $("shirtName").textContent = "Escolher camisa: " + SHIRTS[myShirt].name +
-    " (mnshirt" + String(myShirt).padStart(2, "0") + ")";
+  const shirtRandom = myShirt >= SHIRTS.length;
+  $("shirtName").textContent = shirtRandom
+    ? "🎲 Aleatório · " + (SHIRTS.length + 1) + "/" + (SHIRTS.length + 1) + " (sorteia ao começar)"
+    : SHIRTS[myShirt].name + " (mnshirt" + String(myShirt).padStart(2, "0") + ") · " +
+      (myShirt + 1) + "/" + (SHIRTS.length + 1);
   const shirtPickImg = $("shirtPickImg");
-  if (shirtPickImg) { shirtPickImg.hidden = false; shirtPickImg.src = SHIRTS[myShirt].img; }
+  if (shirtPickImg) { shirtPickImg.hidden = shirtRandom; if (!shirtRandom) shirtPickImg.src = SHIRTS[myShirt].img; }
   if (typeof updateProfilePreview === "function") updateProfilePreview();
 }
 function buildEmblemGrid() {
-  const grid = $("emblemGrid");
-  grid.innerHTML = "";
   if (!HAS_DATA) {
     $("emblemName").textContent =
       "Os 22 emblemas originais aparecem depois de gerar os dados (build/build_mp.py).";
     if (typeof updateProfilePreview === "function") updateProfilePreview();
     return;
   }
-  EMBLEMS.forEach(e => {
-    const b = document.createElement("button");
-    b.type = "button"; b.setAttribute("role", "radio");
-    b.setAttribute("aria-checked", e.id === myEmblem ? "true" : "false");
-    b.title = e.name + " (" + e.file + ")";
-    const im = document.createElement("img"); im.src = e.img; im.alt = e.name;
-    b.appendChild(im);
-    b.onclick = () => { myEmblem = e.id; buildEmblemGrid(); closePicks(); syncProfile(); sfx.uiClick(); };
-    grid.appendChild(b);
-  });
-  $("emblemName").textContent = "Escolher emblema: " + EMBLEMS[myEmblem].name +
-    " (" + EMBLEMS[myEmblem].file + ")";
+  const emblemRandom = myEmblem >= EMBLEMS.length;
+  $("emblemName").textContent = emblemRandom
+    ? "🎲 Aleatório · 23/23 (sorteia ao começar)"
+    : EMBLEMS[myEmblem].name + " (" + EMBLEMS[myEmblem].file + ") · " +
+      (myEmblem + 1) + "/" + (EMBLEMS.length + 1);
   const emblemPickImg = $("emblemPickImg");
-  if (emblemPickImg) { emblemPickImg.hidden = false; emblemPickImg.src = EMBLEMS[myEmblem].img; }
+  if (emblemPickImg) { emblemPickImg.hidden = emblemRandom; if (!emblemRandom) emblemPickImg.src = EMBLEMS[myEmblem].img; }
   if (typeof updateProfilePreview === "function") updateProfilePreview();
 }
 function syncProfile() {
@@ -344,7 +368,6 @@ function setMenuPanel(panel) {
     section.hidden = section.dataset.menuSection !== menuPanel;
   });
   closePicks();
-  if (typeof closeStoryWindow === "function") closeStoryWindow();
   return menuPanel;
 }
 document.querySelectorAll("[data-menu-panel]").forEach(b => {
@@ -374,18 +397,21 @@ function renderNetMode() {
     b.setAttribute("aria-pressed",
       b.dataset.netMode === netMode ? "true" : "false"));
   $("netModeStatus").textContent = netMode === "internet"
-    ? "Internet: ligação direta com STUN, código maior."
-    : "LAN: mesma rede local, sem STUN.";
+    ? "Internet: aparelhos em redes diferentes (STUN)."
+    : "LAN: celular e computador no mesmo Wi-Fi.";
   $("netModeHint").textContent = netMode === "internet"
-    ? "Internet: STUN põe seu endereço público no código. " +
+    ? "Internet: STUN descobre o endereço público. " +
       "NAT fechado/CGNAT pode bloquear (sem TURN ainda)."
-    : "LAN: só endereços locais. Outra rede: os dois em Internet (STUN).";
+    : "LAN: mesmo Wi-Fi, ligação direta. Redes diferentes: anfitrião em Internet (STUN).";
   return netMode;
 }
 function setNetMode(netMode) {
   menuOptions.netMode = NET.normalizeNetMode(netMode);
   saveMenuOptions();
   renderNetMode();
+  if (mode === "host" && roomHost && roomHost.opened &&
+      roomHost.netMode !== menuOptions.netMode)
+    openRoom(roomHost.code); // mesma sala, novo modo de rede
   if (mode === "host" && $("offerCode").value &&
       lastInviteMode && lastInviteMode !== menuOptions.netMode)
     flowMsg("Você trocou o modo de rede: o convite gerado era do modo " +
@@ -395,7 +421,18 @@ function setNetMode(netMode) {
   return menuOptions.netMode;
 }
 document.querySelectorAll("[data-net-mode]").forEach(b => {
-  b.onclick = () => { setNetMode(b.dataset.netMode); sfx.uiClick(); };
+  // toque no smartphone: pointerup direto (click às vezes se perde
+  // com rolagem/gesto); guarda contra disparo duplo
+  let lastTap = 0;
+  const pick = e => {
+    const now = Date.now();
+    if (now - lastTap < 350) return;
+    lastTap = now;
+    if (e) e.preventDefault();
+    setNetMode(b.dataset.netMode); sfx.uiClick();
+  };
+  b.addEventListener("pointerup", pick);
+  b.onclick = pick;
 });
 
 /* Torcida: prévia grande, Confirmar salva e sincroniza; perfil salvo
@@ -404,16 +441,17 @@ function updateProfilePreview() {
   const p = profile();
   const shirtPreview = $("profileShirtPreview"), emblemPreview = $("profileEmblemPreview");
   if (HAS_DATA) {
-    shirtPreview.hidden = false; emblemPreview.hidden = false;
-    shirtPreview.src = SHIRTS[p.shirt].img;
-    emblemPreview.src = EMBLEMS[p.emblem].img;
+    shirtPreview.hidden = p.shirt >= SHIRTS.length;
+    emblemPreview.hidden = p.emblem >= EMBLEMS.length;
+    if (!shirtPreview.hidden) shirtPreview.src = SHIRTS[p.shirt].img;
+    if (!emblemPreview.hidden) emblemPreview.src = EMBLEMS[p.emblem].img;
   } else {
     shirtPreview.hidden = true; emblemPreview.hidden = true;
     shirtPreview.removeAttribute && shirtPreview.removeAttribute("src");
     emblemPreview.removeAttribute && emblemPreview.removeAttribute("src");
   }
-  shirtPreview.alt = "Camisa escolhida: " + SHIRTS[p.shirt].name;
-  emblemPreview.alt = "Emblema escolhido: " + EMBLEMS[p.emblem].name;
+  shirtPreview.alt = "Camisa escolhida: " + (p.shirt >= SHIRTS.length ? "aleatória" : SHIRTS[p.shirt].name);
+  emblemPreview.alt = "Emblema escolhido: " + (p.emblem >= EMBLEMS.length ? "aleatório" : EMBLEMS[p.emblem].name);
   $("profilePlayerPreview").textContent = p.name;
   $("profileTeamPreview").textContent = p.team;
 }
@@ -433,9 +471,9 @@ function loadSavedProfile() {
       $("inName").value = saved.name.slice(0, 24);
     if (typeof saved.team === "string" && saved.team.trim())
       $("inTeam").value = saved.team.slice(0, 24);
-    if (Number.isInteger(saved.shirt) && SHIRTS[saved.shirt])
+    if (Number.isInteger(saved.shirt) && saved.shirt >= 0 && saved.shirt <= SHIRTS.length)
       myShirt = saved.shirt;
-    if (Number.isInteger(saved.emblem) && EMBLEMS[saved.emblem])
+    if (Number.isInteger(saved.emblem) && saved.emblem >= 0 && saved.emblem <= EMBLEMS.length)
       myEmblem = saved.emblem;
     return true;
   } catch (e) { return false; }
@@ -463,64 +501,57 @@ const STORY_PHASES = [
   "Fase 11",
 ];
 let storySelected = 0;
-function closeStoryWindow() {
-  const win = $("storyWindow");
-  if (win) win.hidden = true;
-  const btn = $("btnStoryPick");
-  if (btn) btn.setAttribute("aria-expanded", "false");
-}
-function toggleStoryWindow() {
-  const win = $("storyWindow");
-  if (!win) return false;
-  const open = !!win.hidden;
-  win.hidden = !open;
-  const btn = $("btnStoryPick");
-  if (btn) btn.setAttribute("aria-expanded", open ? "true" : "false");
-  return open;
-}
-if ($("btnStoryPick"))
-  $("btnStoryPick").onclick = () => { toggleStoryWindow(); sfx.uiClick(); };
-if ($("btnStoryClose"))
-  $("btnStoryClose").onclick = () => { closeStoryWindow(); sfx.uiClick(); };
 function renderStory() {
-  const list = $("storyList");
-  list.innerHTML = "";
-  STORY_PHASES.forEach((title, i) => {
-    const li = document.createElement("li");
-    const b = document.createElement("button");
-    b.type = "button";
-    b.dataset.storyPhase = String(i + 1);
-    b.setAttribute("aria-pressed", i === storySelected ? "true" : "false");
-    const label = document.createElement("span");
-    label.textContent = (i + 1) + ". " + title +
-      (i === 10 ? " (sem título no arquivo)" : "");
-    const state = document.createElement("span");
-    state.className = "state";
-    state.textContent = i === 0 ? "existe no single-player" : "em breve · bloqueada";
-    b.append(label, state);
-    b.onclick = () => {
-      storySelected = i; renderStory(); closeStoryWindow(); sfx.uiClick();
-    };
-    li.appendChild(b);
-    list.appendChild(li);
-  });
-  const selectedLabel = $("storySelectedLabel");
-  if (selectedLabel)
-    selectedLabel.textContent = (storySelected + 1) + ". " +
-      STORY_PHASES[storySelected] +
-      (storySelected === 10 ? " (sem título no arquivo)" : "");
-  const n = storySelected + 1;
-  $("storyBriefing").textContent = storySelected === 0
-    ? "Fase 1 — Going Dutch: é a fase que já existe jogável hoje, na página " +
-      "single-player separada. Ela não roda dentro desta página multiplayer."
-    : "Fase " + n + " — " + STORY_PHASES[storySelected] +
-      ": ainda não foi recriada. Fica listada como em breve/bloqueada, " +
-      "sem fingir que joga aqui.";
-  $("btnStoryRumble").disabled = true;
-  $("storyStatus").textContent = storySelected === 0
-    ? "RUMBLE desabilitado aqui: abra a página single-player para a fase 1."
-    : "RUMBLE desabilitado: fase ainda bloqueada.";
+  const story = STORY.length ? STORY : STORY_PHASES.map((title, i) => ({
+    id: "st" + (i + 1), title, objective: null, teams: null,
+  }));
+  if (storySelected >= story.length) storySelected = 0;
+  const chosen = story[storySelected];
+  $("storySelectedLabel").textContent = (storySelected + 1) + ". " + chosen.title + " (" + (storySelected + 1) + "/" + story.length + ")";
+  const storyImg = $("storyPickImg");
+  if (storyImg) {
+    const prev = chosen.prev || ("maps/st" + (storySelected + 1) + "_prev.jpg");
+    storyImg.hidden = false; storyImg.src = "data/" + prev;
+  }
+  const obj = chosen.objective;
+  $("storyBriefing").textContent = obj
+    ? obj.text + " Fonte: " + obj.source + "."
+    : "Dados do jogo ainda não gerados — rode o build com a sua cópia original para liberar as 11 fases.";
+  const rumble = $("btnStoryRumble");
+  rumble.disabled = !STORY.length;
+  rumble.title = STORY.length
+    ? "Jogar a fase escolhida contra a torcida rival da CPU"
+    : "Gere os dados do jogo (build) para liberar a História";
+  const st = $("storyStatus");
+  if (st) st.textContent = STORY.length
+    ? STORY.length + " fases jogáveis contra a CPU rival."
+    : "Dados não gerados.";
 }
+if ($("btnStoryRumble"))
+  $("btnStoryRumble").onclick = () => { startStory(); sfx.uiClick(); };
+function startStory() {
+  if (!STORY.length) { feed("Dados da História não gerados."); return; }
+  const map = STORY[storySelected];
+  mode = "solo"; myId = "p1";
+  ensureHost();
+  if (!host) return;
+  const me = profile();
+  const botTeam = map.teams && map.teams[2] ? map.teams[2] : null;
+  const rival = {
+    name: "CPU", team: (botTeam && botTeam.name) || "Torcida rival",
+    shirt: ((myShirt % 24) + 6) % 24, emblem: ((myEmblem % 22) + 7) % 22,
+    cpu: true, ready: true,
+  };
+  const players = host.startStory(map, me, rival);
+  enterGame(map, players, storedDebugLines(map.id));
+}
+function cycleStory(d) {
+  const n = STORY.length || STORY_PHASES.length;
+  storySelected = (storySelected + d + n) % n;
+  renderStory(); sfx.uiClick();
+}
+if ($("storyPrev")) $("storyPrev").onclick = () => cycleStory(-1);
+if ($("storyNext")) $("storyNext").onclick = () => cycleStory(1);
 renderStory();
 
 /* Dois modelos de layout próprios: horizontal (desktop/paisagem) e
@@ -602,41 +633,13 @@ function mapMetaText(m) {
     playableBricks(m).length + " pilhas 🧱";
 }
 function buildMapGrid() {
-  const grid = $("mapGrid");
-  grid.innerHTML = "";
-  /* vertical (smartphone): lista só com os nomes dos mapas, sem
-     miniaturas — mais leve no Android; horizontal mostra o desenho
-     ao lado do texto. */
   const namesOnly = typeof document !== "undefined" && document.body &&
     document.body.dataset && document.body.dataset.layout === "vertical";
   if (!HAS_DATA) {
-    grid.textContent = "Mapas indisponíveis: gere os dados com build/build_mp.py e recarregue.";
     $("mapPickName").textContent = "Mapas indisponíveis (dados não gerados)";
     return;
   }
   const selected = MAPS.find(m => host && host.config.mapId === m.id) || MAPS[0];
-  for (const m of MAPS) {
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "mapCard";
-    b.setAttribute("role", "option");
-    b.setAttribute("aria-checked", selected && m.id === selected.id ? "true" : "false");
-    b.innerHTML = "";
-    const meta = document.createElement("div"); meta.className = "meta";
-    meta.innerHTML = "<b></b>" + (namesOnly ? "" : mapMetaText(m));
-    meta.querySelector("b").textContent =
-      m.id.toUpperCase() + " — " + m.title;
-    if (namesOnly) b.append(meta);
-    else {
-      const im = document.createElement("img");
-      im.src = "data/" + m.prev; im.alt = m.title;
-      b.append(im, meta);
-    }
-    b.onclick = () => {
-      if (host) host.setConfig({ mapId: m.id });
-      buildMapGrid(); closePicks(); sfx.uiClick();
-    };
-    grid.appendChild(b);
-  }
   if (selected) {
     $("mapPickName").textContent =
       selected.id.toUpperCase() + " — " + selected.title;
@@ -651,15 +654,42 @@ function buildMapGrid() {
     $("mapMeta").textContent = mapMetaText(selected);
   }
 }
+const SCORE_OPTIONS = {
+  strategic: [[250000, "250 (×1000)"], [500000, "500 (×1000)"],
+    [1000000, "1000 (×1000)"], [0, "Sem limite"]],
+  holdcup: [[60, "60 s de taça"], [120, "120 s de taça"],
+    [300, "300 s de taça"], [0, "Sem limite"]],
+  drinkit: [[500, "€500 em cerveja"], [1000, "€1000 em cerveja"],
+    [2500, "€2500 em cerveja"], [0, "Sem limite"]],
+};
+let lastCfgMode = null;
 function syncConfig() {
+  const mode = $("cfgMode") ? $("cfgMode").value : "lastman";
+  const limited = !!SCORE_OPTIONS[mode]; // manual: score/tempo nos 3 modos
+  if ($("cfgScore")) $("cfgScore").disabled = !limited;
+  if ($("cfgTime")) $("cfgTime").disabled = !limited;
+  if (limited && mode !== lastCfgMode && $("cfgScore")) {
+    const sel = $("cfgScore");
+    sel.innerHTML = SCORE_OPTIONS[mode].map(([v, t]) =>
+      '<option value="' + v + '">' + t + "</option>").join("");
+    sel.selectedIndex = mode === "strategic" ? 2 : 1;
+    sel.value = sel.options[sel.selectedIndex].value;
+    syncSelectLabel("cfgScore");
+    if ($("cfgScoreName")) $("cfgScoreName").textContent =
+      mode === "holdcup" ? "Limite de taça" :
+      mode === "drinkit" ? "Limite de cerveja" : "Limite de score";
+  }
+  lastCfgMode = mode;
   if (!host) return;
   host.setConfig({
     leaders: +$("cfgLeaders").value, cash: +$("cfgCash").value,
     slots: +$("cfgSlots").value, police: $("cfgPolice").checked,
+    mode: $("cfgMode").value, scoreLimit: +$("cfgScore").value,
+    timeLimit: +$("cfgTime").value,
   });
   renderHostLobby();
 }
-["cfgLeaders", "cfgCash", "cfgSlots", "cfgPolice"].forEach(id =>
+["cfgLeaders", "cfgCash", "cfgSlots", "cfgPolice", "cfgMode", "cfgScore", "cfgTime"].forEach(id =>
   $(id).addEventListener("change", syncConfig));
 
 function playerListHtml(players, removable) {
@@ -671,8 +701,10 @@ function playerListHtml(players, removable) {
       ? '<button data-remove="' + p.id + '" title="Remover">✕</button>' : "";
     return "<li><img class=\"emblem\" src=\"" + EMBLEMS[p.emblem || 0].img + "\" alt=\"\">" +
       "<img src=\"" + SHIRTS[p.shirt].img + "\" alt=\"\">" +
-      '<div class="who"><b></b><span>' + SHIRTS[p.shirt].name + " · " +
-      EMBLEMS[p.emblem || 0].name + "</span></div>" + tags + rm + "</li>";
+      '<div class="who"><b></b><span>' +
+      (p.shirtRandom ? "🎲 camisa aleatória" : SHIRTS[p.shirt].name) + " · " +
+      (p.emblemRandom ? "🎲 emblema aleatório" : EMBLEMS[p.emblem || 0].name) +
+      "</span></div>" + tags + rm + "</li>";
   }).join("");
 }
 function fillPlayerNames(ul, players) {
@@ -706,13 +738,14 @@ function renderClientLobby() {
   const map = MAPS.find(m => m.id === c.mapId);
   $("clientCfg").textContent = "Mapa: " + (map ? map.title : c.mapId) +
     " · líderes: " + c.leaders + " · dinheiro inicial: " + c.cash +
-    " · slots: " + c.slots + " · polícia: " + (c.police ? "sim" : "não");
+    " · slots: " + c.slots + " · polícia: " + (c.police ? "sim" : "não") +
+    " · modo: " + (MODE_NAMES[c.mode] || c.mode);
   const ul = $("clientPlayers");
   ul.innerHTML = playerListHtml(lobbyPlayers, false);
   fillPlayerNames(ul, lobbyPlayers);
   const me = lobbyPlayers.find(p => p.id === client.yourId);
-  if (me && me.shirt !== myShirt) { myShirt = me.shirt; buildShirtGrid(); }
-  if (me && (me.emblem || 0) !== myEmblem) { myEmblem = me.emblem || 0; buildEmblemGrid(); }
+  if (me && !me.shirtRandom && me.shirt !== myShirt) { myShirt = me.shirt; buildShirtGrid(); }
+  if (me && !me.emblemRandom && (me.emblem || 0) !== myEmblem) { myEmblem = me.emblem || 0; buildEmblemGrid(); }
 }
 function lobbyMsg(text) { $("lobbyMsg").textContent = text || ""; }
 function chatLine(name, shirt, text, emblem) {
@@ -740,7 +773,7 @@ function ensureHost() {
   host = new NET.HostSession({
     host: profile(),
     debugLinesByMap: debugStore.maps,
-    config: { mapId: "mp2", leaders: 1, cash: 1000, slots: 4, police: true },
+    config: { mapId: "mp2", leaders: 1, cash: 1000, slots: 4, police: true, mode: "lastman", scoreLimit: 1000000, timeLimit: 0 },
     send: (clientId, msg) => {
       if (clientId === "host") { onHostLocalMsg(msg); return; }
       const pp = pendingPeers.find(x => x.clientId === clientId);
@@ -878,6 +911,97 @@ async function pasteCode(targetId, statusId, okMsg, focusId) {
   if (el && el.focus) el.focus();
   return false;
 }
+/* Sala por código de 4 dígitos (0.8): anfitrião cria e mostra o
+   código gigante; no outro aparelho é só digitar os 4 dígitos.
+   Sinalização via broker MQTT público; jogo direto P2P. O convite
+   manual HMP2 continua embaixo, como reserva. */
+function wireHostPeer(peer, pp) {
+  peer.onmessage = raw => {
+    const msg = NET.parseMsg(raw);
+    if (!msg) return;
+    if (!pp.joined && msg.t === "hello") {
+      const p = host.addClient(pp.clientId, msg);
+      pp.joined = !!p;
+      if (!p) peer.close();
+      renderHostLobby();
+      if (p) flowMsg(p.name + " entrou na sala. Quando todos estiverem " +
+        "prontos, feche o convite e clique em Começar partida.");
+    } else if (pp.joined) host.handle(pp.clientId, msg);
+  };
+  peer.onclose = () => {
+    if (pp.joined) host.disconnect(pp.clientId);
+    pendingPeers = pendingPeers.filter(x => x !== pp);
+    renderHostLobby();
+  };
+  peer.onstate = st => {
+    if (["failed", "disconnected", "closed"].includes(st) && !pp.joined) {
+      const msg = "Conexão: " + st + ". Se o jogador não entrar, peça " +
+        "para ele digitar o código da sala de novo" +
+        (renderNetMode() === "internet"
+          ? " — NAT fechado/CGNAT pode impedir a ligação direta (sem TURN ainda)."
+          : " — confirme que os dois estão no mesmo Wi-Fi (ou anfitrião em Internet).");
+      $("connectStatus").textContent = msg;
+      flowMsg(msg, st === "failed");
+    }
+  };
+}
+let roomOpening = false;
+async function openRoom(code) {
+  if (!HAS_DATA) { applyDataState(); return; }
+  if (roomOpening) return;
+  ensureHost();
+  const problem = webRtcProblem();
+  if (problem) {
+    $("roomStatus").textContent = "⚠ " + problem;
+    flowMsg(problem, true);
+    scrollToEl($("inviteBox"));
+    return;
+  }
+  roomOpening = true;
+  const netMode = renderNetMode();
+  if (roomHost) { roomHost.close(); roomHost = null; }
+  roomHost = new NET.RoomHost({
+    code: code || undefined, netMode,
+    onPeer: (peer, clientId) => {
+      const pp = { peer, clientId, joined: false, answered: true };
+      pendingPeers.push(pp);
+      wireHostPeer(peer, pp);
+      flowMsg("Um jogador digitou o código e está conectando…");
+    },
+    onStatus: (st, info) => {
+      if (st === "answered") $("roomStatus").textContent =
+        "Jogador conectando pelo código " + roomHost.code + "…";
+      if (st === "peer-error" || st === "answer-error")
+        $("roomStatus").textContent = "⚠ " + info;
+    },
+  });
+  $("roomCodeDisplay").textContent = roomHost.code;
+  $("roomStatus").textContent = "Abrindo a sala " + roomHost.code +
+    " (broker de sinalização)…";
+  flowMsg("Criando a sala… o código de 4 dígitos aparece aqui.");
+  scrollToEl($("inviteBox"));
+  try {
+    await roomHost.open();
+    $("roomCodeDisplay").textContent = roomHost.code;
+    const msg = "Sala " + roomHost.code + " aberta (" +
+      (netMode === "internet" ? "Internet/STUN" : "LAN, mesmo Wi-Fi") +
+      "): no celular/computador, Entrar numa partida e digitar " +
+      roomHost.code + ".";
+    $("roomStatus").textContent = msg;
+    flowMsg(msg);
+    scrollToEl($("inviteBox"));
+  } catch (e) {
+    const msg = "Não consegui abrir a sala pelo código: " + e.message +
+      " Confira a internet dos dois aparelhos ou use o convite manual " +
+      "de reserva abaixo.";
+    $("roomStatus").textContent = "⚠ " + msg;
+    flowMsg(msg, true);
+  } finally { roomOpening = false; }
+}
+function closeRoom() {
+  if (roomHost) { roomHost.close(); roomHost = null; }
+}
+
 async function generateInvite() {
   if (!HAS_DATA) { applyDataState(); return; }
   if (inviteGenerating) return;
@@ -908,34 +1032,7 @@ async function generateInvite() {
     const clientId = "lan" + Math.random().toString(36).slice(2, 9);
     const pp = { peer, clientId, joined: false };
     pendingPeers.push(pp);
-    peer.onmessage = raw => {
-      const msg = NET.parseMsg(raw);
-      if (!msg) return;
-      if (!pp.joined && msg.t === "hello") {
-        const p = host.addClient(clientId, msg);
-        pp.joined = !!p;
-        if (!p) peer.close();
-        renderHostLobby();
-        if (p) flowMsg(p.name + " entrou na sala. Quando todos estiverem " +
-          "prontos, feche o convite e clique em Começar partida.");
-      } else if (pp.joined) host.handle(clientId, msg);
-    };
-    peer.onclose = () => {
-      if (pp.joined) host.disconnect(clientId);
-      pendingPeers = pendingPeers.filter(x => x !== pp);
-      renderHostLobby();
-    };
-    peer.onstate = st => {
-      if (["failed", "disconnected", "closed"].includes(st)) {
-        const msg = "Conexão: " + st + ". Se o jogador não entrar, gere " +
-          "outro convite e repita a troca de códigos" +
-          (netMode === "internet"
-            ? " — NAT fechado/CGNAT pode impedir a ligação direta (TURN ainda não implementado)."
-            : " — confirme que os dois estão na mesma rede local.");
-        $("connectStatus").textContent = msg;
-        flowMsg(msg, st === "failed");
-      }
-    };
+    wireHostPeer(peer, pp);
     $("offerCode").value = peer.offerCode;
     setCodeDetailsOpen("offerCode", false);
     setCodeDetailsOpen("answerCode", false);
@@ -1009,6 +1106,126 @@ $("btnCopyAnswer").dataset.label = "📋 Copiar resposta";
 $("btnCopyAnswer").onclick = e => copyText("joinAnswer", e.currentTarget || e.target);
 
 /* ---------------- sessão cliente ---------------- */
+function makeClientSession() {
+  client = new NET.ClientSession({
+    send: msg => clientPeer && clientPeer.send(msg),
+    onEvent: msg => {
+      if (msg.t === "welcome") {
+        myId = msg.yourId;
+        clientReconnects = 0;
+        $("joinStatus").textContent = "Conectado! Você entrou na sala" +
+          (clientRoomCode ? " " + clientRoomCode : "") + ".";
+        flowMsg("Conectado! Marque Estou pronto e aguarde o anfitrião começar.");
+        renderClientLobby();
+      } else if (msg.t === "lobby") renderClientLobby();
+      else if (msg.t === "notice") { lobbyMsg(msg.text); if (game.on) feed(msg.text); }
+      else if (msg.t === "error") lobbyMsg(msg.text);
+      else if (msg.t === "chat" && game.on) { chatLine(msg.name, msg.shirt, msg.text, msg.emblem); sfx.chat(); }
+      else if (msg.t === "start") {
+        const map = MAPS.find(m => m.id === msg.mapId);
+        enterGame(map, msg.players);
+      } else if (msg.t === "returnLobby") {
+        ready = false;
+        $("btnReady").setAttribute("aria-pressed", "false");
+        $("btnReady").textContent = "Estou pronto";
+        showLobbyAfterReturn("O anfitrião encerrou a partida — todos voltaram à sala. Marque pronto para a próxima.");
+        renderClientLobby();
+      } else if (msg.t === "snap") pushSnap(msg.snap);
+    },
+  });
+  return client;
+}
+function wireClientPeer(peer) {
+  peer.onopen = () => client && client.hello(profile());
+  peer.onmessage = raw => client && client.handle(NET.parseMsg(raw));
+  peer.onclose = () => {
+    if (clientLeaving) return;
+    // reconexão básica: sala por código tenta voltar sozinha (o
+    // anfitrião reconhece o aparelho pelo token e devolve o time)
+    if (clientRoomCode && clientReconnects < 5) {
+      clientReconnects++;
+      const wait = 1500 * clientReconnects;
+      const msg = "Conexão caiu — tentando reconectar na sala " +
+        clientRoomCode + " (" + clientReconnects + "/5)…";
+      if (game.on) feed(msg); else $("joinStatus").textContent = msg;
+      flowMsg(msg);
+      setTimeout(() => { if (!clientLeaving && clientRoomCode) joinRoom(true); }, wait);
+      return;
+    }
+    if (game.on) showOverlay("Conexão perdida",
+      "A ligação ao anfitrião caiu e a reconexão não deu certo. " +
+      "Digite o código da sala de novo para retomar seu time.");
+    else $("joinStatus").textContent = "Conexão fechada.";
+  };
+  peer.onstate = s => {
+    if (["failed", "disconnected"].includes(s) && client && !client.yourId &&
+        !clientRoomCode)
+      $("joinStatus").textContent = "Conexão falhou (" + s + "). " +
+        (renderNetMode() === "internet"
+          ? "NAT fechado/CGNAT pode impedir a ligação direta (sem TURN ainda). Peça um convite novo."
+          : "Confirme que estão no mesmo Wi-Fi e peça um convite novo.");
+  };
+}
+let roomJoining = false;
+async function joinRoom(isReconnect) {
+  if (!HAS_DATA) { applyDataState(); return; }
+  if (roomJoining) return;
+  const code = NET.normalizeRoomCode(
+    isReconnect ? clientRoomCode : $("roomCodeInput").value);
+  if (!code) {
+    const msg = "Digite o código da sala com 4 dígitos (ex.: 1234).";
+    $("joinStatus").textContent = msg; flowMsg(msg, true);
+    if ($("roomCodeInput").focus) $("roomCodeInput").focus();
+    return;
+  }
+  const problem = webRtcProblem();
+  if (problem) {
+    $("joinStatus").textContent = "⚠ " + problem;
+    flowMsg(problem, true); scrollToEl($("clientPanel")); return;
+  }
+  roomJoining = true;
+  clientRoomCode = code;
+  if (!isReconnect) clientReconnects = 0;
+  $("joinStatus").textContent = (isReconnect ? "Reconectando" : "Procurando") +
+    " a sala " + code + "…";
+  flowMsg("Procurando a sala " + code + "…");
+  try {
+    clientLeaving = true;
+    if (clientPeer) clientPeer.close();
+    if (roomClient) roomClient.close();
+    clientLeaving = false;
+    makeClientSession();
+    roomClient = new NET.RoomClient({
+      code,
+      onPeer: peer => { clientPeer = peer; wireClientPeer(peer); },
+      onStatus: st => {
+        if (st === "found") $("joinStatus").textContent =
+          "Sala " + code + " achada, conectando…";
+      },
+    });
+    const result = await roomClient.join();
+    // o modo de rede é o do anfitrião (LAN mesmo Wi-Fi ou Internet)
+    menuOptions.netMode = NET.normalizeNetMode(result.netMode);
+    saveMenuOptions(); renderNetMode();
+    $("joinStatus").textContent = "Ligando à sala " + code +
+      " (" + (result.netMode === "internet" ? "Internet/STUN" : "LAN") + ")…";
+    scrollToEl($("clientPanel"));
+  } catch (e) {
+    const msg = "Não consegui entrar na sala " + code + ": " + e.message;
+    $("joinStatus").textContent = "⚠ " + msg;
+    flowMsg(msg, true);
+    if (!isReconnect) clientRoomCode = null;
+  } finally { roomJoining = false; }
+}
+if ($("btnJoinRoom")) $("btnJoinRoom").onclick = () => joinRoom(false);
+if ($("roomCodeInput")) {
+  $("roomCodeInput").addEventListener("input", e => {
+    e.target.value = String(e.target.value || "").replace(/\D/g, "").slice(0, 4);
+  });
+  $("roomCodeInput").addEventListener("keydown", e => {
+    if (e.key === "Enter") joinRoom(false);
+  });
+}
 $("btnJoin").onclick = async () => {
   if (!HAS_DATA) { applyDataState(); return; }
   const problem = webRtcProblem();
@@ -1032,29 +1249,8 @@ $("btnJoin").onclick = async () => {
     clientLeaving = true;
     if (clientPeer) clientPeer.close();
     clientLeaving = false;
-    client = new NET.ClientSession({
-      send: msg => clientPeer && clientPeer.send(msg),
-      onEvent: msg => {
-        if (msg.t === "welcome") {
-          myId = msg.yourId;
-          $("joinStatus").textContent = "Conectado! Você entrou na sala.";
-          renderClientLobby();
-        } else if (msg.t === "lobby") renderClientLobby();
-        else if (msg.t === "notice") { lobbyMsg(msg.text); if (game.on) feed(msg.text); }
-        else if (msg.t === "error") lobbyMsg(msg.text);
-        else if (msg.t === "chat" && game.on) { chatLine(msg.name, msg.shirt, msg.text, msg.emblem); sfx.chat(); }
-        else if (msg.t === "start") {
-          const map = MAPS.find(m => m.id === msg.mapId);
-          enterGame(map, msg.players);
-        } else if (msg.t === "returnLobby") {
-          ready = false;
-          $("btnReady").setAttribute("aria-pressed", "false");
-          $("btnReady").textContent = "Estou pronto";
-          showLobbyAfterReturn("O anfitrião encerrou a partida — todos voltaram à sala. Marque pronto para a próxima.");
-          renderClientLobby();
-        } else if (msg.t === "snap") pushSnap(msg.snap);
-      },
-    });
+    clientRoomCode = null;
+    makeClientSession();
     clientPeer = await NET.createClientPeer($("joinOffer").value, {
       mode: netMode,
       onIceState: state => {
@@ -1062,25 +1258,7 @@ $("btnJoin").onclick = async () => {
           $("joinStatus").textContent = "descobrindo endereço público (STUN)…";
       },
     });
-    clientPeer.onopen = () => client.hello(profile());
-    clientPeer.onmessage = raw => client.handle(NET.parseMsg(raw));
-    clientPeer.onclose = () => {
-      if (clientLeaving) return;
-      if (game.on) showOverlay("Conexão perdida",
-        "A ligação ao anfitrião caiu. A partida continua lá (a CPU assumiu o seu time), mas não há reconexão nesta versão.");
-      else $("joinStatus").textContent = "Conexão fechada.";
-    };
-    clientPeer.onstate = s => {
-      if (["failed", "disconnected"].includes(s) && !client.yourId)
-        flowMsg("Conexão falhou (" + s + "). " +
-            (netMode === "internet"
-              ? "NAT fechado/CGNAT pode impedir a ligação direta (TURN seria o plano B). Peça um convite novo ao anfitrião."
-              : "Confirme que estão na mesma rede e peça um convite novo ao anfitrião."), true);
-        $("joinStatus").textContent = "Conexão falhou (" + s + "). " +
-          (netMode === "internet"
-            ? "NAT fechado/CGNAT pode impedir a ligação direta (TURN seria o plano B). Tente de novo com um convite novo."
-            : "Confirme que estão na mesma rede e tente de novo com um convite novo.");
-    };
+    wireClientPeer(clientPeer);
     $("joinAnswer").value = clientPeer.answerCode;
     setCodeDetailsOpen("joinAnswer", false);
     const copied = await copyCodeValue(clientPeer.answerCode,
@@ -1133,29 +1311,26 @@ function setMode(m, fromClick) {
   if (!fromClick || !HAS_DATA) return;
   /* clique no modo já anda o fluxo: nada de ação escondida abaixo da dobra */
   if (m === "host") {
-    const netMode = renderNetMode();
-    const hasUsableInvite = $("offerCode").value &&
-      lastInviteMode === netMode &&
-      pendingPeers.some(x => !x.joined && !x.answered);
-    if (hasUsableInvite) {
-      flowMsg("Partida criada e convite já gerado: clique em Copiar " +
-        "convite e envie ao outro jogador; depois Colar resposta e Conectar.");
+    if (roomHost && roomHost.opened) {
+      flowMsg("Sala " + roomHost.code + " aberta: no outro aparelho, " +
+        "Entrar numa partida e digitar " + roomHost.code + ".");
       scrollToEl($("inviteBox"));
     } else {
-      generateInvite(); // gera sozinho, rola até o convite e instrui
+      openRoom(); // cria a sala e mostra o código de 4 dígitos
     }
   } else if (m === "solo") {
+    closeRoom();
     flowMsg("Modo solo pronto: escolha o mapa na caixa suspensa (se quiser " +
       "trocar) e clique em Começar partida.");
     scrollToEl($("startRow"));
     $("btnStart").focus && $("btnStart").focus();
   } else if (m === "client") {
-    flowMsg("Para entrar: clique em Colar convite e depois em Gerar " +
-      "código de resposta. A resposta é copiada para devolver ao " +
-      "anfitrião; aguarde conectar e marque Estou pronto.");
+    closeRoom();
+    flowMsg("Para entrar: digite o código de 4 dígitos da sala e " +
+      "clique em Entrar na sala. Depois marque Estou pronto.");
     scrollToEl($("clientPanel"));
-    if ($("btnPasteInvite") && $("btnPasteInvite").focus)
-      $("btnPasteInvite").focus();
+    if ($("roomCodeInput") && $("roomCodeInput").focus)
+      $("roomCodeInput").focus();
   }
 }
 
@@ -1240,12 +1415,18 @@ function enterGame(map, players, debugLines) {
   game.cam.x = clamp(sp.x - W / 2, 0, Math.max(0, map.map_px[0] - W));
   game.cam.y = clamp(sp.y - H / 2, 0, Math.max(0, map.map_px[1] - H));
   mapImg(map); mapImg(map, true);
-  feed("Last Man Standing em " + map.title + ". Domine pubs (300/min), recrute e elimine os hardcore rivais.");
+  game.selCar = null; game.pushPending = null;
+  if (map.story && map.objective)
+    feed("História — " + map.title + ": " + map.objective.text);
+  else
+    feed("Last Man Standing em " + map.title + ". Domine pubs (300/min), recrute e elimine os hardcore rivais.");
+  feed("🚗 Direito no carro bronze coloca a seleção dentro (só ele é pilotável; o resto é cenário); esquerdo nele seleciona, direito no chão dirige, E desembarca. Bulch empurra o container verde (direito nele, depois direito no destino).");
   cv.focus();
 }
 function messageLine(text) {
   const log = $("chatLog");
   if (!log) return;
+  if (log.lastChild && log.lastChild.textContent === text) return; // sem repetir
   const div = document.createElement("div");
   div.textContent = text; // mensagem do jogo/peer: nunca via innerHTML
   log.appendChild(div);
@@ -1253,6 +1434,9 @@ function messageLine(text) {
   log.scrollTop = log.scrollHeight;
 }
 function feed(text) {
+  // deduplicar: mesma linha repetida só renova o tempo (Diego)
+  const dup = game.feed.find(f => f.text === text);
+  if (dup) { dup.t = performance.now(); return; }
   game.feed.push({ text, t: performance.now() });
   if (game.feed.length > 5) game.feed.shift();
   messageLine(text);
@@ -1323,6 +1507,8 @@ function returnToLobby() {
       return;
     }
     clientLeaving = true;
+    clientRoomCode = null; clientReconnects = 0;
+    if (roomClient) { roomClient.close(); roomClient = null; }
     if (client) client.leaveGame(); // avisa: CPU assume o time se a partida continua
     if (clientPeer) clientPeer.close();
     client = null; clientPeer = null;
@@ -1333,8 +1519,8 @@ function returnToLobby() {
     $("joinOffer").value = "";
     $("joinAnswer").value = "";
     $("clientLobby").hidden = true;
-    $("joinStatus").textContent = "Você saiu da partida. Cole um convite novo para entrar noutra sala.";
-    showLobbyAfterReturn("Você voltou ao lobby. Cole um convite novo para entrar noutra partida.");
+    $("joinStatus").textContent = "Você saiu da partida. Digite o código de outra sala para entrar.";
+    showLobbyAfterReturn("Você voltou ao lobby. Digite o código de 4 dígitos para entrar noutra partida.");
     return;
   }
   ensureHost();
@@ -1592,9 +1778,38 @@ function pushSnap(snap) {
                      : "Uma loja foi quebrada — entre e saqueie lá dentro!");
     else if (ev.t === "enterShop" && ev.by === myId)
       feed("Suas unidades entraram na loja e estão saqueando lá dentro.");
-    else if (ev.t === "lootDone") feed("Loja esgotada — os saqueadores saíram.");
+    else if (ev.t === "lootDone") feed("Caixa levado inteiro — saqueadores saíram.");
+    else if (ev.t === "repaired") feed("🔧 Prédio reparado e reaberto.");
+    else if (ev.t === "cupPickup") { const by = game.players.find(x => x.id === ev.by);
+      feed("🏆 " + (by ? by.team : "Alguém") + " pegou a taça!"); }
+    else if (ev.t === "cupSteal") { const by = game.players.find(x => x.id === ev.by);
+      feed("🏆 " + (by ? by.team : "Alguém") + " roubou a taça no contato!"); }
+    else if (ev.t === "cupDrop") feed("🏆 A taça caiu no chão!");
     else if (ev.t === "turretEnter" && ev.by === myId)
       feed("🧱 Em torre de tijolos: parado arremessando. Direito fora da área para sair.");
+    else if (ev.t === "enterService" && ev.by === myId)
+      feed("💊 Dentro do estabelecimento — clique nele para usar o serviço e sair.");
+    else if (ev.t === "arrested") {
+      const vic = game.players.find(p => p.id === ev.victim);
+      feed("🚔 " + (vic ? vic.team : "Alguém") + " teve um " +
+        (SIM.TYPES[ev.kind] ? SIM.TYPES[ev.kind].name : ev.kind) +
+        " preso" + (ev.van >= 0 ? " na van (" + ev.prisoners + " preso(s)) — quebre a van para libertar!" : "!"));
+    } else if (ev.t === "vanBroken")
+      feed("🚐 Van da polícia quebrada — " + ev.freed + " preso(s) libertado(s)!");
+    else if (ev.t === "teargas")
+      feed("💨 Gás lacrimogêneo do riot squad — sai da nuvem!");
+    else if (ev.t === "serviceOwner")
+      feed("🔫 O dono saiu defendendo com espingarda!");
+    else if (ev.t === "buyPills" && ev.by === myId)
+      feed("💊 Líder com " + ev.pills + " pílula(s). Selecione o líder + colegas e use Dar dope.");
+    else if (ev.t === "giveDope" || ev.t === "dopeUp")
+      feed("💊 Dope aplicado em " + ev.amount + " unidade(s) (+dano/velocidade, palpite).");
+    else if (ev.t === "hireChick" && ev.by === myId)
+      feed("💋 Chick contratada — direito num inimigo para flirtar/distrair.");
+    else if (ev.t === "flirt")
+      feed("💋 Flirt! O alvo ficou apaixonado/distraído.");
+    else if (ev.t === "restore" && ev.by === myId)
+      feed("💋 Saúde restaurada no bordel (stamina sofreu).");
     else if (ev.t === "enterWeapon" && ev.by === myId)
       feed("🔫 Dentro da loja de armas — clique nela para comprar e sair.");
     else if (ev.t === "buyWeapon") {
@@ -1610,15 +1825,32 @@ function pushSnap(snap) {
       game.markers.push({ x: ev.x, y: ev.y, t: performance.now(),
         text: ev.t === "loot" ? "+" + ev.amount : ev.t === "pub" ? "PUB!" : ev.t === "recruit" ? "novo!" : "✕" });
   }
+  if (snap.story && snap.story.progress) {
+    const txt = "★ " + snap.story.progress.text;
+    if (game._storyTxt !== txt) {
+      game._storyTxt = txt;
+      const el = $("storyHud");
+      if (el) { el.textContent = txt; el.hidden = false; }
+    }
+  }
   updateHud(snap);
   if (snap.over && !game.overShown) {
     game.overShown = true;
     closePubPopup(false); closeWeaponPopup(false);
     const w = game.players.find(p => p.id === snap.winner);
-    showOverlay(snap.winner === myId ? "Vitória!" : "Fim da partida",
-      w ? w.team + " (" + w.name + ") é o último de pé em " + game.map.title + "."
-        : "Ninguém restou de pé.",
-      w ? (w.emblem || 0) : null);
+    if (game.map.story) {
+      const won = snap.winner === myId;
+      showOverlay(won ? "Fase vencida!" : "Fase perdida",
+        (won ? "Objetivo cumprido em " : "A torcida rival levou a fase em ") +
+          game.map.title + ". " +
+          (snap.story ? snap.story.progress.text + "." : ""),
+        w ? (w.emblem || 0) : null);
+    } else
+      showOverlay(snap.winner === myId ? "Vitória!" : "Fim da partida",
+        w ? w.team + " (" + w.name + ") venceu " +
+          (MODE_NAMES[snap.mode] || "") + " em " + game.map.title + "."
+          : "Ninguém restou de pé.",
+        w ? (w.emblem || 0) : null);
   }
 }
 function sendCommand(cmd) {
@@ -1712,7 +1944,7 @@ function renderLeaderPortraits(units) {
 function renderUnitPortraits(units) {
   const selected = units.filter(u => game.sel.has(u.id) && !u.dead);
   const sig = selected.map(u =>
-    [u.id, u.kind, u.hp, u.weapon, u.ammo,
+    [u.id, u.kind, u.hp, u.cons, u.stam, u.down, u.weapon, u.ammo,
      u.insideShop, u.insideWeapon, u.turret].join(":")).join("|");
   if (sig === game.hudSig) return;
   game.hudSig = sig;
@@ -1725,9 +1957,9 @@ function renderUnitPortraits(units) {
     b.dataset.unit = String(u.id);
     b.setAttribute("aria-pressed", "true");
     const t = SIM.TYPES[u.kind], w = SIM.WEAPONS[u.kind];
-    b.title = (t ? t.name : u.kind) + " · vida " + u.hp +
+    b.title = (t ? t.name : u.kind) + " · vida " + u.hp + " · consciência " + u.cons + " · stamina " + u.stam + (u.down ? " · DESMAIADO" : "") +
       (w && u.weapon > 0 ? " · " + w.name + " nível " + u.weapon +
-        (w.ranged ? " · munição " + u.ammo : "") : "") +
+        (w.ammoMax ? " · munição " + u.ammo + "/" + w.ammoMax : "") : "") +
       " — clique seleciona só este, Ctrl+clique tira da seleção";
     const im = document.createElement("img");
     im.src = portraitSrc(u.kind); im.alt = t ? t.name : u.kind;
@@ -1735,12 +1967,24 @@ function renderUnitPortraits(units) {
     hp.className = "hpBar";
     hp.style.width = clamp(Number(u.hp) || 0, 0, 100) + "%";
     hp.style.background = u.hp > 45 ? "#58b368" : "#d9534f";
-    b.append(im, hp);
+    const cons = document.createElement("span");
+    cons.className = "hpBar consBar";
+    cons.style.width = clamp(Number(u.cons) || 0, 0, 100) + "%";
+    const stam = document.createElement("span");
+    stam.className = "hpBar stamBar";
+    stam.style.width = clamp(Number(u.stam) || 0, 0, 100) + "%";
+    b.append(im, hp, cons, stam);
     if (u.weapon > 0) {
       const wpn = document.createElement("span");
       wpn.className = "wpn";
       wpn.textContent = "●".repeat(u.weapon);
       b.appendChild(wpn);
+      if (w && w.ammoMax) {
+        const am = document.createElement("span");
+        am.className = "ammoBadge" + (u.ammo <= 0 ? " empty" : "");
+        am.textContent = "🔫" + u.ammo + "/" + w.ammoMax;
+        b.appendChild(am);
+      }
     }
     b.onclick = e => {
       if (e.ctrlKey || e.metaKey) game.sel.delete(u.id);
@@ -1766,6 +2010,12 @@ function updateHud(snap) {
       SHIRTS[p.shirt].primary + '"><img class="emblem" src="' + EMBLEMS[p.emblem || 0].img + '" alt="">' +
       '<img src="' + SHIRTS[p.shirt].img + '" alt="">' +
       '<span class="n"></span><span>€' + (Number(s.cash) || 0) + " · " +
+      (snap.mode === "strategic"
+        ? (Number(s.score) || 0).toLocaleString("pt-BR") + " pts · "
+        : snap.mode === "holdcup"
+          ? "🏆 " + (Number(s.cupTime) || 0) + " s · "
+          : snap.mode === "drinkit"
+            ? "🍺 €" + (Number(s.beerSpent) || 0) + " · " : "") +
       (Number(s.alive) || 0) + " hardcore · frags " +
       (Number(s.frags) || 0) + "</span></div>";
   }).join("");
@@ -1786,12 +2036,28 @@ function updateHud(snap) {
 }
 
 /* Menu do pub próprio: janela popup no centro da página, sobre o mapa.
-   O jogo continua atrás (sem pausar, solo ou LAN) e o HUD inferior fica
-   visível. Fecha pelo ×, pelo botão Fechar ou Esc; clicar fora é
-   capturado pela camada do popup e nunca vira ordem de movimento. */
+   O jogo continua atrás (sem pausar, solo ou LAN). Ao abrir o popup
+   (pub ou loja de armas) o HUD minimiza/some para visualizar as
+   informações; ao fechar, o HUD volta como estava (Diego). Fecha pelo
+   ×, pelo botão Fechar ou Esc; clicar fora é capturado pela camada do
+   popup e nunca vira ordem de movimento. */
+function hudParaPopup(abrir) {
+  if (abrir) {
+    if (game.hudAntesDoPopup === undefined) {
+      game.hudAntesDoPopup = !!game.hudCollapsed;
+      toggleHud(true);
+    }
+  } else if (game.hudAntesDoPopup !== undefined &&
+             (game.pubPopup === null || game.pubPopup === undefined) &&
+             (game.weaponPopup === null || game.weaponPopup === undefined)) {
+    toggleHud(game.hudAntesDoPopup);
+    game.hudAntesDoPopup = undefined;
+  }
+}
 function openPubPopup(idx) {
   if (idx === null || idx === undefined) return;
   game.pubPopup = idx;
+  hudParaPopup(true);
   game.selPub = idx; game.selShop = game.selWeapon = null;
   $("pubPopup").hidden = false;
   sfx.uiClick();
@@ -1806,6 +2072,7 @@ function closePubPopup(refocus) {
   if (pop) pop.hidden = true;
   const body = $("pubPopupBody");
   if (body) { body.innerHTML = ""; body._pubSig = null; }
+  hudParaPopup(false);
   if (wasOpen && refocus !== false && game.on) cv.focus();
 }
 $("btnPubPopupClose").onclick = () => { sfx.uiClick(); closePubPopup(); };
@@ -1819,6 +2086,7 @@ $("pubPopup").addEventListener("contextmenu", e => {
 function openWeaponPopup(idx) {
   if (idx === null || idx === undefined) return;
   game.weaponPopup = idx;
+  hudParaPopup(true);
   game.selWeapon = idx; game.selPub = game.selShop = null;
   $("weaponPopup").hidden = false;
   sfx.uiClick();
@@ -1833,6 +2101,7 @@ function closeWeaponPopup(refocus) {
   if (pop) pop.hidden = true;
   const body = $("weaponPopupBody");
   if (body) { body.innerHTML = ""; body._weaponSig = null; }
+  hudParaPopup(false);
   if (wasOpen && refocus !== false && game.on) cv.focus();
 }
 $("btnWeaponPopupClose").onclick = () => { sfx.uiClick(); closeWeaponPopup(); };
@@ -1874,13 +2143,12 @@ function renderPubPanel(box, snap, idx, visualW) {
     u.insideWeapon === null && u.insidePub === null &&
     SIM.dist2(u.x, u.y, prop.door[0], prop.door[1]) <= SIM.PUB_RADIUS) : [];
   const factsHtml = () =>
-    "Renda: <b>€300/min</b> para o dono<br>Estado: <b>" + state + "</b>" +
+    "🍺 <b>€300/min</b> · " + state +
     (capturing && Number(pub[2]) > 0
-      ? " · captura " + Math.round(Number(pub[2]) * 100) + "%" : "") +
-    "<br>Seu caixa: <b>€" + cash + "</b> · Caixa do pub: <b>€" + pubMoney + "</b>" +
-    "<br>Dentro do pub: <b>" + insideCount + "/" + capacity + "</b>" +
-    " · Na porta: <b>" + nearMine.length + "</b>" +
-    "<br>SupporterBeer: <b>" + supporterBeer + "/100</b> para o próximo supporter";
+      ? " " + Math.round(Number(pub[2]) * 100) + "%" : "") +
+    " · caixa <b>€" + cash + "</b> (pub €" + pubMoney + ")" +
+    "<br>Dentro <b>" + insideCount + "/" + capacity + "</b> · porta <b>" +
+    nearMine.length + "</b> · supporter <b>" + supporterBeer + "/100</b>";
   let html = '<div class="pubPanel"><div>' +
     "<h3>PUB</h3>" +
     '<div class="pubName"></div>' +
@@ -1924,12 +2192,14 @@ function renderPubPanel(box, snap, idx, visualW) {
       "quem está dentro ganha Beer sem curar vida. Resistência do Beer " +
       "é palpite (até −35% de dano); capacidade " + capacity +
       " também é palpite.</p>" +
-      '<span class="status">Recrutar neste pub:</span><div class="row recruitGrid">' +
+      '<div class="row recruitGrid">' +
       Object.entries(SIM.TYPES)
-        .filter(([k]) => k !== "police")
-        .map(([k, t]) => '<button data-recruit="' + k + '"' +
-          (cash < t.price ? " disabled" : "") + ">" + t.name +
-          " €" + t.price + "</button>")
+        .filter(([k]) => k !== "police" && k !== "owner")
+        .map(([k, t]) => '<button data-recruit="' + k + '" title="' + t.name +
+          " €" + t.price + '" aria-label="Recrutar ' + t.name + '"' +
+          (cash < t.price ? " disabled" : "") +
+          '><img src="' + portraitSrc(k) + '" alt="' + t.name +
+          '"><span>€' + t.price + "</span></button>")
         .join("") + "</div>";
   }
   html += '</div><div class="pubVisual"><span>AAAH... VAMOS TOMAR UMA CERVEJA?</span></div></div>';
@@ -2091,7 +2361,7 @@ function renderWeaponPanel(box, snap, idx) {
   if (box._weaponSig === sig && box.querySelector(".weaponFacts")) {
     const facts = box.querySelector(".weaponFacts");
     if (facts) facts.innerHTML =
-      "Estado: <b>" + state + "</b> · Mercadorias: <b>€" + loot +
+      "Estado: <b>" + state + "</b> · Caixa: <b>€" + loot +
       "</b> de €" + total + "<br>Seu caixa: <b>€" + cash + "</b>" +
       "<br>Suas unidades dentro: <b>" + insideMine.length + "</b>" +
       (lootingMine.length ? " · saqueando: <b>" + lootingMine.length + "</b>" : "");
@@ -2108,7 +2378,7 @@ function renderWeaponPanel(box, snap, idx) {
   box._weaponSig = sig;
   let html = "<h3>🔫 LOJA DE ARMAS</h3>" +
     '<div class="pubFacts weaponFacts">Estado: <b>' + state +
-    "</b> · Mercadorias: <b>€" + loot + "</b> de €" + total +
+    "</b> · Caixa: <b>€" + loot + "</b> de €" + total +
     "<br>Seu caixa: <b>€" + cash + "</b>" +
     "<br>Suas unidades dentro: <b>" + insideMine.length + "</b>" +
     (lootingMine.length ? " · saqueando: <b>" + lootingMine.length + "</b>" : "") +
@@ -2128,22 +2398,25 @@ function renderWeaponPanel(box, snap, idx) {
     for (const u of insideMine) {
       const t = SIM.TYPES[u.kind], w = SIM.WEAPONS[u.kind];
       if (!t) continue;
-      html += '<div class="weaponRow"><span class="status">' + t.name +
+      html += '<div class="weaponRow"><img class="weaponFace" src="' +
+        portraitSrc(u.kind) + '" alt="' + t.name + '" title="' + t.name +
+        '"><span class="status">' + t.name +
         (w ? " · " + w.name + (u.weapon
           ? " nível " + u.weapon + " (dano " + w.dmg[u.weapon - 1] + ")"
           : " (sem arma)") +
-          (w.ranged && u.weapon ? " · munição " + u.ammo + "/" + w.ammoMax : "")
+          (w.ammoMax && u.weapon ? " · munição " + u.ammo + "/" + w.ammoMax : "")
           : ": sem arma para comprar") + "</span>";
       if (w && u.weapon < 3)
         html += '<button data-buy-weapon="' + u.id + '"' +
           (cash < w.price[u.weapon] || broken || alert ? " disabled" : "") +
-          ">Comprar " + w.name + " nv" + (u.weapon + 1) + " (dano " +
-          w.dmg[u.weapon] + ") €" + w.price[u.weapon] + "</button>";
+          ' title="Comprar ' + w.name + " nível " + (u.weapon + 1) +
+          " (dano " + w.dmg[u.weapon] + ')">' + w.name + " nv" +
+          (u.weapon + 1) + " €" + w.price[u.weapon] + "</button>";
       else if (w) html += '<span class="status">nível máximo</span>';
-      if (w && w.ranged && u.weapon >= 1 && u.ammo < w.ammoMax)
+      if (w && w.ammoMax && u.weapon >= 1 && u.ammo < w.ammoMax)
         html += '<button data-buy-ammo="' + u.id + '"' +
           (cash < SIM.AMMO_COST || broken || alert ? " disabled" : "") +
-          ">Comprar munição €" + SIM.AMMO_COST + "</button>";
+          ">Munição €" + SIM.AMMO_COST + "</button>";
       html += "</div>";
     }
     html += '<div class="row">';
@@ -2262,18 +2535,44 @@ function renderRecruit(snap) {
     }
     const occupant = shop[3], inside = Number(shop[4]) || 0, loot = Number(shop[2]) || 0, total = Number(shop[5]) || 300;
     if (!shop[1]) {
-      box.innerHTML = '<span class="status"><b>' + buildingLabel(propByIndex("shop", game.selShop)).toUpperCase() + '</b> · Mercadorias: <b>€' + loot +
-        '</b> · Estado: <b>intacta</b> (vida ' + (Number(shop[0]) || 0) +
+      const propS = propByIndex("shop", game.selShop);
+      if (propS && (propS.kind === "dope" || propS.kind === "sex")) {
+        const idx = game.selShop, isDope = propS.kind === "dope";
+        const insideMine = viewUnits().filter(u => u.owner === myId && !u.dead && u.insideService === idx);
+        const leader = insideMine.find(u => u.kind === "leader");
+        const hurt = insideMine.find(u => u.hp < 100);
+        let html = '<span class="status"><b>' + (isDope ? "💊 LOJA DE DOPE" : "💋 BORDEL") + '</b> · ' +
+          insideMine.length + ' sua(s) dentro' +
+          (shop[8] === 1 ? ' · <b>dono defendendo</b>' : ' · direito simples entra, segurar abre radial') +
+          (isDope ? (leader ? ' · líder com <b>' + leader.pills + ' pílula(s)</b>' : ' · leve um líder (€' + SIM.PILL_COST + '/pílula)')
+                  : ' · chick €' + SIM.TYPES.chick.price + ', restaurar €' + SIM.RESTORE_COST + ' (palpite)') + '</span>' +
+          '<button data-enter-service="1">Entrar com a seleção</button>';
+        if (isDope && leader) html += '<button data-buy-pills="1">1 pílula €' + SIM.PILL_COST + '</button><button data-buy-pills="5">5 pílulas €' + SIM.PILL_COST * 5 + '</button><button data-dope-up="1">💊 Dopar quem está dentro</button>';
+        if (!isDope && insideMine.length) html += '<button data-hire-chick="1">💋 Contratar chick €' + SIM.TYPES.chick.price + '</button>' +
+          (hurt ? '<button data-restore="' + hurt.id + '">Restaurar ' + SIM.TYPES[hurt.kind].name + ' (' + hurt.hp + ')</button>' : '');
+        if (insideMine.length) html += '<button data-leave-service="1">Sair</button>';
+        box.innerHTML = html;
+        const on = (sel, fn) => box.querySelectorAll(sel).forEach(b => b.onclick = () => fn(b));
+        on("[data-enter-service]", () => sendCommand({ t: "enterService", units: [...game.sel], shop: idx }));
+        on("[data-buy-pills]", b => sendCommand({ t: "buyPills", unit: leader && leader.id, shop: idx, amount: Number(b.dataset.buyPills) }));
+        on("[data-dope-up]", () => sendCommand({ t: "dopeUp", shop: idx }));
+        on("[data-hire-chick]", () => sendCommand({ t: "hireChick", shop: idx }));
+        on("[data-restore]", b => sendCommand({ t: "restore", unit: Number(b.dataset.restore), shop: idx }));
+        on("[data-leave-service]", () => sendCommand({ t: "leaveService", units: insideMine.map(u => u.id), shop: idx }));
+        return;
+      }
+      box.innerHTML = '<span class="status"><b>' + buildingLabel(propByIndex("shop", game.selShop)).toUpperCase() + '</b> · Caixa: <b>€' + loot +
+        '</b> (inocentes comprando enchem) · Estado: <b>' + ({intact:"intacta",opened:"aberta",trashed:"saqueada",repairing:"em reparo"}[shop[9]] || "intacta") + '</b> (vida ' + (Number(shop[0]) || 0) +
         ") — direito abre o radial; Ctrl+direito assalta direto " +
         "(jogar tijolo / assaltar € / quebrar sem assaltar).</span>";
       return;
     }
     if (loot <= 0) {
-      box.innerHTML = '<span class="status">Loja esgotada.</span>';
+      box.innerHTML = '<span class="status">Caixa vazio — prédio em reparo, volta intacto com €1.</span>';
       return;
     }
     const who = occupant ? game.players.find(p => p.id === occupant) : null;
-    let html = '<span class="status"><b>' + buildingLabel(propByIndex("shop", game.selShop)).toUpperCase() + '</b> · Mercadorias: <b>€' + loot +
+    let html = '<span class="status"><b>' + buildingLabel(propByIndex("shop", game.selShop)).toUpperCase() + '</b> · Caixa: <b>€' + loot +
       '</b> de €' + total + ' · Estado: <b>quebrada</b> · ' +
       (who ? 'Saqueando lá dentro: <b class="lootWho"></b> · ' + inside + " unidade(s)."
         : "ninguém dentro — botão direito para entrar e assaltar.") +
@@ -2311,7 +2610,11 @@ function renderRecruit(snap) {
         " posicionado(s), arremessando sem se mover. Direito fora da área sai.</span>"
       : "") +
       '<button data-stop-selected="1">' +
-      (inTurret ? "Sair da torre (X)" : "Parar (X)") + "</button>";
+      (inTurret ? "Sair da torre (X)" : "Parar (X)") + "</button>" +
+      (selected.some(u => u.kind === "leader" && u.pills > 0)
+        ? '<button data-give-dope="1">💊 Dar dope à seleção</button>' : "");
+    const dopeBtn = box.querySelector("[data-give-dope]");
+    if (dopeBtn) dopeBtn.onclick = () => sendCommand({ t: "giveDope", units: [...game.sel] });
     const stopBtn = box.querySelector("[data-stop-selected]");
     if (stopBtn) stopBtn.onclick = () =>
       sendCommand({ t: "stop", units: [...game.sel] });
@@ -2355,13 +2658,20 @@ function viewUnits() {
     const loyalty = u[19] === undefined ? SIM.LOYALTY_START
       : Math.max(0, Math.min(100, Number(u[19]) || 0));
     const bricks = Math.max(0, Number(u[20]) || 0); // pedra na mão (0/1)
+    const insideCar = u[21] === undefined || u[21] < 0 ? null : u[21];
+    const cons = u[22] === undefined ? 100 : Math.max(0, Math.min(100, Number(u[22]) || 0));
+    const stam = u[23] === undefined ? 100 : Math.max(0, Math.min(100, Number(u[23]) || 0));
+    const down = !!u[24];
+    const insideService = u[25] === undefined || u[25] < 0 ? null : u[25];
+    const pills = Math.max(0, Number(u[26]) || 0), dopeT = Math.max(0, Number(u[27]) || 0), charmT = Math.max(0, Number(u[28]) || 0);
+    const insideVan = u[29] === undefined || u[29] < 0 ? null : u[29];
     const inside = insideShop !== null || insideWeapon !== null ||
-      insideLootWeapon !== null || insidePub !== null;
+      insideLootWeapon !== null || insidePub !== null || insideCar !== null || insideService !== null || insideVan !== null;
     return { id: u[0], owner: u[1], kind: u[2],
              x: inside ? u[3] : x, y: inside ? u[4] : y,
              hp: u[5], state: u[6], dir: u[7], fr: u[8], run: !!u[9], group: u[10],
              dead: u[6] === "dead", insideShop, insideWeapon, insideLootWeapon,
-             insidePub, beer, loyalty, turret, weapon, ammo, bricks };
+             insidePub, insideCar, insideService, insideVan, pills, dopeT, charmT, beer, loyalty, turret, weapon, ammo, bricks, cons, stam, down, hasCup: !!u[30] };
   });
 }
 function viewProjectiles() {
@@ -2377,19 +2687,19 @@ function viewProjectiles() {
       y: q ? q[3] + (p[3] - q[3]) * alpha : p[3],
       h: q ? q[4] + (p[4] - q[4]) * alpha : p[4],
       target: p[5], kind: p[6],
-      type: ["brick", "bullet", "explosive"].includes(p[7]) ? p[7] : "brick",
+      type: ["brick", "bullet", "explosive", "teargas"].includes(p[7]) ? p[7] : "brick",
       radius: Number(p[8]) || 0 };
   });
 }
 const ACTIONS = {
-  idle: ["S"], walk: ["W"], fight: ["F", "P", "K", "G"], dead: ["D"],
+  idle: ["S"], walk: ["W"], fight: ["F", "P", "K", "G"], dead: ["D"], down: ["D"],
   turret: ["F", "P", "S"],
   // canto: ação C, a primeira animação do conjunto de cada tipo
   // (C5 líder/hooligan/raver/biker, C3 rat/supporter, C4 bulch)
   chant: ["C"],
 };
 function unitFrame(u) {
-  const A = SPR.anims[u.kind];
+  const A = SPR.anims[u.kind] || (u.kind === "innocent" ? SPR.anims.supporter : null);
   if (!A) return null;
   let acts = ACTIONS[u.state] || ["S"];
   if (u.state === "walk" && u.run) acts = ["R", "W"];
@@ -2535,6 +2845,22 @@ function draw() {
     if (sw > 0 && sh > 0)
       ctx.drawImage(bg, cam.x, cam.y, sw, sh, 0, 0, sw, sh);
   }
+  // área-objetivo da História (setores originais do gatilho)
+  if (map.story && map.objective && map.objective.cells) {
+    ctx.fillStyle = "rgba(80,255,140,.20)";
+    ctx.strokeStyle = "rgba(80,255,140,.9)"; ctx.lineWidth = 2;
+    for (const [gx, gy] of map.objective.cells) {
+      const x = gx * 20 - cam.x, y = gy * 10 - cam.y;
+      if (x < -20 || x > W || y < -10 || y > H) continue;
+      ctx.fillRect(x, y, 20, 10);
+    }
+    if (map.objective.center) {
+      const cx = map.objective.center[0] - cam.x, cy = map.objective.center[1] - cam.y;
+      ctx.font = "bold 13px sans-serif"; ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(0,0,0,.6)"; ctx.fillRect(cx - 70, cy - 30, 140, 18);
+      ctx.fillStyle = "#8dffb0"; ctx.fillText("★ ÁREA-OBJETIVO", cx, cy - 17);
+    }
+  }
   // overlay de conferência (tecla C ou depurador F2 aberto): quadrados
   // vermelhos = células bloqueadas da máscara final (original ± linhas)
   const walkRows = game.debugWalk || map.walk;
@@ -2593,7 +2919,7 @@ function draw() {
       const occupant = snap && snap.bricks ? snap.bricks[i] : null;
       if (game.hoverBrick !== i && !occupant && !selectedPiles.has(i) &&
           !(game.debugOpen && game.debugLayers.bricks)) return;
-      const bx = b.x - cam.x, by = b.y - cam.y, r = 96; // área de limite/coleta da pedra
+      const bx = b.x - cam.x, by = b.y - cam.y, r = SIM.BRICK_COLLECT_RADIUS; // círculo só nos tijolos (Diego)
       if (bx < -r || bx > W + r || by < -r || by > H + r) return;
       const shirt = occupant ? shirtOf(occupant) : null;
       ctx.save();
@@ -2626,7 +2952,7 @@ function draw() {
       weapon: p.t === "weapon" ? weaponIdx : -1 });
   }
   for (const u of units) {
-    if (u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null || u.insidePub !== null) continue;
+    if (u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null || u.insidePub !== null || u.insideCar !== null || u.insideService !== null || u.insideVan !== null) continue;
     items.push({ y: u.y, unit: u });
   }
   items.sort((a, b) => a.y - b.y);
@@ -2644,14 +2970,41 @@ function draw() {
         }
         layers = [p.S[st]].concat(p.L.slice(1));
       }
-      for (const [f, lx, ly] of layers) blitFrame(ctx, f, p.ax + lx - cam.x, p.ay + ly - cam.y, null, null);
+      let ox = 0, oy = 0, dynLabel = null;
+      if ((p.t === "car" || p.t === "push" || p.t === "bus" || p.t === "van") && snap) {
+        const list = p.t === "car" ? snap.cars : p.t === "push" ? snap.pushes
+          : p.t === "van" ? (snap.vans || []).filter(v => v[6] !== null && v[6] !== undefined)
+          : snap.buses;
+        const idx = map.props.filter(q => q.t === p.t).indexOf(p);
+        const d = list && list[idx];
+        if (d) {
+          ox = d[0] - p.ax; oy = d[1] - p.ay;
+          if (p.t === "car") dynLabel = "🚗" + (d[5] ? " ×" + d[5] : "") +
+            (game.selCar === idx ? " · direito dirige · E sai" : "");
+          if (p.t === "push") dynLabel = "🟩 bulch empurra";
+          if (p.t === "bus") dynLabel = "🚌 vida " + d[2];
+          if (p.t === "van") dynLabel = d[4] ? "🚐 van quebrada"
+            : "🚐 presos: " + d[5] + " · vida " + d[2];
+        }
+      }
+      for (const [f, lx, ly] of layers) blitFrame(ctx, f, p.ax + ox + lx - cam.x, p.ay + oy + ly - cam.y, null, null);
+      if (dynLabel) {
+        ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+        const lx2 = p.ax + ox - cam.x, ly2 = p.bb[1] + oy - cam.y - 6;
+        ctx.fillStyle = "rgba(0,0,0,.6)";
+        ctx.fillRect(lx2 - 52, ly2 - 12, 104, 15);
+        ctx.fillStyle = "#fff"; ctx.fillText(dynLabel, lx2, ly2);
+      }
       if (it.pub >= 0 && snap) {
         const pub = snap.pubs[it.pub];
         if (pub) pubLabels.push({ idx: it.pub, p, pub });
         const dx = p.door[0] - cam.x, dy = p.door[1] - cam.y;
-        if (pub[0]) drawPubEmblem(pub[0], dx, dy);
+        // emblema em cima do prédio, na fachada superior (Diego)
+        const ex = (p.bb[0] + p.bb[2]) / 2 - cam.x;
+        const ey = p.bb[1] - cam.y + Math.min(64, (p.bb[3] - p.bb[1]) * 0.32);
+        if (pub[0]) drawPubEmblem(pub[0], ex, ey + 34);
         else if (pub[2] > 0 && pub[1])
-          drawPubEmblem(pub[1], dx, dy, 0.35 + 0.65 * Math.min(1, pub[2]));
+          drawPubEmblem(pub[1], ex, ey + 34, 0.35 + 0.65 * Math.min(1, pub[2]));
         if (pub[2] > 0 && pub[1]) {
           ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.fillRect(dx - 18, dy - 42, 36, 6);
           ctx.fillStyle = SHIRTS[shirtOf(pub[1])].primary;
@@ -2746,7 +3099,7 @@ function draw() {
         ctx.beginPath(); ctx.ellipse(sx, sy + 2, 11, 5, 0, 0, Math.PI * 2); ctx.stroke();
       }
       const f = unitFrame(u);
-      if (f) blitFrame(ctx, f[0], sx + f[1], sy + f[2], u.kind, shirt);
+      if (f) blitFrame(ctx, f[0], sx + f[1], sy + f[2], u.kind === "innocent" ? "supporter" : u.kind, u.owner === "innocent" ? null : shirt);
       if (!u.dead && u.owner === "shopowner") {
         ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
         ctx.fillStyle = "rgba(0,0,0,.65)";
@@ -2768,6 +3121,17 @@ function draw() {
           ctx.font = "12px sans-serif"; ctx.textAlign = "center";
           ctx.fillText("🧱", sx + 11, sy - 38 + bob);
         }
+      }
+      if (!u.dead && u.hasCup) {
+        // emoticon CUP original sobre a cabeça (manual)
+        const bob = Math.sin(performance.now() / 300 + u.id) * 1.5;
+        if (cupIconImg.complete && cupIconImg.naturalWidth) {
+          const w = 18, h = Math.min(30, w * cupIconImg.naturalHeight / cupIconImg.naturalWidth);
+          ctx.imageSmoothingEnabled = false;
+          ctx.drawImage(cupIconImg, sx - w / 2, sy - 62 + bob, w, h);
+          ctx.imageSmoothingEnabled = true;
+        } else { ctx.font = "16px sans-serif"; ctx.textAlign = "center";
+          ctx.fillText("🏆", sx, sy - 48 + bob); }
       }
       if (!u.dead && u.weapon > 0) {
         ctx.fillStyle = "#ffd76a";
@@ -2811,9 +3175,68 @@ function draw() {
         ctx.fillStyle = u.hp > 45 ? "#58b368" : "#d9534f";
         ctx.fillRect(sx - 8.5, sy - 35.5, 17 * u.hp / 100, 2.5);
       }
+      if (!u.dead && (u.cons < 100 || u.down)) { // consciência (azul)
+        ctx.fillStyle = "rgba(0,0,0,.6)"; ctx.fillRect(sx - 9, sy - 32, 18, 3.5);
+        ctx.fillStyle = "#4da3ff";
+        ctx.fillRect(sx - 8.5, sy - 31.5, 17 * (u.cons || 0) / 100, 2.5);
+      }
+      if (u.down) { ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+        ctx.fillStyle = "#cfe6ff"; ctx.fillText("💤", sx, sy - 40); }
     }
   }
 
+  // taça no chão (Hold The Cup): meio do nível até alguém pegar
+  if (snap && snap.cup && (snap.cup[2] === null || snap.cup[2] === undefined)) {
+    const gx = snap.cup[0] - cam.x, gy = snap.cup[1] - cam.y;
+    if (gx > -60 && gx < W + 60 && gy > -60 && gy < H + 60) {
+      const pulse = 1 + Math.sin(performance.now() / 280) * 0.12;
+      ctx.strokeStyle = "rgba(255,215,106,.9)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(gx, gy + 2, 20 * pulse, 10 * pulse, 0, 0, Math.PI * 2); ctx.stroke();
+      if (cupIconImg.complete && cupIconImg.naturalWidth) {
+        const w = 24, h = Math.min(40, w * cupIconImg.naturalHeight / cupIconImg.naturalWidth);
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(cupIconImg, gx - w / 2, gy - h + 4, w, h);
+        ctx.imageSmoothingEnabled = true;
+      } else { ctx.font = "22px sans-serif"; ctx.textAlign = "center";
+        ctx.fillText("🏆", gx, gy); }
+      ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+      ctx.fillStyle = "rgba(0,0,0,.6)"; ctx.fillRect(gx - 34, gy + 8, 68, 15);
+      ctx.fillStyle = "#ffd76a"; ctx.fillText("🏆 a taça", gx, gy + 19);
+    }
+  }
+  // van-prisão do spawn da polícia (sem prop no mapa): sprite MEbus
+  // original do atlas (SPR.vanFrame) + presos/vida; direito nela quebra
+  if (snap && snap.vans) {
+    for (const v of snap.vans) {
+      if (v[6] !== null && v[6] !== undefined) continue; // prop já desenhado
+      const vx = v[0] - cam.x, vy = v[1] - cam.y;
+      if (vx < -90 || vx > W + 90 || vy < -90 || vy > H + 40) continue;
+      if (SPR.vanFrame) blitFrame(ctx, SPR.vanFrame[0],
+        vx + SPR.vanFrame[1], vy + SPR.vanFrame[2], null, null);
+      else { ctx.fillStyle = "#dfe6ee"; ctx.fillRect(vx - 34, vy - 26, 68, 26);
+        ctx.fillStyle = "#2456a6"; ctx.fillRect(vx - 34, vy - 16, 68, 7); }
+      ctx.font = "bold 11px sans-serif"; ctx.textAlign = "center";
+      const label = v[4] ? "🚐 van quebrada" : "🚐 presos: " + v[5] + " · vida " + v[2];
+      ctx.fillStyle = "rgba(0,0,0,.6)"; ctx.fillRect(vx - 58, vy - 62, 116, 15);
+      ctx.fillStyle = "#fff"; ctx.fillText(label, vx, vy - 51);
+      if (!v[4] && v[2] < v[3]) drawBuildingHpBar(vx, vy - 66, v[2], v[3]);
+    }
+  }
+  // nuvens de gás lacrimogêneo do riot
+  if (snap && snap.gas) {
+    for (const g of snap.gas) {
+      const gx = g[0] - cam.x, gy = g[1] - cam.y;
+      if (gx < -g[2] || gx > W + g[2] || gy < -g[2] || gy > H + g[2]) continue;
+      ctx.save();
+      ctx.fillStyle = "rgba(150,220,120,.28)";
+      ctx.strokeStyle = "rgba(170,240,140,.65)"; ctx.lineWidth = 2;
+      ctx.beginPath(); ctx.ellipse(gx, gy, g[2], g[2] / 2, 0, 0, Math.PI * 2);
+      ctx.fill(); ctx.stroke();
+      ctx.font = "13px sans-serif"; ctx.textAlign = "center";
+      ctx.fillText("💨", gx, gy - 4);
+      ctx.restore();
+    }
+  }
   // texto flutuante sobre os bares capturados (acima de prédios/unidades)
   const labelNow = performance.now();
   for (const l of pubLabels) drawPubFloatLabel(l.idx, l.p, l.pub, labelNow);
@@ -2873,7 +3296,12 @@ function draw() {
     ctx.save();
     ctx.translate(px, py - pr.h);
     ctx.rotate((pr.id % 7) * 0.6 + pr.h * 0.04);
-    if (pr.type === "explosive") {
+    if (pr.type === "teargas") {
+      ctx.fillStyle = "#9ccc65";
+      ctx.beginPath(); ctx.ellipse(0, 0, 6, 4.5, 0, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = "rgba(200,240,170,.8)";
+      ctx.beginPath(); ctx.arc(5, -4, 3.5, 0, Math.PI * 2); ctx.fill();
+    } else if (pr.type === "explosive") {
       ctx.fillStyle = "#2e7d32";
       ctx.beginPath(); ctx.ellipse(0, 0, 7, 5, 0, 0, Math.PI * 2); ctx.fill();
       ctx.fillStyle = "#ffb74d";
@@ -2902,15 +3330,31 @@ function draw() {
     ctx.strokeRect(Math.min(d.x0, d.x1), Math.min(d.y0, d.y1),
       Math.abs(d.x1 - d.x0), Math.abs(d.y1 - d.y0));
   }
-  // feed
+  // feed: caixa quadrada menor no lado direito, meio da tela (Diego):
+  // texto quebra em linhas dentro de no máximo 340px, nunca atravessa a tela
   ctx.textAlign = "left"; ctx.font = "13px sans-serif";
   game.feed = game.feed.filter(f => now - f.t < 7000);
-  game.feed.forEach((f, i) => {
-    const y = 20 + i * 17;
-    ctx.fillStyle = "rgba(0,0,0,.45)";
-    ctx.fillRect(6, y - 12, ctx.measureText(f.text).width + 12, 16);
-    ctx.fillStyle = "#e4e6ea"; ctx.fillText(f.text, 12, y);
-  });
+  const feedBoxW = Math.min(340, Math.max(200, W - 24));
+  const feedLines = [];
+  for (const f of game.feed) {
+    let line = "";
+    for (const word of f.text.split(" ")) {
+      const trial = line ? line + " " + word : word;
+      if (ctx.measureText(trial).width > feedBoxW - 16 && line) { feedLines.push(line); line = word; }
+      else line = trial;
+    }
+    if (line) feedLines.push(line);
+  }
+  if (feedLines.length) {
+    const lh = 17, boxH = feedLines.length * lh + 12;
+    const boxX = W - feedBoxW - 8, boxY = Math.max(8, H / 2 - boxH / 2);
+    ctx.fillStyle = "rgba(0,0,0,.55)";
+    ctx.fillRect(boxX, boxY, feedBoxW, boxH);
+    ctx.strokeStyle = "rgba(255,255,255,.25)"; ctx.lineWidth = 1;
+    ctx.strokeRect(boxX + .5, boxY + .5, feedBoxW - 1, boxH - 1);
+    ctx.fillStyle = "#e4e6ea";
+    feedLines.forEach((line, i) => ctx.fillText(line, boxX + 8, boxY + 18 + i * lh));
+  }
   drawMinimap(units);
 }
 function drawMinimap(units) {
@@ -2934,8 +3378,8 @@ function drawMinimap(units) {
                   prop.door[1] / map.map_px[1] * mh - 2, 4, 4);
   }
   for (const u of units) {
-    if (u.dead || u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null || u.insidePub !== null) continue;
-    mctx.fillStyle = u.owner === "police" ? "#6ea8ff" : u.owner === "shopowner" ? "#ff3838" : SHIRTS[shirtOf(u.owner)].primary;
+    if (u.dead || u.insideShop !== null || u.insideWeapon !== null || u.insideLootWeapon !== null || u.insidePub !== null || u.insideService !== null || u.insideVan !== null) continue;
+    mctx.fillStyle = u.owner === "police" ? "#6ea8ff" : u.owner === "shopowner" ? "#ff3838" : u.owner === "innocent" ? "#d8d8c8" : SHIRTS[shirtOf(u.owner)].primary;
     mctx.fillRect(u.x / map.map_px[0] * mw - 1.5,
                   u.y / map.map_px[1] * mh - 1.5, 3, 3);
   }
@@ -3091,7 +3535,7 @@ function pubShopAt(wx, wy) {
    O menu de contexto do navegador é suprimido em toda a área do
    jogo (canvas, radial/ícones, popups, HUD, minimapa, retratos). */
 const RADIAL_CENTERS = {
-  brick: [-38, -33], loot: [0, 0], thrash: [-33, 32],
+  brick: [-38, -33], loot: [0, 0], thrash: [-33, 32], breakIn: [33, -33],
 };
 function brickRadialState(shopIdx, unitIds, weapon) {
   // Pedra na mão (Diego): só apedreja quem coletou a pedra na pilha/torre
@@ -3116,9 +3560,13 @@ function openShopRadial(shopIdx, unitIds, run, sx, sy, weapon) {
   menu.style.left = (clamp(sx, 65, W - 65) / W * 100) + "%";
   menu.style.top = (clamp(sy, 65, H - 76) / H * 100) + "%";
   menu.hidden = false;
+  const prop = weapon ? null : propByIndex("shop", shopIdx);
+  const canBreak = !!(prop && prop.kind === "home" &&
+    viewUnits().some(u => unitIds.includes(u.id) && u.kind === "rat" && u.owner === myId));
   document.querySelectorAll("[data-radial]").forEach(b => {
     b.classList.remove("hover");
-    b.hidden = b.dataset.radial === "chant";
+    b.hidden = b.dataset.radial === "chant" ||
+      (b.dataset.radial === "breakIn" && !canBreak);
     if (b.dataset.radial === "brick") {
       b.disabled = !brickState.enabled;
       b.title = brickState.reason;
@@ -3225,7 +3673,7 @@ function chooseRadial(action) {
   }
   const { shop, units, run, weapon } = game.radial;
   closeShopRadial();
-  const cmdT = action === "loot" ? "loot"
+  const cmdT = action === "loot" ? "loot" : action === "breakIn" ? "breakIn"
     : action === "thrash" ? "thrashShop" : "brickShop";
   sendCommand({ t: cmdT, units, shop, run, weapon: !!weapon });
   if (weapon) { game.selWeapon = shop; game.selPub = game.selShop = null; }
@@ -3277,11 +3725,61 @@ cv.addEventListener("mousedown", e => {
       openBrickRadial(brick, sel, run, p.x, p.y);
       return;
     }
+    // carro/container (Diego): direito no carro entra; com carro
+    // selecionado, direito no chão dirige; bulch + container empurra
+    const dynAt = type => {
+      const list = type === "car" ? (game.snap && game.snap.cars)
+        : (game.snap && game.snap.pushes);
+      if (!list) return null;
+      let best = null, bd = 70;
+      list.forEach((d, i) => {
+        const dd = Math.hypot(d[0] - wx, (d[1] - wy) * 2);
+        if (dd < bd) { bd = dd; best = i; }
+      });
+      return best;
+    };
+    const carAt = dynAt("car"), pushAt = dynAt("push");
+    if (game.pushPending !== null && game.pushPending !== undefined) {
+      sendCommand({ t: "push", units: sel, push: game.pushPending, x: wx, y: wy });
+      game.pushPending = null;
+      feed("🟩 Bulch empurrando o container para lá.");
+      return;
+    }
+    if (pushAt !== null) {
+      game.pushPending = pushAt;
+      feed("🟩 Container verde: agora clique direito no destino para o bulch empurrar.");
+      return;
+    }
+    const vanList = game.snap && game.snap.vans ? game.snap.vans : [];
+    let vanAt = null, vanBd = 78;
+    vanList.forEach((v, i) => {
+      if (v[4]) return;
+      const dd = Math.hypot(v[0] - wx, (v[1] - wy) * 2);
+      if (dd < vanBd) { vanBd = dd; vanAt = i; }
+    });
+    if (vanAt !== null && sel.length) {
+      sendCommand({ t: "attackVan", units: sel, van: vanAt, run });
+      feed("🚐 Quebrando a van da polícia para libertar os presos!");
+      return;
+    }
+    if (carAt !== null && sel.length) {
+      sendCommand({ t: "enterCar", units: sel, car: carAt });
+      game.selCar = carAt;
+      feed("🚗 Entrando no carro (cabem 5). Esquerdo no carro seleciona; direito no chão dirige; E desembarca.");
+      return;
+    }
+    if (game.selCar !== null && game.selCar !== undefined && !sel.length) {
+      sendCommand({ t: "driveCar", car: game.selCar, x: wx, y: wy });
+      return;
+    }
     if (!sel.length) { feed("Selecione unidades primeiro (botão esquerdo)."); return; }
     const enemy = units.filter(u => !u.dead && u.owner !== myId && u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null && u.insidePub === null)
       .sort((a, b) => Math.hypot(a.x - wx, (a.y - wy) * 2) - Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
     if (enemy && Math.hypot(enemy.x - wx, (enemy.y - wy) * 2) < 26) {
-      sendCommand({ t: "attack", units: sel, target: enemy.id, run });
+      const selUnits = units.filter(u => sel.includes(u.id));
+      if (selUnits.length && selUnits.every(u => u.kind === "chick"))
+        sendCommand({ t: "flirt", units: sel, target: enemy.id, run });
+      else sendCommand({ t: "attack", units: sel, target: enemy.id, run });
       return;
     }
     const { pub, shop, weapon, pubAccess, shopAccess, weaponAccess } =
@@ -3332,7 +3830,14 @@ cv.addEventListener("mousedown", e => {
     }
     if (shop !== null) {
       game.selShop = shop; game.selPub = game.selWeapon = null;
-      if (e.ctrlKey) {
+      const prop = propByIndex("shop", shop);
+      const snapShop = game.snap && game.snap.shops ? game.snap.shops[shop] : null;
+      if (prop && (prop.kind === "dope" || prop.kind === "sex") && !e.ctrlKey &&
+          snapShop && snapShop[1] !== 1 && snapShop[8] !== 1) {
+        game.pendingRight = { service: shop, units: sel, x: p.x, y: p.y, opened: false,
+          timer: setTimeout(() => { if (!game.pendingRight) return;
+            game.pendingRight.opened = true; openShopRadial(shop, sel, false, p.x, p.y, false); }, 350) };
+      } else if (e.ctrlKey) {
         // Ctrl+direito: assaltar € automático, sem abrir o menu
         sendCommand({ t: "loot", units: sel, shop, run: true });
       } else {
@@ -3367,6 +3872,8 @@ cv.addEventListener("mouseup", e => {
         if (pending.ground)
           sendCommand({ t: "move", units: pending.units,
                         x: pending.x, y: pending.y, run: false });
+        else if (pending.service !== undefined)
+          sendCommand({ t: "enterService", units: pending.units, shop: pending.service, run: false });
         else
           sendCommand({ t: "enterWeapon", units: pending.units,
                         shop: pending.weapon, run: false });
@@ -3395,6 +3902,21 @@ cv.addEventListener("mouseup", e => {
       game.sel.add(mine.id);
       game.selPub = game.selShop = game.selWeapon = null;
     } else {
+      const carList = game.snap && game.snap.cars ? game.snap.cars : [];
+      let carSel = null, carBd = 70;
+      carList.forEach((d, i) => {
+        const dd = Math.hypot(d[0] - wx, (d[1] - wy) * 2);
+        if (dd < carBd) { carBd = dd; carSel = i; }
+      });
+      if (carSel !== null) {
+        game.selCar = carSel;
+        const inside = allMine.filter(u => u.insideCar === carSel);
+        game.sel.clear();
+        inside.forEach(u => game.sel.add(u.id));
+        feed(inside.length
+          ? "🚗 Carro com " + inside.length + " dentro — direito no chão para dirigir, E para desembarcar."
+          : "🚗 Carro bronze vazio — selecione unidades e clique direito nele para entrar.");
+      }
       const { pub, shop, weapon, pubAccess, shopAccess, weaponAccess } =
         pubShopAt(wx, wy);
       if ((pub !== null && !pubAccess) || (shop !== null && !shopAccess) ||
@@ -3508,12 +4030,14 @@ function updateSelInfo(units) {
   const insideW = sel.filter(u => u.insideWeapon !== null).length;
   const insideP = sel.filter(u => u.insidePub !== null).length;
   const inTurret = sel.filter(u => u.turret !== null).length;
+  const arrested = sel.filter(u => u.insideVan !== null && u.insideVan !== undefined).length;
   const label = u => {
     const t = SIM.TYPES[u.kind], w = SIM.WEAPONS[u.kind];
     if (!t) return "?";
-    return t.name + (w && u.weapon > 0
+    return t.name + (u.kind === "leader" && u.pills ? " 💊" + u.pills : "") +
+      (u.dopeT > 0 ? " 💊dopado" : "") + (u.charmT > 0 ? " 💋" : "") + (w && u.weapon > 0
       ? " 🔫" + w.name + " nv" + u.weapon +
-        (w.ranged ? " (" + u.ammo + " munição)" : "")
+        (w.ammoMax ? " (" + u.ammo + "/" + w.ammoMax + " munição)" : "")
       : "");
   };
   $("selInfo").textContent = sel.length
@@ -3522,6 +4046,7 @@ function updateSelInfo(units) {
       (insideW ? " (" + insideW + " dentro da loja de armas)" : "") +
       (insideP ? " (" + insideP + " 🍺 dentro do pub)" : "") +
       (inTurret ? " (" + inTurret + " 🧱 em torre de tijolos)" : "") +
+      (arrested ? " (" + arrested + " 🚔 preso(s) na van — quebre a van!)" : "") +
       " — botão direito para mover/atacar/dominar/saquear/comprar arma 🔫/torre no entulho" +
       (inside || insideW || insideP ? "; mover/X faz quem está dentro sair" : "") +
       (inTurret ? "; direito fora da área ou X sai da torre" : "") + "."
@@ -3532,7 +4057,11 @@ window.addEventListener("keydown", e => {
   // ordem/câmera ficam seguradas para nada acontecer por acidente atrás
   if (game.on && ((game.pubPopup !== null && game.pubPopup !== undefined) ||
       (game.weaponPopup !== null && game.weaponPopup !== undefined))) {
-    if (e.key === "Escape") {
+    if ((e.key === "e" || e.key === "E") && game.on && game.sel.size) {
+    sendCommand({ t: "exitCar", units: [...game.sel] });
+    return;
+  }
+  if (e.key === "Escape") {
       e.preventDefault();
       closePubPopup(); closeWeaponPopup();
       return;

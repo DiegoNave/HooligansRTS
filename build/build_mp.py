@@ -33,6 +33,8 @@ V3 = os.path.join(ROOT, '..', 'engine_v3')
 HDATA = os.environ.get('HDATA', os.path.join(V3, 'work', 'hdata'))
 OUT = os.path.join(ROOT, 'data')
 sys.path.insert(0, os.path.join(V3, 'tools'))
+if os.path.isdir(os.path.join(ROOT, 'tools')):
+    sys.path.insert(0, os.path.join(ROOT, 'tools'))  # alfa só-código
 
 import x13
 import hgt as hgtmod
@@ -54,8 +56,8 @@ WALKABLE_B2 = {0, 1, 2, 64}   # HLKnowledgeMap byte2 andável (decodificado na v
 # carros e árvores, mantendo ruas/calçadas/pontes/praças abertas.
 ACCESS_MIN_SEG = 32  # px de fachada livre com piso plano à frente (ver access_metrics)
 UNIT_CODES = {'leader': 'U010', 'rat': 'U001', 'raver': 'U002', 'hool': 'U012',
-              'biker': 'U007', 'bulch': 'U009', 'supporter': 'U000', 'police': 'U005',
-              'owner': 'U000'}  # dono da loja de armas: corpo innocent/supporter original
+              'biker': 'U007', 'bulch': 'U009', 'supporter': 'U000', 'police': 'U005', 'riot': 'U006', 'chick': 'U011',
+              'owner': 'U000', 'innocent': 'U000'}  # dono da loja de armas: corpo innocent/supporter original
 UNIT_ACTIONS = 'SWRFPKDHUC'   # parado, andar, correr, lutar, soco, chute, morrer, levar, usar, cantar
 FAMILIES = ['Vermelho', 'Azul', 'Verde', 'Laranja', 'Amarelo', 'Roxo']
 
@@ -68,7 +70,11 @@ MUSIC_EXCLUDED = {
 VOICE_CODES = ('00', '01', '02', '05', '07', '09', '10', '12')
 VOICE_TYPES = ('select', 'move', 'fight', 'loot', 'enter', 'die', 'brick')
 EFFECT_CODES = ('001', '002', '005', '007', '009', '010', '012')
-EFFECT_SUFFIXES = ('p', 'k', 'h', 'f', 'x')  # sem 'c' (canto longo; MP não tem canto)
+EFFECT_SUFFIXES = ('p', 'k', 'h', 'f', 'x')
+# canto pontual por tipo (uNNNc, ~4,3s): entra como SFX do chant a
+# pedido de Diego — raver u002c é o som de estéreo, os outros cantam.
+# Não é música de fundo nem crowd contínuo (crowd01..10 seguem fora).
+CHANT_SFX = {'u001c', 'u002c', 'u003c', 'u007c', 'u009c', 'u010c', 'u012c'}
 
 
 def select_sfx():
@@ -101,7 +107,9 @@ def select_sfx():
         if sid in MUSIC_EXCLUDED:
             continue
         m = re.fullmatch(r'u(\d\d\d)([a-z])', sid)
-        if m and m.group(1) in EFFECT_CODES and m.group(2) in EFFECT_SUFFIXES:
+        if sid in CHANT_SFX:
+            src.setdefault(sid, data)
+        elif m and m.group(1) in EFFECT_CODES and m.group(2) in EFFECT_SUFFIXES:
             src.setdefault(sid, data)
         elif sid in ('obstglass1', 'spb1', 'spc1', 'spd1', 'polkick1',
                      'shotgun', 'explode'):
@@ -206,7 +214,9 @@ def km_data(logix):
                                    if walk[y][x] == '1'),
                 bridge_cells=sum(1 for i in range(w * h)
                                  if cells[i * 4 + 2] == 64))
-            return w, h, walk, water, terrain
+            sectors = [[cells[(y * w + x) * 4 + 3] for x in range(w)]
+                       for y in range(h)]
+            return w, h, walk, water, terrain, sectors
     raise SystemExit('HLKnowledgeMap não encontrado')
 
 
@@ -341,9 +351,27 @@ def building_kind(o):
     return None
 
 
-def classify(o):
+def classify(o, map_id=None):
     """Tipo jogável: pub, weapon, shop (comercial), building (casa/
     prédio genérico saqueável) ou prop (cenário)."""
+    if o['cls'] == 'HLTCar':
+        # Diego (19 dez 2026): só o veículo da cor bronze é veículo
+        # de verdade — Vehicle022-manta, dourado/bronze. Todos os
+        # outros modelos HLTCar (golf, bmwblue, babybenz, jeep,
+        # trabant, 2cv, boxer, biker, tram, bus2...) são cenário:
+        # prop estático com a colisão da máscara KM, sem entrar/
+        # dirigir/selecionar como carro.
+        if str(o.get('res', '')) == 'Vehicle022-manta':
+            return 'car'  # transporte pilotável (só o bronze)
+        return 'prop'
+    # Diego (correção): ônibus e container são só da primeira fase;
+    # nos outros mapas esses sprites são cenário.
+    if o['cls'] == 'HLTPushableThing' and map_id == 'st1':
+        return 'push'     # container verde que o bulch empurra
+    if o['cls'] == 'HLTMEBus' and map_id == 'st1':
+        return 'bus'
+    if str(o.get('res', '')) == 'Vehicle020-mebus':
+        return 'van'      # van da polícia: prisão quebrável (manual)
     kind = building_kind(o)
     if kind in ('pub', 'weapon', 'shop'):
         return kind
@@ -361,16 +389,62 @@ def classify(o):
 # andável mesmo quando o setor KM deixava passar por dentro.
 FOOTPRINT_DEPTH = 40
 
+# Estruturas desenhadas só nos tiles do fundo (sem objeto no Logix):
+# a estação de metrô STATION NOORD da fase 1 é tile — o núcleo dela
+# já é setor 255 no KM, mas o desenho (tubo lateral, fachada e
+# telhado do prédiozinho, trilhos elevados) avança para sudeste
+# sobre células que o KM deixava andáveis, e as unidades apareciam
+# em cima da borda/telhado (print do Diego, 18 dez 2026, depois da
+# 1.0.1). Polígonos em px do mapa cobrindo a pegada visual completa
+# da via elevada + prédio da estação; a praça em frente e a rua sob
+# a via a leste ficam livres. Ajuste nosso guiado pelo print/overlay.
+TILE_STRUCTURE_POLYGONS = {
+    'st1': [
+        # via elevada: plataforma, telhado, tubo lateral e trilhos
+        [(1380, 840), (1750, 610), (2560, 430), (2560, 590),
+         (2180, 690), (2040, 790), (1700, 970), (1480, 1070),
+         (1100, 1080), (1250, 950), (1360, 900)],
+        # prédio STATION NOORD (fachada + telhado)
+        [(1740, 900), (1850, 815), (2010, 885), (1990, 965),
+         (1850, 1020), (1740, 970)],
+    ],
+}
 
-def footprint_cells(base, direction, gw, gh):
+
+def _point_in_polygon(px, py, poly):
+    inside = False
+    for i in range(len(poly)):
+        x1, y1 = poly[i]
+        x2, y2 = poly[(i + 1) % len(poly)]
+        if (y1 > py) != (y2 > py) and \
+                px < (x2 - x1) * (py - y1) / (y2 - y1) + x1:
+            inside = not inside
+    return inside
+
+
+def tile_structure_cells(map_id, gw, gh):
+    """Células da pegada visual das estruturas só-de-tile do mapa."""
+    cells = set()
+    for poly in TILE_STRUCTURE_POLYGONS.get(map_id, []):
+        xs = [p[0] for p in poly]
+        ys = [p[1] for p in poly]
+        for gy in range(max(0, min(ys) // 10), min(gh, max(ys) // 10 + 1)):
+            for gx in range(max(0, min(xs) // 20),
+                            min(gw, max(xs) // 20 + 1)):
+                if _point_in_polygon(gx * 20 + 10, gy * 10 + 5, poly):
+                    cells.add((gx, gy))
+    return cells
+
+
+def footprint_cells(base, direction, gw, gh, depth=FOOTPRINT_DEPTH):
     """Células (gx, gy) da pegada do edifício a partir da base."""
     x0, y0, x1, y1 = base
     if direction == 1:
-        p0, p1, vec = (x0, y1 - 40), (x1, y1), (FOOTPRINT_DEPTH, -FOOTPRINT_DEPTH // 2)
+        p0, p1, vec = (x0, y1 - 40), (x1, y1), (depth, -depth // 2)
     elif direction == 7:
-        p0, p1, vec = (x0, y1), (x1, y1 - 40), (-FOOTPRINT_DEPTH, -FOOTPRINT_DEPTH // 2)
+        p0, p1, vec = (x0, y1), (x1, y1 - 40), (-depth, -depth // 2)
     else:
-        p0, p1, vec = (x0, y1), (x1, y1), (0, -FOOTPRINT_DEPTH)
+        p0, p1, vec = (x0, y1), (x1, y1), (0, -depth)
     v1 = (p1[0] - p0[0], p1[1] - p0[1])
     det = v1[0] * vec[1] - v1[1] * vec[0]
     if not det:
@@ -510,6 +584,102 @@ def access_metrics(obj, base, walk, gw, gh, all_objs):
     return dict(access=best_seg >= ACCESS_MIN_SEG, seg=best_seg,
                 cover=round(cover_n / cover_total, 3) if cover_total else 0,
                 front=round(front_frac, 3), door_point=door_point)
+
+
+
+# ---------------------------------------------------------------- História
+# Objetivos por fase lidos dos gatilhos do Logix (18 dez 2026). Confirmado:
+# condições/ações serializadas (TeamInSector/WholeTeamInSector secs:,
+# Param PID/Param/Operator/Value com tabela de parâmetros decifrada,
+# Victory verdadeiro = corpo de 8 bytes, falso = 13/14 bytes).
+# Adaptação declarada: onde o gatilho real depende de mecânica ainda não
+# modelada (ônibus, taça, banco, score), o objetivo jogável usa a área de
+# setor do próprio gatilho ou o contador equivalente do motor MP, e o
+# texto da fase diz isso. Regra de Diego: área-objetivo com TODA a torcida
+# dentro vence; rivais da IA atrapalham.
+STORY_OBJECTIVES = {
+    1: dict(type='busarea', sectors=[43, 42, 15, 16], train_timer=388, time_limit=420,
+            text='Leve toda a sua torcida para dentro da área do estádio (setores 43/42/15/16 do gatilho 2). Perder os líderes é derrota (gatilhos 5/6). O trem de reforço chega com timer (TriggerTrainArrival; 4.651 frames ≈ 388 s a 12 fps, hipótese). O moinho gigante é o Ambient801-windmill0 desta fase.',
+            source='confirmado: TeamInSector secs 43,42,15,16; derrota leaders alive (param 16)'),
+    2: dict(type='area', sectors=[27],
+            text='Leve toda a sua torcida para a área de fuga (setor 27 do gatilho 85). Ônibus/container são só da fase 1 (Diego); aqui a mecânica é a fuga em grupo contra a torcida rival.',
+            source='confirmado: TeamInSector setor 27; TriggerPlayerBus existe no arquivo mas não é usado (correção de Diego)'),
+    3: dict(type='area', sectors=[11],
+            text='Leve toda a sua torcida para dentro do setor 11 — é a condição WholeTeamInSector do arquivo. Perder líderes é derrota.',
+            source='confirmado: HLTriggerConditionWholeTeamInSector setor 11, equipe 1'),
+    4: dict(type='trash', target=20,
+            text='Quebre 20 prédios/lojas (a fase é de destruição: 18 gatilhos BuildingsTrashed e vitória por ThingStatus de prédios). Contagem adaptada ao motor.',
+            source='adaptado: BuildingsTrashed x18 + Victory ThingStatus; alvo numérico nosso'),
+    5: dict(type='trash', target=5,
+            text='Quebre/saqueie 5 prédios (gatilho 1: building taken, param 5, maior que 4).',
+            source='confirmado: Param equipe1 param5>4; contador = prédios quebrados por você'),
+    6: dict(type='trash', target=2,
+            text='Saqueie 2 pubs/prédios (gatilho 26: pubs loot, param 30, maior que 1; a vitória original é por score, param 13).',
+            source='adaptado: param 30>1 confirmado; score completo não modelado'),
+    7: dict(type='area', sectors=[67],
+            text='Leve toda a sua torcida para a área do setor 67 (gatilho 22). No original há ainda o assalto ao banco (BankRobberStatus) — não modelado, vale a área.',
+            source='adaptado: TeamInSector setor 67; BankRobberStatus sem mecânica'),
+    8: dict(type='eliminate',
+            text='Elimine os hardcore da torcida rival (gatilho 45: hardcore units da equipe 2, param 18, menor que 1 = vitória).',
+            source='confirmado: Param equipe2 param18<1 -> Victory verdadeiro'),
+    9: dict(type='pubs', target=3, time_limit=900,
+            text='Domine 3 pubs antes do tempo acabar (vitória: owned pubs, param 12, maior que 2; GameOverTimeLimit no arquivo — limite de 15 min é adaptação nossa). Cair para menos de 2 pubs depois de dominar é derrota no original (gatilho 20).',
+            source='confirmado: param 12>2 vitória, param 12<2 derrota, GameOverTimeLimit; duração adaptada'),
+    10: dict(type='trash', target=10,
+             text='Quebre/saqueie 10 prédios para passar o rival no placar (vitória original por score, param 13, maior que 99; score completo não modelado, vale a destruição).',
+             source='adaptado: Param equipe1 param13>99 -> Victory; contador nosso'),
+    11: dict(type='area', sectors=[39, 15],
+             text='Leve toda a sua torcida para a área dos setores 39/15 (gatilho 31). No original a vitória é pela taça (CupOwnerStatus) — taça não modelada, vale a área.',
+             source='adaptado: TeamInSector secs 39,15; CupOwnerStatus sem mecânica'),
+}
+STORY_KIND = {'HLUnitLeader': 'leader', 'HLUnitRat': 'rat',
+              'HLUnitRaver': 'raver', 'HLUnitHool': 'hool',
+              'HLUnitBiker': 'biker', 'HLUnitBulch': 'bulch',
+              'HLUnitSupporter': 'supporter', 'HLUnitChick': 'chick',
+              'HLUnitSuit': 'supporter'}
+
+
+def story_units(objs, logix):
+    """Unidades originais da fase: equipe 1 = jogador, 2 (e 4) = rival CPU,
+    MEUnit = polícia (equipe 3 no UnitInfo). Inocentes (HLUnit equipe 0),
+    motoristas, donos de loja e condutores ficam fora — declarado."""
+    units = []
+    for o in objs:
+        kind = STORY_KIND.get(o['cls'])
+        if not kind or 'team' not in o:
+            continue
+        owner = 'p1' if o['team'] == 1 else 'p2' if o['team'] in (2, 4) else None
+        if owner:
+            units.append(dict(owner=owner, kind=kind,
+                              x=o['gx'] * 20 + 10, y=o['gy'] * 10 + 5))
+    R = records(logix)
+    for i, r in enumerate(R[:-1]):
+        if r['cls'] != 'MEUnit':
+            continue
+        q = R[i + 1]['payload']
+        if R[i + 1]['cls'] != 'UnitInfo' or len(q) < 36:
+            continue
+        gx, gy = struct.unpack_from('>II', q, 0)
+        if gx <= 4096 and gy <= 4096:
+            units.append(dict(owner='police', kind='police',
+                              x=gx * 20 + 10, y=gy * 10 + 5))
+    return units
+
+
+def story_objective(num, sector_grid, gw, gh):
+    obj = dict(STORY_OBJECTIVES[num])
+    if obj['type'] in ('area', 'bus', 'busarea'):
+        cells = [[x, y] for y in range(gh) for x in range(gw)
+                 if sector_grid[y][x] in obj['sectors']]
+        obj['cells'] = cells
+        if cells:
+            obj['center'] = [sum(c[0] for c in cells) // len(cells) * 20 + 10,
+                             sum(c[1] for c in cells) // len(cells) * 10 + 5]
+            obj['bbox'] = [min(c[0] for c in cells) * 20,
+                           min(c[1] for c in cells) * 10,
+                           max(c[0] for c in cells) * 20 + 20,
+                           max(c[1] for c in cells) * 10 + 10]
+    return obj
 
 
 def build_menu(pack):
@@ -743,13 +913,16 @@ def build_hud(pack):
     portraits = {
         'leader': 'ifup10.bmp', 'rat': 'ifup01.bmp', 'raver': 'ifup02.bmp',
         'hool': 'ifup12.bmp', 'biker': 'ifup07.bmp', 'bulch': 'ifup09.bmp',
-        'supporter': 'ifup03.bmp', 'police': 'ifup05.bmp', 'owner': 'ifup03.bmp',
+        'supporter': 'ifup03.bmp', 'police': 'ifup05.bmp', 'riot': 'ifup06.bmp', 'owner': 'ifup03.bmp', 'chick': 'ifup11.bmp',
     }
     files['portraits'] = {}
     for kind, src in portraits.items():
         im = bmp(src)
         # retrato original 50x93 sobre preto: recorta o rosto/ombros
         im = im.crop((4, 0, im.width - 4, min(42, im.height)))
+        if im.size != (42, 42):  # ifup11 (chick) é mais estreito: completa sem deformar
+            canvas = Image.new('RGBA', (42, 42), (0, 0, 0, 255))
+            canvas.alpha_composite(im, ((42 - im.width) // 2, 0)); im = canvas
         files['portraits'][kind] = save(im, f'portrait-{kind}.png')
     icons = {
         'brick': 'brck.bmp', 'brick-light': 'brcklght.bmp',
@@ -803,6 +976,24 @@ def build_hud(pack):
             if r > 200 and g < 80 and bl > 200:
                 px[x, y] = (0, 0, 0, 0)
     files['chant'] = save(chant, 'icon-chant.png')
+    # ícone original de break-in (ibtbreakin.gif do manual, 29x29)
+    brk = Image.open(os.path.join(GAME, 'Manual', 'Images', 'ibtbreakin.gif')).convert('RGBA')
+    px = brk.load()
+    for y in range(brk.height):
+        for x in range(brk.width):
+            r, g, bl, _a = px[x, y]
+            if r > 200 and g < 80 and bl > 200:
+                px[x, y] = (0, 0, 0, 0)
+    files['breakin'] = save(brk, 'icon-breakin.png')
+    # ícone original da taça (cup.gif do manual, emoticon CUP)
+    cup = Image.open(os.path.join(GAME, 'Manual', 'Images', 'cup.gif')).convert('RGBA')
+    px = cup.load()
+    for y in range(cup.height):
+        for x in range(cup.width):
+            r, g, bl, _a = px[x, y]
+            if r > 200 and g < 80 and bl > 200:
+                px[x, y] = (0, 0, 0, 0)
+    files['cup'] = save(cup, 'icon-cup.png')
     files['check'] = save(check, 'hud-check.png')
     log(f"hud: {len(portraits)} retratos ifup*, {len(icons)} ícones "
         f"brck/loot/att e {len(drunk)} emoticons drunkicn em data/hud/")
@@ -846,27 +1037,57 @@ def main():
     mp_files = []
     for path in glob.glob(os.path.join(GAME, 'MPlevel', '*.x13')):
         m = re.search(r'(\d+)\.x13$', os.path.basename(path), re.I)
-        mp_files.append((int(m.group(1)), path))
+        mp_files.append((int(m.group(1)), path, 'mp'))
     mp_files.sort()
-    assert [n for n, _ in mp_files] == [1, 2, 3, 4, 5, 6, 7], mp_files
+    assert [n for n, _, _ in mp_files] == [1, 2, 3, 4, 5, 6, 7], mp_files
+    story_files = []
+    for path in glob.glob(os.path.join(GAME, 'level', '*.x13')):
+        m = re.search(r'(\d+)\.x13$', os.path.basename(path), re.I)
+        story_files.append((int(m.group(1)), path, 'st'))
+    story_files.sort()
+    assert [n for n, _, _ in story_files] == list(range(1, 12)), story_files
 
     maps, manifest_maps = [], []
-    for num, path in mp_files:
+    story_maps, manifest_story = [], []
+    for num, path, kind in mp_files + story_files:
         files = x13.load(path)
         title, tint, slots = parse_slots(files['Level'])
-        gw, gh, walk, water, terrain = km_data(files['Logix'])
+        gw, gh, walk, water, terrain, sector_grid = km_data(files['Logix'])
         ground, (tw, th, ntiles) = stitch(files['Map'], files)
         map_px = [tw * 40, th * 40]
         assert (gw * 20, gh * 10) == tuple(map_px), (title, gw, gh, map_px)
         table = hgtmod.logix_resource_table(files['Logix'])
         rdefs = hgtmod.resource_defs(files['ResourceSet'])
         objs = parse_logix_objects(files['Logix'], table, hg, rdefs, g13names, bmpnames)
+        if kind == 'st' and num == 1 and not any(
+                o['cls'] == 'HLTPushableThing' for o in objs):
+            # container verde da fase 1 (Diego): o sprite Move840 existe
+            # nos arquivos; posicionado perto do spawn rival para o
+            # bulch rival empurrar. Posição nossa, declarada.
+            import copy as _copy
+            _f2 = x13.load(os.path.join(GAME, 'level', 'level2.x13'))
+            _t2 = hgtmod.logix_resource_table(_f2['Logix'])
+            _r2 = hgtmod.resource_defs(_f2['ResourceSet'])
+            _objs2 = parse_logix_objects(_f2['Logix'], _t2, hg, _r2,
+                                         g13names, bmpnames)
+            _tpl = next((o for o in _objs2
+                         if o['cls'] == 'HLTPushableThing' and 'gfx' in o), None)
+            if _tpl is not None:
+                _box = _copy.deepcopy(_tpl)
+                _box['gx'] = max(2, slots[2]['x'] // 20 + 4)
+                _box['gy'] = max(2, slots[2]['y'] // 10 + 2)
+                objs.append(_box)
         for o in objs:
             if 'gfx' in o:
                 # jogáveis (pub/loja/loja de armas) são sempre runtime:
                 # algumas lojas de armas são baixas e ficariam coladas
                 # no fundo, sem porta/click (27 no total nos mapas MP)
-                o['rt'] = compose.needs_runtime(o, S) or classify(o) != 'prop'
+                # HLTCar cenário (não-bronze) também fica runtime:
+                # desenhado na ordem Y como os outros props, sem
+                # colar no fundo (unidade atrás do carro some certo)
+                o['rt'] = (compose.needs_runtime(o, S)
+                           or classify(o, kind + str(num)) != 'prop'
+                           or o['cls'] == 'HLTCar')
                 # cache de camadas/bbox (fundo, pilhas, props e acesso)
                 o['_ax'], o['_ay'] = o['gx'] * 20 + 10, o['gy'] * 10 + 5
                 o['_lay'] = compose.object_layers(o, S)
@@ -884,12 +1105,30 @@ def main():
         # e a porta nascer fora da pegada, alcançável pela frente.
         footprint = set()
         for o in objs:
-            if 'gfx' not in o or not building_kind(o) or not o.get('_lay'):
+            if 'gfx' not in o or not o.get('_lay'):
+                continue
+            # estruturas grandes sem classe de edifício (estação/telhado,
+            # galpões loods): pegada profunda, telhado não é acessível (Diego)
+            low = str(o.get('res', '')).lower()
+            structure = any(k in low for k in
+                            ('stationlvl', 'stationloods', 'treinloods',
+                             'havenloods', 'busstation',
+                             'gasstationsides', 'minigarage'))
+            if not building_kind(o) and not structure:
+                continue
+            if structure and o.get('_bb'):
+                base = list(o['_bb'])
+                footprint |= footprint_cells(base, o.get('dir', 0), gw, gh,
+                                             depth=180)
                 continue
             im, lx, ly = o['_lay'][0]
             base = [o['_ax'] + lx, o['_ay'] + ly,
                     o['_ax'] + lx + im.size[0], o['_ay'] + ly + im.size[1]]
             footprint |= footprint_cells(base, o.get('dir', 0), gw, gh)
+        # estruturas só-de-tile (estação STATION NOORD da fase 1):
+        # pegada visual completa fora da máscara andável
+        tile_structure = tile_structure_cells(kind + str(num), gw, gh)
+        footprint |= tile_structure
         walk_grid = [list(row) for row in walk]
         footprint_blocked = 0
         for gx, gy in footprint:
@@ -915,7 +1154,7 @@ def main():
                 if x + lx + im.size[0] > 0 and y + ly + im.size[1] > 0 and x + lx < map_px[0] and y + ly < map_px[1]:
                     canvas.paste(im, (x + lx, y + ly), im)
             baked += 1
-        bg_name = f'maps/mp{num}.jpg'
+        bg_name = f'maps/{kind}{num}.jpg'
         canvas.convert('RGB').save(os.path.join(OUT, bg_name), 'JPEG', quality=84)
 
         # Pilhas de tijolos/entulho (BrickB701-bricks20..27): continuam
@@ -953,7 +1192,7 @@ def main():
                 continue
             x0 = min(ax + lx for _, lx, _ in lay); x1 = max(ax + lx + im.size[0] for im, lx, _ in lay)
             y0 = min(ay + ly for _, _, ly in lay); y1 = max(ay + ly + im.size[1] for im, _, ly in lay)
-            t = classify(o)
+            t = classify(o, kind + str(num))
             inside = x1 > 0 and y1 > 0 and x0 < map_px[0] and y0 < map_px[1]
             if not inside:
                 if t in ('pub', 'shop', 'weapon', 'building'):
@@ -1014,12 +1253,12 @@ def main():
         pw = 520
         prev.convert('RGB').resize((pw, max(1, round(pw * map_px[1] / map_px[0]))),
                                    Image.LANCZOS).save(
-            os.path.join(OUT, f'maps/mp{num}_prev.jpg'), 'JPEG', quality=80)
+            os.path.join(OUT, f'maps/{kind}{num}_prev.jpg'), 'JPEG', quality=80)
         # minimapa original, se existir (referência; o jogo usa a prévia)
         if 'minimap.g13' in files:
             mm, _ = g13_to_image(files['minimap.g13'])
             if mm:
-                mm.save(os.path.join(OUT, f'maps/mp{num}_minimap.png'))
+                mm.save(os.path.join(OUT, f'maps/{kind}{num}_minimap.png'))
 
         # spawns por posição de slot: 1,2,4,5 jogadores; 3 polícia; 0 neutros
         def spawn_of(idx):
@@ -1027,27 +1266,47 @@ def main():
             x, y, adj = snap_walk(walk, gw, gh, s['x'], s['y'])
             return dict(x=x, y=y, orig=[s['x'], s['y']], adj=adj, cash=s['cash'],
                         slot_name=s['name'], slot_cls=s['cls'])
-        spawns = [spawn_of(i) for i in (1, 2, 4, 5)]
+        if kind == 'mp':
+            spawns = [spawn_of(i) for i in (1, 2, 4, 5)]
+        else:
+            # História: slot 1 = Player, 2 = Bot rival, 3 = Police
+            spawns = [spawn_of(i) for i in (1, 2, 1, 2)]
         police = spawn_of(3)
         pubs = [p for p in props if p['t'] == 'pub']
         shops = [p for p in props if p['t'] == 'shop']
         weapons = [p for p in props if p['t'] == 'weapon']
         buildings = [p for p in props if p['t'] == 'building']
-        maps.append(dict(
-            id=f'mp{num}', num=num, file=os.path.basename(path), title=title, tint=tint,
+        entry = dict(
+            id=f'{kind}{num}', num=num, file=os.path.basename(path),
+            title=title or f'Fase {num}', tint=tint,
             map_px=map_px, grid=dict(w=gw, h=gh), walk=walk,
-            bg=bg_name, prev=f'maps/mp{num}_prev.jpg',
+            bg=bg_name, prev=f'maps/{kind}{num}_prev.jpg',
             spawns=spawns, police=police, neutral=spawn_of(0) if slots else None,
-            props=props, bricks=bricks, table_size=len(table), tiles=ntiles))
+            props=props, bricks=bricks, table_size=len(table), tiles=ntiles)
+        if kind == 'st':
+            entry['story'] = True
+            entry['teams'] = [dict(name=slots[i]['name'], cls=slots[i]['cls'],
+                                   cash=slots[i]['cash'])
+                              for i in (0, 1, 2, 3) if i < len(slots)]
+            entry['units'] = story_units(objs, files['Logix'])
+            entry['objective'] = story_objective(num, sector_grid, gw, gh)
+            story_maps.append(entry)
+        else:
+            maps.append(entry)
         comps = walk_components(walk, gw, gh)
-        manifest_maps.append(dict(
-            id=f'mp{num}', title=title, map_px=map_px, grid=[gw, gh],
+        (manifest_story if kind == 'st' else manifest_maps).append(dict(
+            id=f'{kind}{num}', title=title, map_px=map_px, grid=[gw, gh],
             walk_cells=sum(r.count('1') for r in walk),
             walk_components=comps, objects=len(objs),
             baked=baked, runtime=len(props), pubs=len(pubs), shops=len(shops),
             pubs_accessible=sum(1 for p in pubs if p.get('access')),
             shops_accessible=sum(1 for p in shops if p.get('access')),
             weapons=len(weapons),
+            cars=sum(1 for p in props if p['t'] == 'car'),
+            vehicles_scenario=sum(1 for p in props
+                              if p['t'] == 'prop'
+                              and str(p.get('res', '')).startswith('Vehicle')
+                              and p.get('res') != 'Vehicle022-manta'),
             weapons_accessible=sum(1 for p in weapons if p.get('access')),
             buildings=len(buildings),
             buildings_accessible=sum(1 for p in buildings
@@ -1055,14 +1314,19 @@ def main():
             footprint_cells=len(footprint),
             footprint_blocked=footprint_blocked,
             footprint_walkable=footprint_walkable,
+            tile_structure_cells=len(tile_structure),
+            tile_structure_walkable=sum(
+                1 for gx, gy in tile_structure if walk[gy][gx] == '1'),
             terrain=terrain,
             bricks=len(bricks),
             bricks_playable=sum(1 for b in bricks if b['playable']),
             spawns=[[s['x'], s['y']] for s in spawns],
             spawn_adj=[s['adj'] for s in spawns], police=[police['x'], police['y']],
             excluded_playable=excluded,
-            bg_kb=os.path.getsize(os.path.join(OUT, bg_name)) // 1024))
-        log(f"mp{num} {title}: {map_px[0]}x{map_px[1]} grade {gw}x{gh} "
+            bg_kb=os.path.getsize(os.path.join(OUT, bg_name)) // 1024,
+            story_units=(len(entry['units']) if kind == 'st' else None),
+            objective=(entry['objective']['type'] if kind == 'st' else None)))
+        log(f"{kind}{num} {title}: {map_px[0]}x{map_px[1]} grade {gw}x{gh} "
             f"andável {sum(r.count('1') for r in walk)} células "
             f"(componentes {comps}) "
             f"objetos {len(objs)} (colados {baked}, runtime {len(props)}) "
@@ -1084,11 +1348,21 @@ def main():
         atlas_uri = ('data:image/png;base64,' +
                      base64.b64encode(fh.read()).decode())
     with open(os.path.join(OUT, 'sprites.js'), 'w') as f:
+        van_frame = None
+        for _m in maps + story_maps:
+            for _p in _m['props']:
+                if _p['t'] in ('van', 'bus') and _p.get('L'):
+                    van_frame = _p['L'][0]; break
+            if van_frame: break
         f.write('const MP_SPRITES=' + json.dumps(
-            dict(frames=frames, anims=anims, img=atlas_uri),
+            dict(frames=frames, anims=anims, img=atlas_uri, vanFrame=van_frame),
             separators=(',', ':')) + ';\n')
     with open(os.path.join(OUT, 'maps.js'), 'w') as f:
         f.write('const MP_MAPS=' + json.dumps(maps, separators=(',', ':')) + ';\n')
+    with open(os.path.join(OUT, 'story.js'), 'w') as f:
+        f.write('const MP_STORY=' + json.dumps(story_maps, separators=(',', ':')) + ';\n')
+    log(f"história: {len(story_maps)} fases, story.js "
+        f"{os.path.getsize(os.path.join(OUT, 'story.js')) // 1024} KB")
     log(f'atlas: {len(frames)} quadros {sheet_size} '
         f"{os.path.getsize(os.path.join(OUT, 'sprites.png')) // 1024} KB; "
         f"maps.js {os.path.getsize(os.path.join(OUT, 'maps.js')) // 1024} KB")
@@ -1224,7 +1498,7 @@ def main():
                             min(255, int(sb * factor + add)), a)
         return im
 
-    kinds = ['leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter']
+    kinds = ['leader', 'rat', 'raver', 'hool', 'biker', 'bulch', 'supporter', 'chick']
     shirt_ids = [0, 1, 5, 9, 13, 18, 22]
     cell, scale = 64, 3
     sheet = Image.new('RGBA', (len(kinds) * cell, (len(shirt_ids) + 1) * cell), (45, 45, 45, 255))
@@ -1242,7 +1516,7 @@ def main():
         + ', '.join(str(s) for s in shirt_ids) + ')')
 
     manifest = dict(generated_from='../game (cópia original do Diego)',
-                    maps=manifest_maps,
+                    maps=manifest_maps, story=manifest_story,
                     atlas_frames=len(frames), atlas_size=sheet_size,
                     shirts=24, emblems=22, menu=menu, hud=hud,
                     sfx=dict(count=len(sfx_ids), ids=sfx_ids,
