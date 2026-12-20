@@ -751,6 +751,23 @@ function renderClientLobby() {
   if (me && !me.emblemRandom && (me.emblem || 0) !== myEmblem) { myEmblem = me.emblem || 0; buildEmblemGrid(); }
 }
 function lobbyMsg(text) { $("lobbyMsg").textContent = text || ""; }
+/* Diagnóstico copiável (0.7.2): o print cortava o fim; agora o
+   texto inteiro vai para a área de transferência p/ colar no chat. */
+let lastDiagText = "", lastHostDiagText = "";
+async function copyDiagText(text, btn) {
+  try {
+    await navigator.clipboard.writeText(text);
+    if (btn) { const old = btn.textContent;
+      btn.textContent = "✓ Diagnóstico copiado";
+      setTimeout(() => { btn.textContent = old; }, 2500); }
+  } catch (e) {
+    if (btn) btn.textContent = "Não consegui copiar — print a tela";
+  }
+}
+if ($("btnCopyDiag")) $("btnCopyDiag").onclick = e =>
+  copyDiagText(lastDiagText, e.currentTarget || e.target);
+if ($("btnCopyHostDiag")) $("btnCopyHostDiag").onclick = e =>
+  copyDiagText(lastHostDiagText, e.currentTarget || e.target);
 function chatLine(name, shirt, text, emblem) {
   const log = $("chatLog");
   const div = document.createElement("div");
@@ -941,18 +958,24 @@ function wireHostPeer(peer, pp) {
     pendingPeers = pendingPeers.filter(x => x !== pp);
     renderHostLobby();
   };
+  peer.ondiag = () => {
+    if (pp.joined) return;
+    lastHostDiagText = "HooligansRTS anfitrião · " + peer.diagText();
+    const b = $("btnCopyHostDiag"); if (b) b.hidden = false;
+    if (["checking", "connected", "completed"].includes(peer.diag.iceState))
+      $("roomStatus").textContent = "Ligando ao jogador… " + peer.diagText();
+  };
   peer.onstate = st => {
     if (!pp.joined && ["checking", "connected", "completed"].includes(st))
-      $("roomStatus").textContent = "Ligando ao jogador… ICE " + st +
-        " (" + candLabel(peer) + ").";
-    if (["failed", "disconnected", "closed"].includes(st) && !pp.joined) {
-      const msg = "Conexão: " + st + ". Se o jogador não entrar, peça " +
-        "para ele tocar na sua sala de novo na lista" +
-        (renderNetMode() === "internet"
-          ? " — ligação direta e relay falharam nesta rede."
-          : " — confirme que os dois estão no mesmo Wi-Fi (ou anfitrião em Web).");
-      $("connectStatus").textContent = msg;
-      flowMsg(msg, st === "failed");
+      $("roomStatus").textContent = "Ligando ao jogador… " + peer.diagText();
+    if (["failed", "closed"].includes(st) && !pp.joined) {
+      const msg = "⚠ O jogador não conseguiu fechar a ligação (" + st +
+        "). " + peer.diagText() +
+        ". Peça para ele tocar na sua sala de novo na lista.";
+      lastHostDiagText = "HooligansRTS anfitrião · " + msg;
+      const b = $("btnCopyHostDiag"); if (b) b.hidden = false;
+      $("roomStatus").textContent = msg;
+      flowMsg(msg, true);
     }
   };
 }
@@ -985,20 +1008,30 @@ function setJoinStatus(text, isError) {
 /* Diagnóstico da entrada numa linha só: o print do próximo teste
    diz em que etapa parou (pedido, resposta, candidatos, ICE). */
 let joinDiag = null;
+function joinDiagText() {
+  if (!joinDiag) return "";
+  const peerDiag = clientPeer && clientPeer.diagText
+    ? clientPeer.diagText() : (joinDiag.ice || "");
+  return joinDiag.stages.join(" ✓ ") +
+    (peerDiag ? " · " + peerDiag : "");
+}
 function diagJoin(stage, detail) {
   if (!joinDiag) joinDiag = { stages: [], ice: "" };
   if (stage && !joinDiag.stages.includes(stage)) joinDiag.stages.push(stage);
   if (detail !== undefined) joinDiag.ice = detail;
+  lastDiagText = "HooligansRTS convidado · " + joinDiagText();
   const el = $("joinStatus");
   if (el) {
     el.classList.remove("error");
-    el.textContent = "Entrando… " + joinDiag.stages.join(" ✓ ") +
-      (joinDiag.ice ? " · " + joinDiag.ice : "");
+    el.textContent = "Entrando… " + joinDiagText();
   }
+  const b = $("btnCopyDiag"); if (b) b.hidden = false;
   flowMsg("");
 }
-const candLabel = peer => peer && peer.ice && peer.ice.candidateTypes.length
-  ? "candidatos " + peer.ice.candidateTypes.join("/") : "candidatos ?";
+const candLabel = peer => peer && peer.diagText
+  ? peer.diagText()
+  : peer && peer.ice && peer.ice.candidateTypes.length
+    ? "candidatos " + peer.ice.candidateTypes.join("/") : "candidatos ?";
 function isOwnRoom(r) {
   return !!(r && ownRoom && r.code === ownRoom.code &&
     r.hostId === ownRoom.hostId);
@@ -1111,6 +1144,9 @@ async function openRoom(code) {
     return;
   }
   roomOpening = true;
+  lobbyMsg(""); // status de sessão anterior não vaza p/ a sala nova
+  lastHostDiagText = "";
+  const hb = $("btnCopyHostDiag"); if (hb) hb.hidden = true;
   const netMode = renderNetMode();
   if (roomHost) { roomHost.close(); roomHost = null; }
   roomHost = new NET.RoomHost({
@@ -1127,6 +1163,15 @@ async function openRoom(code) {
     onStatus: (st, info) => {
       if (st === "answered") $("roomStatus").textContent =
         "Resposta recebida, abrindo a ligação direta…";
+      if (st === "peer-timeout") {
+        const msg = "⚠ O jogador tocou na sala mas a ligação não " +
+          "fechou em 35 s. " + info +
+          ". Peça para ele tocar na sala de novo.";
+        lastHostDiagText = "HooligansRTS anfitrião · " + msg;
+        const b = $("btnCopyHostDiag"); if (b) b.hidden = false;
+        $("roomStatus").textContent = msg;
+        flowMsg(msg, true);
+      }
       if (st === "peer-error" || st === "answer-error")
         $("roomStatus").textContent = "⚠ " + info;
     },
@@ -1289,10 +1334,10 @@ function failJoinAttempt(message) {
   clientRoomCode = null;
   joiningRoomCode = null;
   const diag = joinDiag && joinDiag.stages.length
-    ? " (parou em: " + joinDiag.stages.join(" ✓ ") +
-      (joinDiag.ice ? " · " + joinDiag.ice : "") + ")" : "";
-  joinDiag = null;
+    ? " Diagnóstico — " + joinDiagText() + "." : "";
+  lastDiagText = "HooligansRTS convidado · " + message + diag;
   setJoinStatus("⚠ " + message + diag, true);
+  const b = $("btnCopyDiag"); if (b) b.hidden = false;
   renderRoomList(lastRooms);
 }
 function armJoinWatchdog(ms, phase) {
@@ -1425,7 +1470,8 @@ async function joinRoom(isReconnect, room) {
     makeClientSession();
     roomClient = roomClientFactory({
       code,
-      onPeer: peer => { clientPeer = peer; wireClientPeer(peer); },
+      onPeer: peer => { clientPeer = peer; wireClientPeer(peer);
+        peer.ondiag = () => { if (joiningRoomCode) diagJoin(null); }; },
       onStatus: st => {
         if (st === "found") diagJoin("sala achada, pedido enviado");
         else if (st === "answered")

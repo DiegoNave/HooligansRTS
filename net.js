@@ -42,8 +42,10 @@
      ICE do relay é a menor. Portas 80/443 e TLS p/ redes que
      bloqueiam UDP/portas altas. */
   const TURN_SERVERS = [
-    { urls: ["turn:openrelay.metered.ca:80",
-             "turn:openrelay.metered.ca:443",
+    { urls: ["turn:openrelay.metered.ca:80?transport=udp",
+             "turn:openrelay.metered.ca:443?transport=udp",
+             "turn:openrelay.metered.ca:80?transport=tcp",
+             "turn:openrelay.metered.ca:443?transport=tcp",
              "turns:openrelay.metered.ca:443?transport=tcp"],
       username: "openrelayproject", credential: "openrelayproject" },
   ];
@@ -72,7 +74,7 @@
      essenciais do SDP (ufrag/pwd/fingerprint/setup/candidatos UDP),
      deflate-raw + base64url. Leitura do HMP1 antigo mantida. Sem
      CompressionStream (navegador velho), vai compacto sem deflate. */
-  function compactSdp(kind, description, mode) {
+  function compactSdp(kind, description, mode, trickle) {
     const sdp = String(description.sdp || "");
     const get = re => (sdp.match(re) || [])[1] || "";
     const ufrag = get(/a=ice-ufrag:(\S+)/), pwd = get(/a=ice-pwd:(\S+)/);
@@ -88,11 +90,16 @@
        último. */
     const byType = { host: [], srflx: [], relay: [], prflx: [] };
     const addrRank = ip => /^fe80:/i.test(ip) ? 2 : ip.includes(":") ? 1 : 0;
-    for (const m of sdp.matchAll(/a=candidate:(\S+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(\d+)\s+typ\s+(\S+)(?:\s+raddr\s+(\S+)\s+rport\s+(\d+))?/g)) {
-      if (m[3].toLowerCase() !== "udp") continue; // datachannel é UDP
+    for (const m of sdp.matchAll(/a=candidate:(\S+)[^\S\r\n]+(\d+)[^\S\r\n]+(\S+)[^\S\r\n]+(\d+)[^\S\r\n]+(\S+)[^\S\r\n]+(\d+)[^\S\r\n]+typ[^\S\r\n]+(\S+)((?:[^\S\r\n]+\S+[^\S\r\n]+\S+)*)/g)) {
+      /* 0.7.2: candidato relay via TURN/TCP ou TLS é "tcp" com
+         tcptype — o filtro antigo só-UDP descartava justamente o
+         relay de reserva das redes que bloqueiam UDP. */
+      const ext = {};
+      for (const e of (m[8] || "").matchAll(/(\S+)\s+(\S+)/g)) ext[e[1]] = e[2];
       const bucket = byType[m[7]] || (byType[m[7]] = []);
       bucket.push({ rank: addrRank(m[5]),
-        text: [m[1], m[2], m[4], m[5], m[6], m[7], m[8] || "", m[9] || ""].join(",") });
+        text: [m[1], m[2], m[4], m[5], m[6], m[7], ext.raddr || "",
+          ext.rport || "", m[3].toLowerCase(), ext.tcptype || ""].join(",") });
     }
     for (const bucket of Object.values(byType))
       bucket.sort((a, b) => a.rank - b.rank);
@@ -105,30 +112,41 @@
       }
       if (!added) break;
     }
-    if (!cands.length) return null;
+    /* Trickle (sala): SDP sai na hora, candidatos vão depois pelo
+       broker — pode sair sem nenhum candidato ainda. Manual espera
+       o gathering, então continua levando os candidatos no código. */
+    if (!cands.length && !trickle) return null;
     return [kind === "offer" ? "o" : "a",
       normalizeNetMode(mode) === "internet" ? "i" : "l",
       ufrag, pwd, fp, fpVal.replace(/:/g, ""), setup,
-      cands.join(";")].join("|");
+      cands.join(";"), trickle ? "t" : ""].join("|");
   }
   function expandSdp(payload) {
     const f = String(payload).split("|");
-    if (f.length !== 8) throw new Error("código corrompido ou incompleto");
-    const [k, net, ufrag, pwd, fpAlgo, fpHex, setup, cands] = f;
+    if (f.length !== 8 && f.length !== 9)
+      throw new Error("código corrompido ou incompleto");
+    const [k, net, ufrag, pwd, fpAlgo, fpHex, setup, cands, trickleFlag] = f;
+    const trickle = trickleFlag === "t";
     if (!/^[0-9a-fA-F]+$/.test(fpHex) || fpHex.length % 2)
       throw new Error("código corrompido ou incompleto");
     const fp = fpHex.match(/../g).join(":").toUpperCase();
     const candLines = cands.split(";").filter(Boolean).map(c => {
-      const [found, comp, prio, ip, port, typ, raddr, rport] = c.split(",");
-      return "a=candidate:" + found + " " + comp + " udp " + prio + " " +
-        ip + " " + port + " typ " + typ +
-        (raddr ? " raddr " + raddr + " rport " + rport : "");
+      const [found, comp, prio, ip, port, typ, raddr, rport, proto, tcptype] =
+        c.split(",");
+      return "a=candidate:" + found + " " + comp + " " + (proto || "udp") +
+        " " + prio + " " + ip + " " + port + " typ " + typ +
+        (raddr ? " raddr " + raddr + " rport " + rport : "") +
+        (tcptype ? " tcptype " + tcptype : "");
     });
-    if (!candLines.length) throw new Error("código corrompido ou incompleto");
+    if (!candLines.length && !trickle)
+      throw new Error("código corrompido ou incompleto");
+    /* Trickle: SEM a=end-of-candidates — com ele o Chrome pode
+       ignorar candidato que chega depois pelo broker. */
     const sdp = ["v=0", "o=- 0 0 IN IP4 127.0.0.1", "s=-", "t=0 0",
       "a=group:BUNDLE 0", "a=msid-semantic: WMS",
       "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
-      "c=IN IP4 0.0.0.0", ...candLines, "a=end-of-candidates",
+      "c=IN IP4 0.0.0.0", ...candLines,
+      ...(trickle ? [] : ["a=end-of-candidates"]),
       "a=ice-ufrag:" + ufrag, "a=ice-pwd:" + pwd,
       "a=ice-options:trickle",
       "a=fingerprint:" + fpAlgo + " " + fp,
@@ -136,7 +154,7 @@
       "a=max-message-size:262144", ""].join("\r\n");
     return { type: k === "o" ? "offer" : "answer",
       kind: k === "o" ? "offer" : "answer", sdp,
-      net: net === "i" ? "internet" : "lan",
+      net: net === "i" ? "internet" : "lan", trickle,
       candidateTypes: candidateTypes(sdp) };
   }
   async function deflateBytes(str) {
@@ -160,8 +178,9 @@
     while (s.length % 4) s += "=";
     return Uint8Array.from(atob(s), c => c.charCodeAt(0));
   };
-  async function encodeSignal(kind, description, mode) {
-    const compact = compactSdp(kind, description, mode);
+  async function encodeSignal(kind, description, mode, opts) {
+    const compact = compactSdp(kind, description, mode,
+      !!(opts && opts.trickle));
     if (!compact) // SDP sem campos essenciais: formato antigo inteiro
       return "HMP1." + b64urlEncode(JSON.stringify({
         v: 1, kind, net: normalizeNetMode(mode),
@@ -601,30 +620,45 @@
       pc.addEventListener("icegatheringstatechange", () => {
         if (pc.iceGatheringState === "complete") finish(false);
       });
-      /* Sem trickle (código/sala levam o SDP fechado): espera o
-         relay aparecer, mas não trava até o teto se ele não vier
-         (rede bloqueando TURN): host+relay após 1,2 s ou
-         host+srflx após 3 s já é conjunto suficiente. */
+      /* Convite manual (sem trickle): o SDP fechado precisa levar
+         o relay junto. 0.7.2: host+srflx só sai após 5 s — a saída
+         aos 3 s da 0.7.1 podia mandar o código antes de o TURN
+         responder e a reserva nunca existia. Sala usa trickle e
+         não passa por aqui. */
       const poll = setInterval(() => {
         const sdp = pc.localDescription && pc.localDescription.sdp;
         const types = candidateTypes(sdp);
         const elapsed = Date.now() - started;
         if (types.includes("host") && types.includes("relay") && elapsed >= 1200)
           finish(false);
-        else if (types.includes("host") && types.includes("srflx") && elapsed >= 3000)
+        else if (types.includes("host") && types.includes("srflx") && elapsed >= 5000)
           finish(false);
       }, 150);
       if (poll.unref) poll.unref();
     });
   }
+  const candTypeOf = cand => {
+    const m = /\btyp\s+(host|srflx|prflx|relay)\b/.exec(String(cand || ""));
+    return m ? m[1] : null;
+  };
   function wirePeer(pc, channel, peer) {
     peer.channel = channel;
-    channel.onopen = () => peer.onopen && peer.onopen();
+    channel.onopen = () => {
+      peer.diag.channel = "open";
+      peer._collectSelectedPair();
+      peer.onopen && peer.onopen();
+    };
     channel.onclose = () => peer.onclose && peer.onclose();
     channel.onerror = e => peer.onerror && peer.onerror(e);
     channel.onmessage = e => peer.onmessage && peer.onmessage(e.data);
-    pc.onconnectionstatechange = () => peer.onstate && peer.onstate(pc.connectionState);
-    pc.oniceconnectionstatechange = () => peer.onstate && peer.onstate(pc.iceConnectionState);
+    pc.onconnectionstatechange = () => {
+      peer.diag.connState = pc.connectionState;
+      peer.onstate && peer.onstate(pc.connectionState);
+    };
+    pc.oniceconnectionstatechange = () => {
+      peer.diag.iceState = pc.iceConnectionState;
+      peer.onstate && peer.onstate(pc.iceConnectionState);
+    };
   }
   function basePeer(opts) {
     opts = opts || {};
@@ -636,16 +670,101 @@
       throw new Error("WebRTC não disponível neste navegador/contexto. Abra a página por file:// ou http://localhost (não por IP da LAN em http).");
     const pc = new RTCPeerConnectionCtor({
       iceServers: iceServersForMode(mode),
+      iceCandidatePoolSize: 4,
     });
-    return {
+    const peer = {
       pc, channel: null, netMode: mode, ice: null, warning: null,
       onopen: null, onclose: null, onmessage: null, onstate: null, onerror: null,
+      onLocalCandidate: (opts && opts.onLocalCandidate) || null,
+      localCandidates: [], _pendingRemote: [], _remoteSeen: new Set(),
+      diag: { localTypes: [], remoteTypes: [], iceState: "new",
+        connState: "new", gathering: "new", channel: "connecting",
+        selectedPair: null, remoteAdded: 0, remoteErrors: 0 },
+      diagText() {
+        const d = this.diag;
+        return "candidatos locais " + (d.localTypes.join("/") || "nenhum") +
+          " · remotos " + (d.remoteTypes.join("/") || "nenhum") +
+          " (" + d.remoteAdded + " aplicados" +
+          (d.remoteErrors ? ", " + d.remoteErrors + " recusados" : "") + ")" +
+          " · ICE " + d.iceState + " · conexão " + d.connState +
+          " · gathering " + d.gathering +
+          (d.selectedPair ? " · par " + d.selectedPair : "");
+      },
+      async _collectSelectedPair() {
+        try {
+          if (!pc.getStats) return;
+          const stats = await pc.getStats();
+          const byId = {};
+          stats.forEach(r => { byId[r.id] = r; });
+          stats.forEach(r => {
+            if (r.type === "candidate-pair" &&
+                (r.nominated || r.state === "succeeded") &&
+                byId[r.localCandidateId] && byId[r.remoteCandidateId])
+              this.diag.selectedPair =
+                byId[r.localCandidateId].candidateType + "↔" +
+                byId[r.remoteCandidateId].candidateType;
+          });
+          if (this.ondiag) this.ondiag(this.diagText());
+        } catch (e) { /* diagnóstico é bônus */ }
+      },
+      /* Candidato trickle do outro lado: buffer até a descrição
+         remota existir; duplicado (reenvio/multi-broker) ignorado. */
+      async addRemoteCandidate(cand) {
+        if (!cand || typeof cand.candidate !== "string" ||
+            cand.candidate.length > 512 ||
+            !cand.candidate.startsWith("candidate:")) return false;
+        if (this._remoteSeen.has(cand.candidate)) return false;
+        this._remoteSeen.add(cand.candidate);
+        const t = candTypeOf(cand.candidate);
+        if (t && !this.diag.remoteTypes.includes(t))
+          this.diag.remoteTypes.push(t);
+        if (!pc.remoteDescription) { this._pendingRemote.push(cand); return true; }
+        return this._applyRemote(cand);
+      },
+      async _applyRemote(cand) {
+        try {
+          await pc.addIceCandidate({ candidate: cand.candidate,
+            sdpMid: cand.sdpMid || "0",
+            sdpMLineIndex: cand.sdpMLineIndex ?? 0,
+            usernameFragment: cand.usernameFragment || undefined });
+          this.diag.remoteAdded++;
+          if (this.ondiag) this.ondiag(this.diagText());
+          return true;
+        } catch (e) {
+          this.diag.remoteErrors++;
+          if (this.ondiag) this.ondiag(this.diagText());
+          return false;
+        }
+      },
+      async _flushRemote() {
+        const pending = this._pendingRemote.splice(0);
+        for (const cand of pending) await this._applyRemote(cand);
+      },
+      ondiag: null,
       send(obj) {
         if (this.channel && this.channel.readyState === "open")
           this.channel.send(typeof obj === "string" ? obj : JSON.stringify(obj));
       },
       close() { try { this.channel && this.channel.close(); } catch (e) {} try { pc.close(); } catch (e) {} },
     };
+    pc.onicecandidate = e => {
+      if (!e || !e.candidate || !e.candidate.candidate) return;
+      const cand = { candidate: e.candidate.candidate,
+        sdpMid: e.candidate.sdpMid || "0",
+        sdpMLineIndex: e.candidate.sdpMLineIndex ?? 0,
+        usernameFragment: e.candidate.usernameFragment || undefined };
+      if (!peer.localCandidates.some(c => c.candidate === cand.candidate))
+        peer.localCandidates.push(cand);
+      const t = candTypeOf(cand.candidate);
+      if (t && !peer.diag.localTypes.includes(t)) peer.diag.localTypes.push(t);
+      if (peer.ondiag) peer.ondiag(peer.diagText());
+      if (peer.onLocalCandidate) peer.onLocalCandidate(cand);
+    };
+    pc.onicegatheringstatechange = () => {
+      peer.diag.gathering = pc.iceGatheringState;
+      if (peer.ondiag) peer.ondiag(peer.diagText());
+    };
+    return peer;
   }
   async function finishIce(peer, opts) {
     const mode = peer.netMode;
@@ -677,28 +796,46 @@
     }
   }
   async function createHostPeer(opts) {
+    opts = opts || {};
     const peer = basePeer(opts);
     const channel = peer.pc.createDataChannel("hmp", { ordered: true });
     wirePeer(peer.pc, channel, peer);
     await peer.pc.setLocalDescription(await peer.pc.createOffer());
-    await finishIce(peer, opts || {});
-    peer.offerCode = await encodeSignal("offer", peer.pc.localDescription, peer.netMode);
+    /* Sala (trickle): offer sai na hora e cada candidato — host,
+       srflx e relay quando o TURN responder — vai pelo broker.
+       Era o furo da 0.7.1: SDP fechado com saída antecipada do
+       gathering, sem trickle, podia ir sem relay nenhum. */
+    if (!opts.trickle) await finishIce(peer, opts);
+    else peer.ice = { mode: peer.netMode, trickle: true,
+      candidateTypes: peer.diag.localTypes };
+    peer.offerCode = await encodeSignal("offer", peer.pc.localDescription,
+      peer.netMode, { trickle: !!opts.trickle });
     peer.acceptAnswer = async code => {
       const signal = await decodeSignal(code, "answer");
       assertModeMatches(signal, peer.netMode, "código de resposta");
+      for (const t of signal.candidateTypes)
+        if (!peer.diag.remoteTypes.includes(t)) peer.diag.remoteTypes.push(t);
       await peer.pc.setRemoteDescription(signal);
+      await peer._flushRemote();
     };
     return peer;
   }
   async function createClientPeer(offerCode, opts) {
+    opts = opts || {};
     const signal = await decodeSignal(offerCode, "offer");
-    assertModeMatches(signal, opts && opts.mode, "convite");
+    assertModeMatches(signal, opts.mode, "convite");
     const peer = basePeer(opts);
     peer.pc.ondatachannel = e => wirePeer(peer.pc, e.channel, peer);
+    for (const t of signal.candidateTypes)
+      if (!peer.diag.remoteTypes.includes(t)) peer.diag.remoteTypes.push(t);
     await peer.pc.setRemoteDescription(signal);
+    await peer._flushRemote();
     await peer.pc.setLocalDescription(await peer.pc.createAnswer());
-    await finishIce(peer, opts || {});
-    peer.answerCode = await encodeSignal("answer", peer.pc.localDescription, peer.netMode);
+    if (!opts.trickle) await finishIce(peer, opts);
+    else peer.ice = { mode: peer.netMode, trickle: true,
+      candidateTypes: peer.diag.localTypes };
+    peer.answerCode = await encodeSignal("answer", peer.pc.localDescription,
+      peer.netMode, { trickle: !!opts.trickle });
     return peer;
   }
 
@@ -1170,24 +1307,38 @@
         let entry = this.peers.get(from);
         if (!entry) {
           if (this.peers.size >= this.maxPeers) return;
-          entry = { peer: null, clientId: "room" + from, answered: false, making: true };
+          entry = { peer: null, clientId: "room" + from, answered: false,
+            making: true, pendingCands: [], candN: 0, startedAt: Date.now() };
           this.peers.set(from, entry);
           try {
-            entry.peer = await this.makePeer({ mode: this.netMode });
+            entry.peer = await this.makePeer({ mode: this.netMode,
+              trickle: true,
+              onLocalCandidate: cand => this._sendCandidate(from, entry, cand) });
           } catch (e) {
             this.peers.delete(from);
             this.onStatus("peer-error", e.message);
             return;
           }
           entry.making = false;
+          for (const cand of entry.pendingCands.splice(0))
+            entry.peer.addRemoteCandidate(cand);
           this.onPeer(entry.peer, entry.clientId);
+          this._armPeerTimeout(from, entry);
         }
         if (entry.peer && !entry.answered) {
           this.signaling.publish(topics.toClient(from),
             { t: "offer", hostId: this.hostId, netMode: this.netMode,
               code: entry.peer.offerCode });
           this.onStatus("offer-sent", entry.clientId);
+          // candidatos já colhidos vão junto (trickle + reenvio QoS 0)
+          for (const cand of entry.peer.localCandidates || [])
+            this._sendCandidate(from, entry, cand);
         }
+      } else if (msg.t === "cand") {
+        const entry = this.peers.get(from);
+        if (!entry || !msg.cand) return;
+        if (entry.peer) entry.peer.addRemoteCandidate(msg.cand);
+        else entry.pendingCands.push(msg.cand);
       } else if (msg.t === "answer") {
         const entry = this.peers.get(from);
         if (!entry || !entry.peer) return;
@@ -1204,14 +1355,57 @@
         try {
           await entry.peer.acceptAnswer(msg.code);
           entry.answered = true;
+          // reenvia todos os candidatos locais: QoS 0 pode ter
+          // perdido o trickle, e o relay é o que salva a ligação
+          for (const cand of entry.peer.localCandidates || [])
+            this._sendCandidate(from, entry, cand);
+          this._armCandidateResend(from, entry);
           this.signaling.publish(topics.toClient(from),
             { t: "ack", hostId: this.hostId, n: msg.n || 0 });
           this.onStatus("answered", entry.clientId);
         } catch (e) { this.onStatus("answer-error", e.message); }
       }
     }
+    _sendCandidate(from, entry, cand) {
+      entry.candN = (entry.candN || 0) + 1;
+      this.signaling.publish(roomTopics(this.code).toClient(from),
+        { t: "cand", hostId: this.hostId, cand, n: entry.candN });
+    }
+    _armCandidateResend(from, entry) {
+      if (entry.candTimer) return;
+      const started = Date.now();
+      entry.candTimer = setInterval(() => {
+        const open = entry.peer && entry.peer.channel &&
+          entry.peer.channel.readyState === "open";
+        if (open || Date.now() - started > 30000) {
+          clearInterval(entry.candTimer); entry.candTimer = null; return;
+        }
+        for (const cand of entry.peer.localCandidates || [])
+          this._sendCandidate(from, entry, cand);
+      }, 3000);
+      if (entry.candTimer.unref) entry.candTimer.unref();
+    }
+    _armPeerTimeout(from, entry) {
+      /* Anfitrião não fica "conectando..." para sempre: sem canal
+         aberto em 35 s, avisa com o diagnóstico do peer. */
+      entry.timeoutTimer = setTimeout(() => {
+        const open = entry.peer && entry.peer.channel &&
+          entry.peer.channel.readyState === "open";
+        if (!open && this.peers.get(from) === entry) {
+          this.onStatus("peer-timeout",
+            entry.peer && entry.peer.diagText ? entry.peer.diagText() : "");
+          this.peers.delete(from);
+          try { entry.peer && entry.peer.close(); } catch (e) {}
+        }
+      }, this.peerTimeoutMs || 35000);
+      if (entry.timeoutTimer.unref) entry.timeoutTimer.unref();
+    }
     close() {
       if (this._heartbeat) { clearInterval(this._heartbeat); this._heartbeat = null; }
+      for (const entry of this.peers.values()) {
+        if (entry.candTimer) clearInterval(entry.candTimer);
+        if (entry.timeoutTimer) clearTimeout(entry.timeoutTimer);
+      }
       if (this.opened)
         this.signaling.publish(roomTopics(this.code).presence, "", true);
       this.opened = false;
@@ -1231,7 +1425,7 @@
       this.onStatus = opts.onStatus || (() => {});
       this.answerResendMs = opts.answerResendMs || 2000;
       this.hostId = null; this.netMode = null; this.peer = null;
-      this._waiters = [];
+      this._waiters = []; this._pendingCands = []; this._candN = 0;
       this.signaling.onMessage = (topic, payload) => this._onMessage(topic, payload);
       const prevReconnect = this.signaling.onReconnect;
       this.signaling.onReconnect = () => {
@@ -1245,6 +1439,12 @@
     }
     _stopAnswerResend() {
       if (this._answerTimer) { clearInterval(this._answerTimer); this._answerTimer = null; }
+    }
+    _sendCandidate(cand) {
+      this._candN++;
+      this.signaling.publish(roomTopics(this.code).toHost,
+        { t: "cand", from: this.nonce, hostId: this.hostId,
+          cand, n: this._candN });
     }
     _sendAnswer() {
       /* n varia a cada envio: o dedupe multi-broker descarta
@@ -1269,9 +1469,13 @@
         this._offer = msg;
         this._wake();
       } else if (topic === topics.toClient(this.nonce) &&
+                 msg.t === "cand" && msg.hostId === this.hostId && msg.cand) {
+        if (this.peer) this.peer.addRemoteCandidate(msg.cand);
+        else this._pendingCands.push(msg.cand);
+      } else if (topic === topics.toClient(this.nonce) &&
                  msg.t === "ack" && msg.hostId === this.hostId) {
         this._acked = true;
-        this._stopAnswerResend();
+        // timer segue reenviando candidatos até o canal abrir
         this.onStatus("ack", this.code);
       }
     }
@@ -1309,9 +1513,15 @@
           "a sala não respondeu. Peça ao anfitrião " +
           "para recriar a partida ou use o convite manual de reserva.");
       } finally { clearInterval(resend); }
-      this.peer = await this.makePeer(this._offer.code, { mode: this.netMode });
+      this.peer = await this.makePeer(this._offer.code,
+        { mode: this.netMode, trickle: true,
+          onLocalCandidate: cand => this._sendCandidate(cand) });
+      for (const cand of this._pendingCands.splice(0))
+        this.peer.addRemoteCandidate(cand);
       this.onPeer(this.peer);
       this._sendAnswer();
+      for (const cand of this.peer.localCandidates || [])
+        this._sendCandidate(cand);
       /* QoS 0, envio único: se o answer se perdia (broker trocando,
          conexão caindo), o anfitrião nunca aplicava a descrição e
          a ligação direta nunca abria. Reenvia até o ack do
@@ -1320,9 +1530,15 @@
       this._answerTimer = setInterval(() => {
         const open = this.peer && this.peer.channel &&
           this.peer.channel.readyState === "open";
-        if (this._acked || open || Date.now() - answerStarted > 25000)
+        if (open || Date.now() - answerStarted > 30000)
           this._stopAnswerResend();
-        else this._sendAnswer();
+        else {
+          if (!this._acked) this._sendAnswer();
+          // candidatos reenviados junto: relay perdido no QoS 0
+          // era ligação morta sem reserva
+          for (const cand of this.peer.localCandidates || [])
+            this._sendCandidate(cand);
+        }
       }, this.answerResendMs);
       if (this._answerTimer.unref) this._answerTimer.unref();
       this.onStatus("answered", this.code);

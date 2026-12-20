@@ -1,6 +1,28 @@
 # Hooligans — variante multiplayer P2P LAN/Internet (engine_mp)
 
-**Versão 0.7.1** — prints de Diego (20 dez 2026, PC + celular): a sala
+**Versão 0.7.2** — a 0.7.1 ainda não conectava PC↔celular de Diego
+(os dois em v0.7.1): offer chegava, answer voltava e era aplicado,
+mas o ICE/DataChannel nunca abria. Causa estrutural no código: a
+sala **não usava trickle ICE** — offer/answer iam como SDP fechado
+com saída antecipada do gathering (host+srflx aos 3 s), então se o
+TURN respondia depois, o candidato **relay nunca entrava no SDP** e
+não havia reserva nenhuma justamente quando o direto falhava. Além
+disso o compactador **descartava candidato relay TCP/TLS** (filtro
+só-UDP), fechando a reserva das redes que bloqueiam UDP. Correções:
+**trickle ICE de verdade via broker** nos dois sentidos (candidatos
+conforme surgem, buffer antes da descrição remota, duplicados
+ignorados, reenvio periódico contra perda QoS 0, SDP trickle sem
+`end-of-candidates`); TURN UDP+TCP+TLS 80/443; relay TCP preservado
+também no convite manual, que agora espera até 5 s pelo relay;
+**diagnóstico completo e copiável** nos dois aparelhos (etapas,
+candidatos locais/remotos, ICE, par selecionado) com botão
+"Copiar diagnóstico"; anfitrião avisa com diagnóstico se o jogador
+não fechar em 35 s (antes ficava "conectando..." para sempre);
+status antigo não vaza entre sessões e diagnóstico não corta mais
+no vertical. UDP de saída é bloqueado na VM, então o TURN real não
+foi testado daqui; prova aqui é fluxo/trickle com mocks + sinalização
+real. A ligação entre os aparelhos de Diego é o teste que decide.
+Antes: **0.7.1** — prints de Diego (20 dez 2026, PC + celular): a sala
 aparecia, o pedido de entrada chegava ao anfitrião, mas a **ligação
 direta WebRTC nunca abria** ("a sala não confirmou a entrada").
 Causas no código: (1) modo LAN usava **só candidatos host**, que no

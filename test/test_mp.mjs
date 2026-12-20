@@ -974,6 +974,71 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
     "0.7.1: host IPv4 primeiro e SDP fechado com end-of-candidates");
 }
 
+/* ---------- 0.7.2: trickle ICE de verdade ---------- */
+{
+  const turnUrls = JSON.stringify(NET.iceServersForMode("lan"));
+  ok(turnUrls.includes("transport=tcp") && turnUrls.includes("turns:"),
+    "0.7.2: TURN com TCP/TLS de reserva além de UDP");
+  // relay TCP/TLS não é descartado pelo compactador
+  const tcpSdp = fakeSdp.replace("a=ice-ufrag",
+    "a=candidate:11 1 tcp 1 198.51.100.9 443 typ relay raddr 203.0.113.7 rport 6000 tcptype active\r\na=ice-ufrag");
+  const tcpDec = await NET.decodeSignal(
+    await NET.encodeSignal("offer", { type: "offer", sdp: tcpSdp }, "lan"), "offer");
+  ok(tcpDec.sdp.includes("tcp") && tcpDec.sdp.includes("tcptype active") &&
+     tcpDec.candidateTypes.includes("relay"),
+    "0.7.2: candidato relay TCP preservado no código manual");
+  // SDP trickle: sem candidatos ainda e sem end-of-candidates
+  const bareSdp = fakeSdp.replace(/a=candidate:[^\r]+\r\n/, "");
+  const trickleDec = await NET.decodeSignal(await NET.encodeSignal(
+    "offer", { type: "offer", sdp: bareSdp }, "lan", { trickle: true }), "offer");
+  ok(trickleDec.trickle && !trickleDec.sdp.includes("end-of-candidates"),
+    "0.7.2: offer trickle sai sem candidato e sem end-of-candidates");
+
+  class TricklePC {
+    constructor() {
+      this.iceGatheringState = "new"; this.listeners = {};
+      this.localDescription = null; this.remoteDescription = null;
+      this.added = [];
+    }
+    addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
+    createDataChannel() { return { readyState: "connecting", send() {}, close() {} }; }
+    async createOffer() { return { type: "offer", sdp: bareSdp }; }
+    async createAnswer() { return { type: "answer", sdp: bareSdp }; }
+    async setLocalDescription(d) {
+      this.localDescription = d; this.iceGatheringState = "gathering";
+      // relay só aparece DEPOIS do SDP (TURN lento): trickle leva
+      setTimeout(() => this.onicecandidate && this.onicecandidate({
+        candidate: { candidate: "candidate:9 1 udp 1 198.51.100.9 3478 typ relay raddr 203.0.113.7 rport 6000",
+          sdpMid: "0", sdpMLineIndex: 0 } }), 10);
+    }
+    async setRemoteDescription(d) { this.remoteDescription = d; }
+    async addIceCandidate(c) { this.added.push(c); }
+    close() {}
+  }
+  const sent = [];
+  const host = await NET.createHostPeer({ mode: "lan", trickle: true,
+    RTCPeerConnection: TricklePC, onLocalCandidate: c => sent.push(c) });
+  ok((await NET.decodeSignal(host.offerCode, "offer")).trickle,
+    "0.7.2: host da sala gera offer trickle sem esperar gathering");
+  await new Promise(r => setTimeout(r, 30));
+  ok(sent.length === 1 && /typ relay/.test(sent[0].candidate) &&
+     host.diag.localTypes.includes("relay"),
+    "0.7.2: relay tardio vai por trickle depois do offer");
+  // candidato remoto antes da descrição: buffer, depois aplica 1x
+  const remoteCand = { candidate: "candidate:5 1 udp 1 192.168.0.20 5001 typ host",
+    sdpMid: "0", sdpMLineIndex: 0 };
+  await host.addRemoteCandidate(remoteCand);
+  await host.addRemoteCandidate(remoteCand); // duplicado reenvio
+  ok(host.pc.added.length === 0, "0.7.2: candidato antes do answer fica em buffer");
+  const client = await NET.createClientPeer(host.offerCode,
+    { mode: "lan", trickle: true, RTCPeerConnection: TricklePC });
+  await host.acceptAnswer(client.answerCode);
+  ok(host.pc.added.length === 1 &&
+     host.diag.remoteTypes.includes("host") &&
+     /remotos host/.test(host.diagText()),
+    "0.7.2: buffer aplicado uma vez após o answer, diagnóstico mostra tipos");
+}
+
 /* ---------- sessão host/cliente com canais mock ---------- */
 function mockPair() {
   // dois extremos como um DataChannel: strings, entrega assíncrona ordenada
