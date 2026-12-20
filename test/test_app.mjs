@@ -184,7 +184,13 @@ const code = ["data/maps.js", "data/story.js", "data/sprites.js", "data/shirts.j
   " get emblemImgs() { return emblemImgs; }," +
   " setMode, sendCommand, viewUnits, viewProjectiles, brickAt, pubShopAt, returnToLobby, enterGame, pushSnap, draw," +
   " toggleDebugger, setDebugTool, finishDebugDraft, undoDebugLines, debugCanvasMouse," +
-  " touchTapAt, releaseSelection, setTouchRun, orderAt," +
+  " touchTapAt, releaseSelection, setTouchRun, orderAt, selectAllUnits," +
+  " renderRoomList, joinRoom, isVerticalLayout, showOverlay," +
+  " syncTouchBarVisibility," +
+  " setOwnRoomForTest: v => { ownRoom = v; }," +
+  " setRoomClientFactoryForTest: f => { roomClientFactory = f; }," +
+  " setJoinWatchdogMsForTest: v => { joinWatchdogMs = v; }," +
+  " get joiningRoomCode() { return joiningRoomCode; }," +
   " get debugStore() { return debugStore; }," +
   " get menuPanel() { return menuPanel; }, get menuOptions() { return menuOptions; }," +
   " get myShirt() { return myShirt; }, setMenuPanel, profile," +
@@ -623,6 +629,39 @@ ok(app.viewUnits().every(u => u.insideShop === null || Number.isInteger(u.inside
   document.getElementById("btnTouchRelease").click();
   ok(app.game.sel.size === 0 && app.game.selPub === null,
     "1.0.6 touch: Soltar seleção limpa como clique no vazio");
+  document.getElementById("btnTouchSelectAll").click();
+  const mineTouch = app.viewUnits().filter(u => u.owner === "p1" && !u.dead);
+  ok(app.game.sel.size === mineTouch.length && mineTouch.length > 1,
+    "1.0.8 touch: Selecionar todas pega todas as unidades do jogador");
+  app.applyLayout(360, 640);
+  ok(app.isVerticalLayout() && app.toggleDebugger(true) === false &&
+     !app.game.debugOpen &&
+     document.getElementById("debugPanel").hidden === true,
+    "1.0.8 vertical: depurador não abre (nem botão HUD/F2/opção)");
+  document.getElementById("btnDebugger").click();
+  ok(!app.game.debugOpen,
+    "1.0.8 vertical: botão Depurador do HUD também não abre");
+  app.applyLayout(1280, 720);
+  ok(!app.isVerticalLayout(), "1.0.8: volta ao horizontal para o PC");
+  // print Fase perdida: touch some no fim e em popup de menu
+  app.applyLayout(360, 640);
+  document.getElementById("overlay").hidden = true;
+  app.syncTouchBarVisibility();
+  ok(document.getElementById("touchBar").hidden === false,
+    "1.0.8 touch: visível jogando no vertical, sem overlay");
+  app.showOverlay("Fase perdida", "A torcida rival levou a fase.", null);
+  ok(document.getElementById("overlay").hidden === false &&
+     document.getElementById("touchBar").hidden === true &&
+     document.getElementById("radialMenu").hidden === true,
+    "1.0.8 fim de fase: touch some, nada cobre Voltar ao lobby");
+  document.getElementById("overlay").hidden = true;
+  app.game.pubPopup = 0; app.syncTouchBarVisibility();
+  ok(document.getElementById("touchBar").hidden === true,
+    "1.0.8 popup de menu: touch some também");
+  app.game.pubPopup = null; app.syncTouchBarVisibility();
+  ok(document.getElementById("touchBar").hidden === false,
+    "1.0.8 fechou o popup: touch volta");
+  app.applyLayout(1280, 720);
   app.setTouchRun(false);
 }
 
@@ -1410,7 +1449,7 @@ document.getElementById("optDebugger").dispatch("change");
     "sem dados, Opções responde (volume dos SFX)");
   ok(indexHtml.includes('document.addEventListener("error"') &&
      indexHtml.indexOf('document.addEventListener("error"') <
-       indexHtml.indexOf('src="data/maps.js?v=1.0.7"'),
+       indexHtml.indexOf('src="data/maps.js?v=1.0.8"'),
     "fallback de imagem quebrada registrado antes dos scripts de dados");
 }
 
@@ -1456,8 +1495,8 @@ ok(read("index.html").includes('id="roomList"') &&
    read("net.js").includes("broker.emqx.io") &&
    read("net.js").includes("RoomBrowser"),
   "0.8/1.0.5: sala anunciada na lista + reconexão básica");
-ok(read("index.html").includes("versão 1.0.7") &&
-   read("README.md").includes("**Versão 1.0.7**") &&
+ok(read("index.html").includes("versão 1.0.8") &&
+   read("README.md").includes("**Versão 1.0.8**") &&
    read("app.js").includes("feedBoxW") &&
    read("style.css").includes(".storyBriefing{") &&
    read("index.html").includes('value="lastman"') &&
@@ -1486,7 +1525,7 @@ ok(read("index.html").includes('id="roomList"') &&
    read("style.css").includes(".roomCard{") &&
    read("style.css").includes(".roomJoinRow{flex-wrap:nowrap"),
   "1.0.5: lobby de salas abertas, sem código na interface, vertical sem corte");
-ok((read("index.html").match(/\?v=1\.0\.7/g) || []).length >= 12 &&
+ok((read("index.html").match(/\?v=1\.0.8/g) || []).length >= 12 &&
    read("index.html").includes('id="manualInvite" class="manualInvite"') &&
    read("index.html").includes('id="manualInviteClient" class="manualInvite"') &&
    !read("index.html").includes('id="manualInvite" class="manualInvite" open') &&
@@ -1503,7 +1542,8 @@ ok(read("index.html").includes('id="touchBar"') &&
    read("index.html").includes('id="btnTouchRun"') &&
    read("index.html").includes('id="btnTouchStop"') &&
    read("index.html").includes('id="btnTouchChant"') &&
-   read("index.html").includes('id="btnTouchDebug"') &&
+   read("index.html").includes('id="btnTouchSelectAll"') &&
+   !read("index.html").includes('id="btnTouchDebug"') &&
    read("index.html").includes('id="btnTouchRelease"') &&
    read("index.html").includes("Soltar seleção") &&
    read("style.css").includes(
@@ -1512,12 +1552,93 @@ ok(read("index.html").includes('id="touchBar"') &&
    read("app.js").includes("function orderAt") &&
    read("app.js").includes("function releaseSelection") &&
    read("app.js").includes('addEventListener("touchmove"'),
-  "1.0.6 touch: toque seleciona/chão move/longo radial + botões correr/parar/cantar/depurador/soltar");
+  "1.0.8 touch: toque seleciona/chão move/longo radial + botões pequenos correr/parar/cantar/selecionar todas/soltar");
 ok(read("index.html").includes('class="titleVersion"') &&
-   read("index.html").includes(">v1.0.7<") &&
-   read("index.html").includes('class="aboutVersion">versão 1.0.7') &&
+   read("index.html").includes(">v1.0.8<") &&
+   read("index.html").includes('class="aboutVersion">versão 1.0.8') &&
    read("style.css").includes(".titleVersion{position:absolute"),
-  "1.0.7: versão ao lado de STORM OVER EUROPE no título");
+  "1.0.8: versão ao lado de STORM OVER EUROPE no título");
+
+ok(read("style.css").includes('body[data-layout="vertical"] #touchBar{right:5px;bottom:5px;gap:4px;') &&
+   read("style.css").includes('width:96px;min-width:0;') &&
+   read("style.css").includes('background:rgba(18,20,24,.88)') &&
+   read("style.css").includes('body[data-layout="vertical"] #btnDebugger,') &&
+   read("index.html").includes("Selecionar todas") &&
+   read("app.js").includes("function selectAllUnits()") &&
+   read("app.js").includes("depurador desligado no vertical smartphone"),
+  "1.0.8 touch: botões pequenos legíveis, sem depurador no vertical, Selecionar todas");
+ok(read("style.css").includes("#overlay{z-index:20}") &&
+   read("style.css").includes("#touchBar[hidden]{display:none!important}") &&
+   read("style.css").includes(
+     'body[data-layout="vertical"] #bottomBar.hudBar{width:100%;max-width:100%;') &&
+   read("style.css").includes(
+     'grid-template-columns:minmax(0,108px) minmax(0,1fr);') &&
+   read("style.css").includes(
+     'body[data-layout="vertical"] #btnSfxGame{white-space:normal}') &&
+   read("style.css").includes(
+     'body[data-layout="vertical"] #btnBackGame{grid-column:1/-1}') &&
+   read("app.js").includes("function syncTouchBarVisibility()"),
+  "1.0.8 fim/HUD vertical: touch some no overlay e HUD sem corte lateral");
+ok(read("style.css").includes('body[data-layout="vertical"][data-mp-mode="host"] .configGrid{display:none}') &&
+   read("style.css").includes('body[data-layout="vertical"] #startRow{position:static;flex:none;') &&
+   read("index.html").indexOf('id="joinStatus"') <
+     read("index.html").indexOf('id="manualInviteClient"'),
+  "1.0.8 Briga MP vertical: sem sobreposição e status de entrada visível");
+
+/* 1.0.8 print Diego: tocar na sala da lista entra ou mostra erro —
+   nunca silêncio. Cartão reaproveitado entre heartbeats, status
+   visível fora do convite manual, watchdog até o welcome. */
+{
+  const room = { code: "1234", hostId: "host1234", team: "Meneslândia",
+    name: "Diego", gameMode: "Last Man Standing", map: "Small Brawl",
+    players: 1, slots: 4, netMode: "lan", started: false };
+  app.setOwnRoomForTest(null);
+  app.renderRoomList([room]);
+  const card1 = document.getElementById("roomList").children[0];
+  app.renderRoomList([{ ...room, ts: Date.now() + 5000 }]);
+  const card2 = document.getElementById("roomList").children[0];
+  ok(card1 && card1 === card2 && card1._act.textContent.includes("Entrar"),
+    "1.0.8: heartbeat não recria o cartão da sala (toque não se perde)");
+  let factoryCalls = 0;
+  app.setRoomClientFactoryForTest(() => {
+    factoryCalls++;
+    return { join: async () => { throw new Error("broker recusou"); },
+             close() {} };
+  });
+  card1.click();
+  await new Promise(r => setTimeout(r, 10));
+  ok(factoryCalls === 1 &&
+     /Não consegui entrar na sala: broker recusou/.test(
+       document.getElementById("joinStatus").textContent) &&
+     document.getElementById("joinStatus").classList.contains("error") &&
+     card1.disabled === false && app.joiningRoomCode === null,
+    "1.0.8: clique na sala chama join e erro aparece visível, cartão libera");
+  app.setJoinWatchdogMsForTest(30);
+  app.setRoomClientFactoryForTest(() => ({
+    join: async () => ({ netMode: "lan" }), close() {} }));
+  card1.click();
+  ok(card1.disabled === true && card1._act.textContent.includes("Entrando") &&
+     /Entrando na sala/.test(document.getElementById("joinStatus").textContent),
+    "1.0.8: tocar na sala mostra Entrando… na hora");
+  await new Promise(r => setTimeout(r, 70));
+  ok(/não confirmou a entrada/.test(
+       document.getElementById("joinStatus").textContent) &&
+     card1.disabled === false && app.joiningRoomCode === null,
+    "1.0.8: sem welcome, watchdog mostra erro e libera tocar de novo");
+  app.setOwnRoomForTest({ code: "1234", hostId: "host1234" });
+  app.renderRoomList([room]);
+  const callsBefore = factoryCalls;
+  card1.click();
+  ok(factoryCalls === callsBefore &&
+     /sua sala, criada neste aparelho/.test(
+       document.getElementById("joinStatus").textContent) &&
+     card1._act.textContent.includes("Sua sala"),
+    "1.0.8: sala própria é identificada, sem join silencioso");
+  app.setOwnRoomForTest(null);
+  app.setJoinWatchdogMsForTest(45000);
+  app.renderRoomList([]);
+}
+
 console.log("\n" + pass + " passaram, " + fail + " falharam");
 process.exit(fail ? 1 : 0);
 

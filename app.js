@@ -52,6 +52,12 @@ let roomBrowser = null;            // NET.RoomBrowser (lista de salas abertas)
 let clientRoomCode = null;         // código da sala em que o cliente está
 let clientReconnects = 0;
 let clientLeaving = false;         // saída voluntária: não mostrar "conexão perdida"
+let ownRoom = null;                // {code, hostId} da sala criada neste aparelho
+let lastRooms = [];                // última lista Salas abertas renderizada
+let joiningRoomCode = null;        // sala com join em andamento (feedback no cartão)
+let joinWatchdog = null;           // timeout até o welcome (nunca silêncio)
+let joinWatchdogMs = 45000;        // teto total do join; após answer, 15 s
+let roomClientFactory = opts => new NET.RoomClient(opts);
 let ready = false;
 
 /* ---------------- depurador F2: linhas de colisão por mapa ----------------
@@ -572,6 +578,9 @@ function applyLayout(winW, winH) {
     document.body.dataset ? document.body.dataset.layout : null;
   if (typeof document !== "undefined" && document.body && document.body.dataset)
     document.body.dataset.layout = mode;
+  if (mode === "vertical" && prevMode && prevMode !== mode &&
+      typeof game !== "undefined" && game.on && game.debugOpen)
+    toggleDebugger(false); // depurador desligado no smartphone vertical
   if (prevMode && prevMode !== mode && HAS_DATA &&
       typeof buildMapGrid === "function") buildMapGrid();
   return mode;
@@ -967,35 +976,98 @@ function roomInfo() {
 /* Lobby de salas abertas (1.0.5): lista ao vivo via presença MQTT;
    tocar numa sala preenche o código e entra. Texto via textContent
    (nome/time vêm da rede = entrada não confiável). */
+function setJoinStatus(text, isError) {
+  /* 1.0.8: status de entrada FORA do convite manual recolhido e
+     também no fluxo do topo — tocar numa sala sempre mostra algo. */
+  const el = $("joinStatus");
+  if (el) {
+    el.textContent = text || "";
+    el.classList.toggle("error", !!isError);
+  }
+  if (text) flowMsg(text, isError);
+}
+function isOwnRoom(r) {
+  return !!(r && ownRoom && r.code === ownRoom.code &&
+    r.hostId === ownRoom.hostId);
+}
+const roomCardByCode = new Map();
 function renderRoomList(rooms) {
   const box = $("roomList"), st = $("roomListStatus");
   if (!box) return;
-  box.textContent = "";
-  if (!rooms.length) {
+  lastRooms = rooms || [];
+  if (!lastRooms.length) {
+    for (const [code, b] of roomCardByCode) {
+      if (b.remove) b.remove();
+      const i = box.children.indexOf(b);
+      if (i >= 0) box.children.splice(i, 1);
+      roomCardByCode.delete(code);
+    }
     if (st) st.textContent = "Nenhuma sala aberta agora. Peça ao anfitrião " +
       "para clicar em Criar partida — a sala aparece aqui sozinha.";
     return;
   }
-  if (st) st.textContent = rooms.length + (rooms.length === 1
+  if (st) st.textContent = lastRooms.length + (lastRooms.length === 1
     ? " sala aberta — toque para entrar." : " salas abertas — toque para entrar.");
-  for (const r of rooms) {
-    const b = document.createElement("button");
-    b.type = "button"; b.className = "roomCard"; b.setAttribute("role", "listitem");
-    const top = document.createElement("span"); top.className = "roomCardTop";
-    const who = document.createElement("span"); who.className = "roomCardWho";
-    who.textContent = (r.team || "Torcida") + (r.name ? " (" + r.name + ")" : "");
-    top.append(who);
-    const meta = document.createElement("span"); meta.className = "roomCardMeta";
-    meta.textContent = [r.gameMode, r.map,
+  const seen = new Set();
+  for (const r of lastRooms) {
+    seen.add(r.code);
+    let b = roomCardByCode.get(r.code);
+    if (!b) {
+      b = document.createElement("button");
+      b.type = "button"; b.className = "roomCard";
+      b.setAttribute("role", "listitem");
+      const top = document.createElement("span"); top.className = "roomCardTop";
+      const who = document.createElement("span"); who.className = "roomCardWho";
+      const act = document.createElement("span"); act.className = "roomCardAction";
+      top.append(who, act);
+      const meta = document.createElement("span"); meta.className = "roomCardMeta";
+      b.append(top, meta);
+      b._who = who; b._act = act; b._meta = meta;
+      roomCardByCode.set(r.code, b);
+      box.appendChild(b);
+    }
+    /* Nó reaproveitado entre heartbeats: o botão tocado não some
+       no meio do gesto (causa do "nada acontece" no celular). */
+    const own = isOwnRoom(r);
+    const joining = joiningRoomCode === r.code;
+    b.dataset.code = r.code;
+    b.dataset.hostId = r.hostId || "";
+    b.disabled = joining;
+    b.classList.toggle("ownRoom", own);
+    b.classList.toggle("joining", joining);
+    b.setAttribute("aria-label", own
+      ? "Sua sala neste aparelho"
+      : joining ? "Entrando na sala" : "Entrar na sala");
+    b._who.textContent = (r.team || "Torcida") +
+      (r.name ? " (" + r.name + ")" : "");
+    b._act.textContent = own ? "Sua sala neste aparelho"
+      : joining ? "Entrando…" : "Entrar →";
+    b._meta.textContent = [r.gameMode, r.map,
       r.players + "/" + r.slots + " jogadores",
       r.netMode === "internet" ? "Internet" : "LAN",
       r.started ? "partida em andamento" : "aguardando"].filter(Boolean).join(" · ");
-    b.append(top, meta);
     b.onclick = () => {
+      if (own) {
+        setJoinStatus("Essa é a sua sala, criada neste aparelho. " +
+          "Para jogar com outra pessoa, ela entra pela lista no " +
+          "aparelho dela; aqui você volta em Criar partida.", true);
+        return;
+      }
+      if (joiningRoomCode) {
+        setJoinStatus("Já estou entrando numa sala — aguarde a " +
+          "resposta ou o erro aparecer aqui.");
+        return;
+      }
       $("roomCodeInput").value = r.code;
-      joinRoom(false);
+      joinRoom(false, r);
     };
-    box.appendChild(b);
+  }
+  for (const [code, b] of [...roomCardByCode]) {
+    if (seen.has(code)) continue;
+    if (b.remove) b.remove();
+    const i = box.children.indexOf(b);
+    if (i >= 0) box.children.splice(i, 1);
+    roomCardByCode.delete(code);
   }
 }
 function startRoomBrowser() {
@@ -1044,6 +1116,7 @@ async function openRoom(code) {
         $("roomStatus").textContent = "⚠ " + info;
     },
   });
+  ownRoom = { code: roomHost.code, hostId: roomHost.hostId };
   $("roomStatus").textContent = "Abrindo a sala (broker de sinalização)…";
   flowMsg("Criando a sala… ela aparece na lista Salas abertas do outro aparelho.");
   scrollToEl($("inviteBox"));
@@ -1065,7 +1138,10 @@ async function openRoom(code) {
   } finally { roomOpening = false; }
 }
 function closeRoom() {
-  if (roomHost) { roomHost.close(); roomHost = null; }
+  if (roomHost) {
+    ownRoom = { code: roomHost.code, hostId: roomHost.hostId };
+    roomHost.close(); roomHost = null;
+  }
 }
 
 async function generateInvite() {
@@ -1175,6 +1251,42 @@ $("btnCopyAnswer").dataset.label = "📋 Copiar resposta";
 $("btnCopyAnswer").onclick = e => copyText("joinAnswer", e.currentTarget || e.target);
 
 /* ---------------- sessão cliente ---------------- */
+function clearJoinWatchdog() {
+  if (joinWatchdog) { clearTimeout(joinWatchdog); joinWatchdog = null; }
+}
+function finishJoinAttempt() {
+  clearJoinWatchdog();
+  joiningRoomCode = null;
+  renderRoomList(lastRooms);
+}
+function failJoinAttempt(message) {
+  /* 1.0.8: todo caminho de falha termina em erro legível na tela.
+     Antes, ICE failed no join por sala era suprimido
+     (!clientRoomCode) e não havia timeout até o welcome: a
+     sinalização podia responder, a ligação direta nunca abrir e
+     a tela ficava muda — "toco em entrar e nada acontece". */
+  clearJoinWatchdog();
+  clientLeaving = true;
+  try { if (clientPeer) clientPeer.close(); } catch (e) {}
+  try { if (roomClient) roomClient.close(); } catch (e) {}
+  clientPeer = null; roomClient = null;
+  clientLeaving = false;
+  clientRoomCode = null;
+  joiningRoomCode = null;
+  setJoinStatus("⚠ " + message, true);
+  renderRoomList(lastRooms);
+}
+function armJoinWatchdog(ms, phase) {
+  clearJoinWatchdog();
+  joinWatchdog = setTimeout(() => {
+    if (client && client.yourId) return;
+    failJoinAttempt("a sala não confirmou a entrada (" + phase + "). " +
+      "Confirme que os dois aparelhos estão na mesma rede escolhida " +
+      "(LAN = mesmo Wi-Fi; senão o anfitrião cria em Internet) e " +
+      "toque na sala de novo. Se continuar, use o convite manual.");
+  }, ms);
+  if (joinWatchdog && joinWatchdog.unref) joinWatchdog.unref();
+}
 function makeClientSession() {
   client = new NET.ClientSession({
     send: msg => clientPeer && clientPeer.send(msg),
@@ -1182,12 +1294,13 @@ function makeClientSession() {
       if (msg.t === "welcome") {
         myId = msg.yourId;
         clientReconnects = 0;
-        $("joinStatus").textContent = "Conectado! Você entrou na sala.";
-        flowMsg("Conectado! Marque Estou pronto e aguarde o anfitrião começar.");
+        finishJoinAttempt();
+        setJoinStatus("Conectado! Você entrou na sala. Marque Estou " +
+          "pronto e aguarde o anfitrião começar.");
         renderClientLobby();
       } else if (msg.t === "lobby") renderClientLobby();
       else if (msg.t === "notice") { lobbyMsg(msg.text); if (game.on) feed(msg.text); }
-      else if (msg.t === "error") lobbyMsg(msg.text);
+      else if (msg.t === "error") { lobbyMsg(msg.text); setJoinStatus(msg.text, true); }
       else if (msg.t === "chat" && game.on) { chatLine(msg.name, msg.shirt, msg.text, msg.emblem); sfx.chat(); }
       else if (msg.t === "start") {
         const map = MAPS.find(m => m.id === msg.mapId);
@@ -1204,10 +1317,18 @@ function makeClientSession() {
   return client;
 }
 function wireClientPeer(peer) {
-  peer.onopen = () => client && client.hello(profile());
+  peer.onopen = () => {
+    if (!game.on) setJoinStatus("Ligação aberta, entrando na sala…");
+    if (client) client.hello(profile());
+  };
   peer.onmessage = raw => client && client.handle(NET.parseMsg(raw));
   peer.onclose = () => {
     if (clientLeaving) return;
+    if (client && !client.yourId && joiningRoomCode) {
+      failJoinAttempt("a ligação com a sala fechou antes de entrar. " +
+        "Toque na sala de novo na lista.");
+      return;
+    }
     // reconexão básica: sala por código tenta voltar sozinha (o
     // anfitrião reconhece o aparelho pelo token e devolve o time)
     if (clientRoomCode && clientReconnects < 5) {
@@ -1215,7 +1336,7 @@ function wireClientPeer(peer) {
       const wait = 1500 * clientReconnects;
       const msg = "Conexão caiu — tentando reconectar na sala (" +
         clientReconnects + "/5)…";
-      if (game.on) feed(msg); else $("joinStatus").textContent = msg;
+      if (game.on) feed(msg); else setJoinStatus(msg);
       flowMsg(msg);
       setTimeout(() => { if (!clientLeaving && clientRoomCode) joinRoom(true); }, wait);
       return;
@@ -1223,65 +1344,90 @@ function wireClientPeer(peer) {
     if (game.on) showOverlay("Conexão perdida",
       "A ligação ao anfitrião caiu e a reconexão não deu certo. " +
       "Toque na sala de novo na lista para retomar seu time.");
-    else $("joinStatus").textContent = "Conexão fechada.";
+    else setJoinStatus("Conexão fechada. Toque numa sala para entrar.", true);
   };
   peer.onstate = s => {
-    if (["failed", "disconnected"].includes(s) && client && !client.yourId &&
-        !clientRoomCode)
-      $("joinStatus").textContent = "Conexão falhou (" + s + "). " +
+    if (!client || client.yourId) return;
+    if (s === "failed") {
+      failJoinAttempt("a ligação direta falhou (ICE failed). " +
         (renderNetMode() === "internet"
-          ? "NAT fechado/CGNAT pode impedir a ligação direta (sem TURN ainda). Peça um convite novo."
-          : "Confirme que estão no mesmo Wi-Fi e peça um convite novo.");
+          ? "NAT fechado/CGNAT pode impedir a ligação direta (sem TURN ainda). Tente de novo ou use o convite manual."
+          : "Confirme que os dois estão no mesmo Wi-Fi — ou o anfitrião cria a sala em Internet — e toque na sala de novo."));
+    } else if (s === "disconnected") {
+      setJoinStatus("Ligação instável com a sala — aguardando ela " +
+        "confirmar a entrada…");
+    } else if (s === "closed" && joiningRoomCode) {
+      failJoinAttempt("a ligação com a sala fechou antes de entrar. " +
+        "Toque na sala de novo na lista.");
+    }
   };
 }
 let roomJoining = false;
-async function joinRoom(isReconnect) {
+async function joinRoom(isReconnect, room) {
   if (!HAS_DATA) { applyDataState(); return; }
-  if (roomJoining) return;
+  if (roomJoining || joiningRoomCode) {
+    setJoinStatus("Já estou entrando numa sala — aguarde a resposta " +
+      "ou o erro aparecer aqui.");
+    return;
+  }
+  if (room && isOwnRoom(room)) {
+    setJoinStatus("Essa é a sua sala, criada neste aparelho. Para " +
+      "jogar com outra pessoa, ela entra pela lista no aparelho " +
+      "dela; aqui você volta em Criar partida.", true);
+    return;
+  }
   const code = NET.normalizeRoomCode(
-    isReconnect ? clientRoomCode : $("roomCodeInput").value);
+    isReconnect ? clientRoomCode
+      : room && room.code ? room.code : $("roomCodeInput").value);
   if (!code) {
-    const msg = "Toque numa sala da lista Salas abertas para entrar.";
-    $("joinStatus").textContent = msg; flowMsg(msg, true);
+    setJoinStatus("Toque numa sala da lista Salas abertas para entrar.", true);
     return;
   }
   const problem = webRtcProblem();
   if (problem) {
-    $("joinStatus").textContent = "⚠ " + problem;
-    flowMsg(problem, true); scrollToEl($("clientPanel")); return;
+    setJoinStatus("⚠ " + problem, true);
+    scrollToEl($("clientPanel")); return;
   }
   roomJoining = true;
+  joiningRoomCode = code;
   clientRoomCode = code;
   if (!isReconnect) clientReconnects = 0;
-  $("joinStatus").textContent = (isReconnect ? "Reconectando" : "Procurando") +
-    " a sala…";
-  flowMsg("Procurando a sala…");
+  renderRoomList(lastRooms);
+  setJoinStatus((isReconnect ? "Reconectando" : "Entrando") +
+    " na sala… procurando o anfitrião.");
+  armJoinWatchdog(joinWatchdogMs, "sem resposta da sala");
   try {
     clientLeaving = true;
     if (clientPeer) clientPeer.close();
     if (roomClient) roomClient.close();
     clientLeaving = false;
     makeClientSession();
-    roomClient = new NET.RoomClient({
+    roomClient = roomClientFactory({
       code,
       onPeer: peer => { clientPeer = peer; wireClientPeer(peer); },
       onStatus: st => {
-        if (st === "found") $("joinStatus").textContent =
-          "Sala achada, conectando…";
+        if (st === "found")
+          setJoinStatus("Sala achada, conectando…");
+        else if (st === "answered")
+          setJoinStatus("Sala respondeu, abrindo a ligação direta…");
       },
     });
     const result = await roomClient.join();
+    if (!joiningRoomCode) return; // watchdog/ICE já encerrou com erro visível
     // o modo de rede é o do anfitrião (LAN mesmo Wi-Fi ou Internet)
     menuOptions.netMode = NET.normalizeNetMode(result.netMode);
     saveMenuOptions(); renderNetMode();
-    $("joinStatus").textContent = "Ligando à sala" +
-      " (" + (result.netMode === "internet" ? "Internet/STUN" : "LAN") + ")…";
+    setJoinStatus("Ligando à sala (" +
+      (result.netMode === "internet" ? "Internet/STUN" : "LAN") +
+      ")… aguardando confirmação.");
+    /* Sinalização respondeu não é entrar: sem welcome em 15 s,
+       erro visível e cartão liberado para tocar de novo. */
+    armJoinWatchdog(Math.min(15000, joinWatchdogMs),
+      "ligação direta não abriu");
     scrollToEl($("clientPanel"));
   } catch (e) {
-    const msg = "Não consegui entrar na sala: " + e.message;
-    $("joinStatus").textContent = "⚠ " + msg;
-    flowMsg(msg, true);
-    if (!isReconnect) clientRoomCode = null;
+    if (joiningRoomCode)
+      failJoinAttempt("Não consegui entrar na sala: " + e.message);
   } finally { roomJoining = false; }
 }
 
@@ -1357,6 +1503,8 @@ document.querySelectorAll(".tabs button").forEach(b =>
   b.onclick = () => setMode(b.dataset.mode, true));
 function setMode(m, fromClick) {
   mode = m;
+  if (document.body && document.body.dataset)
+    document.body.dataset.mpMode = m;
   document.querySelectorAll(".tabs button").forEach(b =>
     b.setAttribute("aria-pressed", b.dataset.mode === m ? "true" : "false"));
   $("hostPanel").hidden = m === "client";
@@ -1474,6 +1622,7 @@ function enterGame(map, players, debugLines) {
     : storedDebugLines(map.id), false);
   if (menuOptions.debugger) toggleDebugger(true);
   $("lobby").hidden = true; $("game").hidden = false; $("overlay").hidden = true;
+  syncTouchBarVisibility();
   resizeCanvas(); // vista = palco real (tela menos placar/HUD), antes do spawn
   $("chatLog").innerHTML = "";
   $("chatInput").value = ""; $("chatInput").hidden = true;
@@ -1508,6 +1657,19 @@ function feed(text) {
   if (game.feed.length > 5) game.feed.shift();
   messageLine(text);
 }
+/* 1.0.8 print Diego (Fase perdida): os botões touch ficavam por cima
+   da tela de fim (z-index 6 contra overlay sem z-index), cobrindo o
+   texto e o Voltar ao lobby. Touch só existe jogando, sem overlay de
+   fim nem popup de menu (pub/loja de armas) aberto. */
+function syncTouchBarVisibility() {
+  const bar = $("touchBar");
+  if (!bar) return;
+  const overlayOpen = !$("overlay").hidden;
+  const popupOpen = (game.pubPopup !== null && game.pubPopup !== undefined) ||
+    (game.weaponPopup !== null && game.weaponPopup !== undefined);
+  bar.hidden = !game.on || overlayOpen || popupOpen;
+  if (overlayOpen) $("radialMenu").hidden = true;
+}
 function showOverlay(title, text, emblem) {
   $("overlayTitle").textContent = title;
   $("overlayText").textContent = text;
@@ -1517,6 +1679,7 @@ function showOverlay(title, text, emblem) {
     im.hidden = false;
   } else im.hidden = true;
   $("overlay").hidden = false;
+  syncTouchBarVisibility();
 }
 /* Voltar ao lobby sem reload: solo/anfitrião encerra a partida e traz
    todos à mesma sala; cliente sai da partida (CPU assume o time lá) e
@@ -1536,6 +1699,7 @@ function clearGameScreen() {
   $("debugPanel").hidden = true;
   game.acc = 0; game.overShown = false; game.mini = null;
   $("overlay").hidden = true;
+  syncTouchBarVisibility();
   $("chatInput").value = ""; $("chatInput").hidden = true;
   $("chatLog").innerHTML = "";
   $("scoreboard").innerHTML = "";
@@ -1630,8 +1794,20 @@ function undoDebugLines() {
   setGameDebugLines(game.debugUndo.pop(), true);
   return true;
 }
+function isVerticalLayout() {
+  return !!(document.body && document.body.dataset &&
+    document.body.dataset.layout === "vertical");
+}
 function toggleDebugger(force) {
   if (!game.on) return false;
+  /* 1.0.8 (Diego): depurador desligado no vertical smartphone —
+     nem botão HUD, nem F2/Ctrl+Shift+D, nem abrir ao entrar. */
+  if (isVerticalLayout() && force !== false) {
+    game.debugOpen = false; game.debugDraft = null;
+    $("debugPanel").hidden = true;
+    renderDebuggerButton();
+    return false;
+  }
   game.debugOpen = force !== undefined ? !!force : !game.debugOpen;
   if (!game.debugOpen) game.debugDraft = null;
   $("debugPanel").hidden = !game.debugOpen;
@@ -1662,8 +1838,6 @@ function renderDebuggerButton() {
     b.setAttribute("aria-pressed", game.debugOpen ? "true" : "false");
     b.textContent = game.debugOpen ? "🛠 Depurador aberto" : "🛠 Depurador";
   }
-  const tb = $("btnTouchDebug");
-  if (tb) tb.setAttribute("aria-pressed", game.debugOpen ? "true" : "false");
 }
 function updateDebugPanel() {
   const panel = $("debugPanel");
@@ -2130,6 +2304,7 @@ function openPubPopup(idx) {
   hudParaPopup(true);
   game.selPub = idx; game.selShop = game.selWeapon = null;
   $("pubPopup").hidden = false;
+  syncTouchBarVisibility();
   sfx.uiClick();
   if (game.snap) renderRecruit(game.snap);
   const b = $("btnPubPopupClose");
@@ -2143,6 +2318,7 @@ function closePubPopup(refocus) {
   const body = $("pubPopupBody");
   if (body) { body.innerHTML = ""; body._pubSig = null; }
   hudParaPopup(false);
+  syncTouchBarVisibility();
   if (wasOpen && refocus !== false && game.on) cv.focus();
 }
 $("btnPubPopupClose").onclick = () => { sfx.uiClick(); closePubPopup(); };
@@ -2159,6 +2335,7 @@ function openWeaponPopup(idx) {
   hudParaPopup(true);
   game.selWeapon = idx; game.selPub = game.selShop = null;
   $("weaponPopup").hidden = false;
+  syncTouchBarVisibility();
   sfx.uiClick();
   if (game.snap) renderRecruit(game.snap);
   const b = $("btnWeaponPopupClose");
@@ -2172,6 +2349,7 @@ function closeWeaponPopup(refocus) {
   const body = $("weaponPopupBody");
   if (body) { body.innerHTML = ""; body._weaponSig = null; }
   hudParaPopup(false);
+  syncTouchBarVisibility();
   if (wasOpen && refocus !== false && game.on) cv.focus();
 }
 $("btnWeaponPopupClose").onclick = () => { sfx.uiClick(); closeWeaponPopup(); };
@@ -4043,8 +4221,9 @@ cv.addEventListener("dblclick", () => {
 /* Controles touch (Diego, 1.0.6 — vertical/smartphone): toque
    seleciona unidade/prédio, toque no chão move a seleção (toque em
    inimigo ataca), toque longo abre o radial, arrastar move a
-   câmera. Botões na tela: Correr (liga/desliga), Parar, Cantar,
-   Depurador e Soltar seleção. Mouse continua como no original. */
+   câmera. Botões pequenos na tela: Correr (liga/desliga), Parar,
+   Cantar, Selecionar todas e Soltar seleção (depurador desligado
+   no vertical). Mouse continua como no original. */
 function touchTapAt(p) {
   const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
   if (debugCanvasMouse(0, wx, wy)) return "debug";
@@ -4076,6 +4255,16 @@ function releaseSelection() { // como clique esquerdo no vazio
   updateSelInfo(viewUnits());
   if (game.snap) renderRecruit(game.snap);
 }
+function selectAllUnits() {
+  const mine = viewUnits().filter(u => u.owner === myId && !u.dead);
+  game.sel = new Set(mine.map(u => u.id)); // inclui quem está dentro
+  game.selPub = game.selShop = game.selWeapon = null;
+  game.selCar = null;
+  updateSelInfo(viewUnits());
+  if (mine.length) selectVoice(mine);
+  feed(mine.length + " unidade(s) selecionada(s).");
+  return mine.length;
+}
 function setTouchRun(on) {
   game.touchRun = !!on;
   const b = $("btnTouchRun");
@@ -4098,8 +4287,8 @@ if ($("btnTouchChant")) $("btnTouchChant").onclick = () => {
   else feed("Selecione unidades para cantar.");
   sfx.uiClick();
 };
-if ($("btnTouchDebug")) $("btnTouchDebug").onclick = () => {
-  toggleDebugger(); sfx.uiClick();
+if ($("btnTouchSelectAll")) $("btnTouchSelectAll").onclick = () => {
+  selectAllUnits(); sfx.uiClick();
 };
 if ($("btnTouchRelease")) $("btnTouchRelease").onclick = () => {
   releaseSelection(); sfx.uiClick();

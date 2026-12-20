@@ -1080,3 +1080,148 @@ body[data-layout="vertical"] #touchBar button[aria-pressed="true"]{
 .titleVersion{position:absolute;right:-64px;bottom:6%;padding:2px 8px;background:#111;color:#fff;border:2px solid #fff;border-radius:999px;font-size:13px;font-weight:900;letter-spacing:.04em;text-shadow:none;box-shadow:0 1px 4px rgba(0,0,0,.55);white-space:nowrap}
 @media (max-width:760px){.titleVersion{right:2px;bottom:-4px;font-size:11px;padding:1px 6px}}
 body[data-layout="vertical"] .titleVersion{right:2px;bottom:-4px;font-size:11px;padding:1px 6px}
+
+/* 1.0.8 prints Diego (celular vertical): entrar na sala sempre com
+   feedback visível e Briga MP sem sobreposição. Causas: cartão da
+   sala recriado a cada heartbeat, status dentro do convite manual
+   fechado, ICE falho suprimido e colunas empilhadas maiores que o
+   cartão com Começar partida sticky por cima dos jogadores. */
+.roomCardAction{flex:none;font-weight:900;color:#8f1218;white-space:nowrap}
+.roomCard.ownRoom{background:#f1ead9;border-style:dashed;cursor:default}
+.roomCard.ownRoom .roomCardAction{color:#55585f;font-size:12px}
+.roomCard.joining{border-color:#8f1218;background:#fff3f3;cursor:wait}
+.joinStatus{min-height:18px;margin:4px 0;font-weight:700;color:#33353b}
+.joinStatus.error{color:#8f1218}
+.brigaCard{min-height:0}
+#hostPanel,#clientPanel{min-height:0}
+#hostPanel[hidden],#clientPanel[hidden]{display:none!important}
+.brigaCol{min-height:0}
+#inviteBox{max-height:52%;overflow-y:auto}
+#playerList{max-height:190px;overflow-y:auto}
+#startRow{position:static;z-index:auto}
+body[data-layout="vertical"] .panelScroll{padding:8px 8px 18px}
+body[data-layout="vertical"] .panelScroll .card{padding:8px}
+body[data-layout="vertical"] .brigaTop{gap:4px 7px}
+body[data-layout="vertical"] .brigaTop h2{font-size:15px}
+body[data-layout="vertical"] .brigaTop label{font-size:11px;gap:4px}
+body[data-layout="vertical"] .brigaTop .arrowRowSmall .arrowBtn{
+  width:28px;min-height:32px}
+body[data-layout="vertical"] .brigaTop .arrowRowSmall .arrowPick{
+  padding:3px 5px;font-size:12px}
+body[data-layout="vertical"] .netPick{gap:4px;width:auto}
+body[data-layout="vertical"] .netPick button{flex:none;min-height:32px;
+  padding:4px 9px;font-size:12px}
+body[data-layout="vertical"] .brigaCard .tabs{margin-top:4px;gap:4px}
+body[data-layout="vertical"] .brigaCard .tabs button{min-height:38px;
+  padding:4px 2px;font-size:11.5px;line-height:1.15}
+body[data-layout="vertical"] .flowStatus{margin:4px 0;padding:5px 7px;
+  font-size:12px;line-height:1.25;max-height:40px;overflow:hidden}
+body[data-layout="vertical"] #hostPanel,
+body[data-layout="vertical"] #clientPanel{display:flex;flex-direction:column;
+  gap:4px;flex:1;min-height:0;overflow:hidden}
+body[data-layout="vertical"] .brigaCol{display:flex;flex-direction:column;
+  min-height:0;overflow:hidden}
+body[data-layout="vertical"] #hostPanel .brigaCol:first-child{flex:none}
+body[data-layout="vertical"] #hostPanel .brigaCol:last-child{flex:1}
+body[data-layout="vertical"] #hostPanel .brigaCol:first-child h3,
+body[data-layout="vertical"] .mapPreview,
+body[data-layout="vertical"] .configHint{display:none}
+body[data-layout="vertical"] #hostPanel .arrowRow{margin:0}
+body[data-layout="vertical"] #hostPanel .arrowBtn{min-height:40px}
+body[data-layout="vertical"][data-mp-mode="host"] .configGrid{display:none}
+body[data-layout="vertical"][data-mp-mode="solo"] .configGrid{
+  gap:2px 6px;margin-top:3px}
+body[data-layout="vertical"][data-mp-mode="solo"] .configGrid label{
+  font-size:10.5px;line-height:1.1}
+body[data-layout="vertical"][data-mp-mode="solo"] .configGrid .arrowBtn{
+  width:24px;min-height:28px}
+body[data-layout="vertical"][data-mp-mode="solo"] .configGrid .arrowPick{
+  padding:2px 3px;font-size:11px}
+body[data-layout="vertical"] #inviteBox{flex:none;max-height:148px;
+  overflow-y:auto;padding:6px 8px;gap:3px}
+body[data-layout="vertical"] #inviteBox .roomHint{display:none}
+body[data-layout="vertical"] #inviteBox h3{font-size:13px}
+body[data-layout="vertical"] #roomStatus{font-size:12px;line-height:1.25;
+  max-height:32px;overflow:hidden}
+body[data-layout="vertical"] #hostPanel .brigaCol:last-child>h3{
+  margin:3px 0 2px;font-size:13px}
+body[data-layout="vertical"] #playerList{display:grid;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px;
+  flex:none;max-height:76px;overflow:hidden}
+body[data-layout="vertical"] #playerList li{min-height:32px;padding:2px 5px;
+  gap:4px;font-size:12px}
+body[data-layout="vertical"] #playerList img{width:20px;height:20px}
+body[data-layout="vertical"] #playerList img.emblem{width:22px;height:22px}
+body[data-layout="vertical"] #startRow{position:static;flex:none;
+  flex-wrap:nowrap;gap:5px;margin-top:4px;padding-top:4px}
+body[data-layout="vertical"] #startRow button{min-height:42px;
+  padding:6px 8px;font-size:13px;white-space:nowrap}
+body[data-layout="vertical"] #btnStart{flex:1;min-height:44px;font-size:15px}
+body[data-layout="vertical"] #startHint{display:none}
+body[data-layout="vertical"] #clientPanel .brigaCol{flex:none}
+body[data-layout="vertical"] #clientPanel .brigaCol:last-child{flex:1}
+body[data-layout="vertical"] .roomList{max-height:27dvh;min-height:56px}
+body[data-layout="vertical"] .joinStatus{min-height:16px;margin:2px 0;
+  font-size:12.5px;line-height:1.25}
+body[data-layout="vertical"] #clientLobby{margin-top:2px}
+body[data-layout="vertical"] #clientPlayers{max-height:104px;overflow:hidden}
+body[data-layout="vertical"] #lobbyMsg{margin:2px 0;font-size:12px;
+  max-height:28px;overflow:hidden}
+
+/* 1.0.8 print Diego (smartphone): botões touch enormes e texto
+   claro sobre claro cobrindo o mapa. Barra estreita à direita,
+   botões baixos, fundo escuro e texto branco legível; depurador
+   fora do vertical (sem botão HUD, painel nunca aparece). */
+body[data-layout="vertical"] #touchBar{right:5px;bottom:5px;gap:4px;
+  width:96px}
+body[data-layout="vertical"] #touchBar button{width:96px;min-width:0;
+  min-height:36px;padding:5px 6px;font-size:12.5px;line-height:1.15;
+  font-weight:800;text-align:left;color:#fff;
+  background:rgba(18,20,24,.88);border:2px solid rgba(255,255,255,.85);
+  border-radius:7px;box-shadow:0 2px 7px rgba(0,0,0,.45);
+  touch-action:manipulation}
+body[data-layout="vertical"] #touchBar button[aria-pressed="true"]{
+  background:#b5121b;color:#fff;border-color:#fff}
+body[data-layout="vertical"] #btnDebugger,
+body[data-layout="vertical"] #debugPanel{display:none!important}
+
+/* 1.0.8 print Diego (Fase perdida no vertical): touch por cima da
+   tela de fim e HUD cortado na direita (SFX ligado com nowrap
+   estourando a coluna, segunda fileira de botões fora do painel,
+   texto do infobox/chat estourando). Overlay de fim acima de tudo
+   no palco; touch some com overlay/popup (syncTouchBarVisibility);
+   HUD vertical com colunas que encolhem de verdade (minmax(0,...)),
+   botões que quebram texto e áreas de texto rolando por dentro. */
+#overlay{z-index:20}
+#touchBar[hidden]{display:none!important}
+body[data-layout="vertical"] #game{min-width:0;max-width:100%}
+body[data-layout="vertical"] #bottomBar.hudBar{width:100%;max-width:100%;
+  min-width:0;overflow:hidden;
+  grid-template-columns:minmax(0,108px) minmax(0,1fr);
+  height:clamp(262px,37dvh,326px)}
+body[data-layout="vertical"] .hudPanel{min-width:0}
+body[data-layout="vertical"] .hudInfo{min-height:0}
+body[data-layout="vertical"] #unitPortraits{flex:none;max-height:44px}
+body[data-layout="vertical"] #selInfo{flex:1;min-height:0;overflow-y:auto;
+  font-size:11.5px;line-height:1.35;overflow-wrap:break-word}
+body[data-layout="vertical"] #recruitBox{flex:none;max-height:44px}
+body[data-layout="vertical"] .hudRight{min-height:0;
+  grid-template-columns:minmax(0,1fr) minmax(0,146px);gap:5px}
+body[data-layout="vertical"] #chatBox{min-height:0;min-width:0}
+body[data-layout="vertical"] #chatLog{min-height:0;overflow-y:auto;
+  overflow-wrap:break-word}
+body[data-layout="vertical"] .hudCounters{min-width:0;
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px}
+body[data-layout="vertical"] .ledBox{min-width:0;padding:1px}
+body[data-layout="vertical"] .ledBox span{font-size:17px;letter-spacing:1px}
+body[data-layout="vertical"] .hudButtons{
+  grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:4px}
+body[data-layout="vertical"] .hudButtons button{min-width:0;min-height:34px;
+  padding:2px 1px;font-size:11.5px;line-height:1.15;white-space:normal;
+  overflow-wrap:break-word}
+body[data-layout="vertical"] #btnSfxGame{white-space:normal}
+body[data-layout="vertical"] #btnBackGame{grid-column:1/-1}
+body[data-layout="vertical"] #scoreboard .chip{padding:2px 5px;font-size:11px;
+  gap:4px}
+body[data-layout="vertical"] #scoreboard .chip img{width:20px;height:20px}
+body[data-layout="vertical"] #scoreboard .chip img.emblem{width:22px;height:22px}

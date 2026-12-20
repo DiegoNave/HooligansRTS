@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hooligans — Multiplayer P2P LAN (Last Man Standing)</title>
-<link rel="stylesheet" href="style.css?v=1.0.7">
+<link rel="stylesheet" href="style.css?v=1.0.8">
 <script>
 /* Fallback das imagens geradas, registrado antes de qualquer outro script:
    no alfa só-código (sem data/ gerado) as imagens do menu/HUD não existem;
@@ -39,7 +39,7 @@ document.addEventListener("error", function (e) {
         <img class="menuTitleImg" src="data/menu/title.png"
              alt="HOOLIGANS — Storm over Europe" data-fallback-hide>
         <p class="menuTitleFallback" hidden>HOOLIGANS <span>STORM OVER EUROPE</span></p>
-        <span class="titleVersion" title="Versão do HooligansRTS">v1.0.7</span>
+        <span class="titleVersion" title="Versão do HooligansRTS">v1.0.8</span>
       </div>
       <h1 class="srOnly">Hooligans: Storm over Europe — Multiplayer P2P LAN</h1>
       <p class="sub">Variante separada do single-player · mapas multiplayer originais ·
@@ -300,6 +300,7 @@ document.addEventListener("error", function (e) {
                 <div id="roomList" class="roomList" role="list"
                      aria-label="Salas abertas"></div>
                 <p id="roomListStatus" class="status" role="status">Procurando salas abertas…</p>
+                <p id="joinStatus" class="status joinStatus" role="status"></p>
                 <input id="roomCodeInput" type="hidden" value="">
                 <details id="manualInviteClient" class="manualInvite">
                 <summary>Convite manual (reserva)</summary>
@@ -311,7 +312,6 @@ document.addEventListener("error", function (e) {
                   <button id="btnPasteInvite" class="primary inviteBig">📥 Colar convite</button>
                   <button id="btnJoin" class="inviteBig">Gerar código de resposta</button>
                 </div>
-                <p id="joinStatus" class="status" role="status"></p>
                 <details id="joinOfferDetails" class="codeDetails">
                   <summary>Ver/colar convite manualmente</summary>
                   <textarea id="joinOffer" rows="2" placeholder="HMP2.…"
@@ -410,7 +410,7 @@ document.addEventListener("error", function (e) {
             <div class="card aboutCard">
               <div class="aboutHead">
                 <h2>Sobre</h2>
-                <span class="aboutVersion">versão 1.0.7</span>
+                <span class="aboutVersion">versão 1.0.8</span>
               </div>
               <p class="aboutLead">Recriação de fã, por engenharia reversa da cópia
                  original de <b>Hooligans: Storm Over Europe</b> (2002) —
@@ -433,7 +433,7 @@ document.addEventListener("error", function (e) {
                   <dl class="help">
                     <dt>Esquerdo</dt><dd>Seleciona; pub próprio/loja de armas abre o popup.</dd>
                     <dt>Direito</dt><dd>Mover, atacar, dominar pub, torre; na loja abre o radial.</dd>
-                    <dt>Toque 📱</dt><dd>No smartphone/vertical: <b>toque seleciona</b> unidade/prédio, <b>toque no chão move</b> a seleção (toque em inimigo ataca), <b>toque longo abre o radial</b> (loja/entulho/canto), arrastar move a câmera. Botões na tela: <b>Correr</b> (liga/desliga; próximo toque vai correndo), <b>Parar</b>, <b>Cantar</b>, <b>Depurador</b> e <b>Soltar seleção</b> (como clique esquerdo no vazio).</dd>
+                    <dt>Toque 📱</dt><dd>No smartphone/vertical: <b>toque seleciona</b> unidade/prédio, <b>toque no chão move</b> a seleção (toque em inimigo ataca), <b>toque longo abre o radial</b> (loja/entulho/canto), arrastar move a câmera. Botões na tela: <b>Correr</b> (liga/desliga; próximo toque vai correndo), <b>Parar</b>, <b>Cantar</b>, <b>Selecionar todas</b> e <b>Soltar seleção</b> (como clique esquerdo no vazio).</dd>
       <dt>Ctrl + direito</dt><dd>Correr; na loja, assalta direto.</dd>
                     <dt>Câmera</dt><dd>Bordas, WASD/setas ou minimapa.</dd>
                     <dt>Teclas</dt><dd>~ todos · 1–3 grupo · X parar · C colisão ·
@@ -472,7 +472,7 @@ document.addEventListener("error", function (e) {
         <canvas id="cv" width="960" height="540" tabindex="0" aria-label="Área do jogo"></canvas>
         <!-- controles touch (vertical/smartphone, Diego 1.0.6): toque
              seleciona, toque no chão move, toque longo abre o radial;
-             botões na tela para correr/parar/cantar/depurador/soltar -->
+             botões pequenos na tela para correr/parar/cantar/selecionar todas/soltar -->
         <div id="touchBar" aria-label="Controles touch">
           <button id="btnTouchRun" type="button" aria-pressed="false"
                   title="Correr: próximo toque no chão/alvo vai correndo">🏃 Correr</button>
@@ -480,8 +480,8 @@ document.addEventListener("error", function (e) {
                   title="Parar a seleção">✋ Parar</button>
           <button id="btnTouchChant" type="button"
                   title="Cantar com a seleção">🎤 Cantar</button>
-          <button id="btnTouchDebug" type="button" aria-pressed="false"
-                  title="Abrir/fechar o depurador">🛠 Depurador</button>
+          <button id="btnTouchSelectAll" type="button"
+                  title="Selecionar todas as suas unidades">👥 Selecionar todas</button>
           <button id="btnTouchRelease" type="button"
                   title="Soltar a seleção (como clique esquerdo no vazio)">↩ Soltar seleção</button>
         </div>
@@ -646,16 +646,16 @@ document.addEventListener("error", function (e) {
   </section>
 </main>
 
-<script src="data/maps.js?v=1.0.7"></script>
-<script src="data/story.js?v=1.0.7"></script>
-<script src="data/sprites.js?v=1.0.7"></script>
-<script src="data/shirts.js?v=1.0.7"></script>
-<script src="data/emblems.js?v=1.0.7"></script>
-<script src="data/sounds.js?v=1.0.7"></script>
-<script src="sim.js?v=1.0.7"></script>
-<script src="audio.js?v=1.0.7"></script>
-<script src="recolor.js?v=1.0.7"></script>
-<script src="net.js?v=1.0.7"></script>
-<script src="app.js?v=1.0.7"></script>
+<script src="data/maps.js?v=1.0.8"></script>
+<script src="data/story.js?v=1.0.8"></script>
+<script src="data/sprites.js?v=1.0.8"></script>
+<script src="data/shirts.js?v=1.0.8"></script>
+<script src="data/emblems.js?v=1.0.8"></script>
+<script src="data/sounds.js?v=1.0.8"></script>
+<script src="sim.js?v=1.0.8"></script>
+<script src="audio.js?v=1.0.8"></script>
+<script src="recolor.js?v=1.0.8"></script>
+<script src="net.js?v=1.0.8"></script>
+<script src="app.js?v=1.0.8"></script>
 </body>
 </html>

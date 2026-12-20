@@ -1245,14 +1245,28 @@
       this.onRooms = opts.onRooms || (() => {});
       this.onStatus = opts.onStatus || (() => {});
       this.rooms = new Map(); // código -> presença saneada
-      this._prune = null; this.started = false;
+      this._prune = null; this.started = false; this._lastSig = "";
       this.signaling.onMessage = (topic, payload) => this._onMessage(topic, payload);
     }
     list() {
       return [...this.rooms.values()].sort((a, b) =>
         a.code.localeCompare(b.code));
     }
-    _emit() { this.onRooms(this.list()); }
+    _emit() {
+      /* 1.0.8 (print Diego): heartbeat de presença chega a cada 5 s
+         (e duplicado por broker). Emitir sempre fazia a UI recriar
+         os cartões da lista — toque que começava num botão removido
+         no meio do gesto não virava clique: "vejo a sala, toco em
+         entrar e nada acontece". Só emite quando algo visível muda
+         (ts/seenAt fora da assinatura). */
+      const rooms = this.list();
+      const sig = rooms.map(r => [r.code, r.hostId, r.netMode, r.name,
+        r.team, r.gameMode, r.map, r.players, r.slots, r.started]
+        .join("\u0000")).join("\u0001");
+      if (sig === this._lastSig) return;
+      this._lastSig = sig;
+      this.onRooms(rooms);
+    }
     _onMessage(topic, payload) {
       const m = /^hooligansrts\/v1\/room\/(\d{4})\/presence$/.exec(topic || "");
       if (!m) return;

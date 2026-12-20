@@ -321,7 +321,7 @@ check('id="dataMissingNotice"' in index_html and
       'python build/build_mp.py' in index_html and
       'document.addEventListener("error"' in index_html and
       index_html.index('document.addEventListener("error"') <
-        index_html.index('src="data/maps.js?v=1.0.7"') and
+        index_html.index('src="data/maps.js?v=1.0.8"') and
       'typeof MP_MAPS !== "undefined"' in app_js_early and
       'applyDataState' in app_js_early,
       'sem data/ gerado: fallback de imagem cedo, aviso com passo a passo '
@@ -470,8 +470,6 @@ check(os.path.getsize(os.path.join(ROOT, 'data/recolor_check.png')) > 10000,
 excluded = {m['id']: m['excluded_playable'] for m in manifest['maps'] if m['excluded_playable']}
 print('  objetos jogáveis fora do mapa excluídos:', excluded or 'nenhum')
 
-print(f"\n{len(fails)} falhas" if fails else "\nTudo confere.")
-sys.exit(1 if fails else 0)
 
 check('#mapGrid.mapList{display:grid;grid-template-columns:minmax(0,1fr)' in style_css
       and '#mapGrid.mapList .mapCard img{width:66px;height:34px' in style_css
@@ -487,7 +485,8 @@ check('cmd.t === "chant"' in sim_js and 'chant: ["C"]' in app_js
 
 check('.menuBtn:has(.menuBtnImgNormal[hidden]) .menuBtnLabel{opacity:1}' in style_css
       and 'body[data-layout="vertical"] .pickList{position:fixed' in style_css
-      and 'Escolher camisa' in index_html and 'Escolher emblema' in index_html,
+      and 'Camisa da torcida' in index_html
+      and 'Escudo/emblema da torcida' in index_html,
       'vertical sem texto duplicado e seletores suspensos cabendo na tela')
 
 # 1.0.6: multi-broker rápido, cache-busting, convite recolhido, touch
@@ -495,8 +494,8 @@ check('Promise.allSettled' not in net_js
       and '_onFirstConnected' in net_js
       and 'onBrokerConnected' in net_js
       and 'setInterval(() => this._publishPresence(), 5000)' in net_js
-      and index_html.count('?v=1.0.7') >= 12
-      and 'versão 1.0.7' in index_html
+      and index_html.count('?v=1.0.8') >= 12
+      and 'versão 1.0.8' in index_html
       and 'id="manualInvite"' in index_html
       and 'id="manualInviteClient"' in index_html
       and '#inviteBox{position:static;inset:auto' in style_css
@@ -504,10 +503,38 @@ check('Promise.allSettled' not in net_js
       and 'Confira os 4 dígitos' not in net_js,
       '1.0.6: primeiro broker resolve, presença 5s/republicada, cache-busting, convite manual recolhido')
 check(all(f'id="btnTouch{b}"' in index_html
-          for b in ('Run', 'Stop', 'Chant', 'Debug', 'Release'))
+          for b in ('Run', 'Stop', 'Chant', 'SelectAll', 'Release'))
       and 'Soltar seleção' in index_html
       and 'function touchTapAt' in app_js
       and 'function orderAt' in app_js
       and 'function releaseSelection' in app_js
       and 'body[data-layout="vertical"] #touchBar{position:absolute' in style_css,
       '1.0.6 touch: toque seleciona/chão move/longo radial + botões na tela')
+
+# 1.0.8 prints Diego: entrar na sala nunca silencioso + touch compacto
+check('id="btnTouchSelectAll"' in index_html
+      and 'id="btnTouchDebug"' not in index_html
+      and 'Selecionar todas' in index_html
+      and index_html.index('id="joinStatus"') <
+          index_html.index('id="manualInviteClient"')
+      and 'function selectAllUnits()' in app_js
+      and 'depurador desligado no vertical smartphone' in app_js
+      and 'armJoinWatchdog' in app_js
+      and '_lastSig' in net_js
+      and 'body[data-layout="vertical"] #touchBar{right:5px' in style_css
+      and 'background:rgba(18,20,24,.88)' in style_css
+      and 'body[data-layout="vertical"] #btnDebugger,' in style_css,
+      '1.0.8: join com feedback/watchdog, touch pequeno legível, '
+      'sem depurador no vertical e Selecionar todas')
+check('function syncTouchBarVisibility()' in app_js
+      and '#overlay{z-index:20}' in style_css
+      and '#touchBar[hidden]{display:none!important}' in style_css
+      and 'grid-template-columns:minmax(0,108px) minmax(0,1fr);' in style_css
+      and 'body[data-layout="vertical"] #btnSfxGame{white-space:normal}'
+          in style_css
+      and 'body[data-layout="vertical"] #btnBackGame{grid-column:1/-1}'
+          in style_css,
+      '1.0.8 fim/HUD: touch some no overlay/popup, HUD vertical sem corte')
+
+print(f"\n{len(fails)} falhas" if fails else "\nTudo confere.")
+sys.exit(1 if fails else 0)

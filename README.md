@@ -1,9 +1,43 @@
 # Hooligans — variante multiplayer P2P LAN/Internet (engine_mp)
 
-**Versão 1.0.7** — versão visível ao lado de **STORM OVER EUROPE**
-no título do menu (Diego, 20 dez 2026: acompanhar a evolução);
-atualizar selo `titleVersion`, Sobre, README e cache-busting a cada
-release. Antes: **1.0.6** — multi-broker rápido + enxugamento (Diego, 20 dez
+**Versão 1.0.8** — prints de Diego no celular (20 dez 2026): "vejo a
+sala através de LAN, mas ao clicar em entrar nada acontece" +
+sobreposição no Briga MP vertical + botões touch enormes. Causas
+provadas no código: (1) a lista **Salas abertas** era recriada a
+cada heartbeat de presença (5 s, duplicado por broker) — toque que
+começava num cartão removido no meio do gesto não virava clique;
+agora `RoomBrowser` só emite quando algo visível muda e o cartão é
+reaproveitado entre heartbeats. (2) O status de entrada ficava
+dentro do convite manual recolhido, o estado ICE `failed` era
+suprimido justamente no join por sala e não havia timeout até o
+`welcome`: sinalização respondia, a ligação direta nunca abria e a
+tela ficava muda. Agora tocar mostra **Entrando…** no cartão e no
+status visível fora do convite manual, sala própria é identificada
+("Sua sala neste aparelho"), ICE falho/fechado vira erro legível e
+um watchdog (45 s total, 15 s após a resposta da sala) encerra sem
+`welcome` com erro e cartão liberado para tocar de novo — nunca
+silêncio. (3) Briga MP vertical sem sobreposição: topo/tabs/fluxo
+compactos, no modo Criar partida a grade de configuração sai da
+frente da sala/jogadores, jogadores em 2 colunas e **Começar
+partida** estático no fluxo (não mais sticky por cima). (4) Touch
+vertical pequeno e legível: barra de 96 px, botões de 36 px com
+fundo escuro e texto branco (Correr, Parar, Cantar, **Selecionar
+todas**, Soltar seleção); **depurador desligado no vertical
+smartphone** (sem botão touch/HUD, F2/Ctrl+Shift+D e abrir-ao-entrar
+não abrem; no horizontal/PC continua igual), com **Selecionar
+todas** no lugar do botão Depurador. (5) Print **Fase perdida**:
+os botões touch ficavam por cima da tela de fim (z-index 6 contra
+overlay sem z-index) cobrindo texto e **Voltar ao lobby**, e o HUD
+vertical cortava na direita (**SFX ligado** com `nowrap`
+estourando a coluna, segunda fileira fora do painel, infobox/chat
+estourando). Agora touch some no overlay de fim e em popup de menu
+(pub/loja de armas) e volta ao fechar, overlay de fim fica acima
+de tudo no palco, e o HUD vertical usa colunas `minmax(0,...)`,
+botões que quebram texto (**Voltar ao lobby** em linha própria) e
+infobox/chat rolando por dentro — SFX e demais botões inteiros,
+sem corte lateral. Antes: **1.0.7** — versão
+visível ao lado de **STORM OVER EUROPE** no título do menu.
+Antes: **1.0.6** — multi-broker rápido + enxugamento (Diego, 20 dez
 2026, prints PC/celular). Testado de verdade: EMQX responde ponta a
 ponta (sala real vista no lobby); Mosquitto/HiveMQ dão timeout desta
 rede — e a sinalização esperava TODOS os brokers (timeout de 8 s)

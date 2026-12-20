@@ -2739,5 +2739,34 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   ok(allOver, "0.9: CPUxCPU termina nos 7 mapas (pior " + Math.round(worst) + " s simulados)");
 }
 
+
+/* ---------- 1.0.8 lobby: heartbeat não recria a lista ---------- */
+{
+  let emits = 0, listed = [];
+  const browser = new NET.RoomBrowser({
+    signaling: { onMessage: null, async connect() { return "mock://b"; },
+      subscribe() {}, unsubscribe() {}, publish() { return true; },
+      close() {} },
+    onRooms: rooms => { emits++; listed = rooms; } });
+  const presence = ts => JSON.stringify({ t: "host", hostId: "host1234",
+    netMode: "lan", code: "1234", name: "Diego", team: "Meneslândia",
+    gameMode: "Last Man Standing", map: "Small Brawl",
+    players: 1, slots: 4, started: false, ts });
+  browser._onMessage("hooligansrts/v1/room/1234/presence", presence(Date.now()));
+  browser._onMessage("hooligansrts/v1/room/1234/presence",
+    presence(Date.now() + 5000));
+  browser._onMessage("hooligansrts/v1/room/1234/presence",
+    presence(Date.now() + 10000));
+  ok(emits === 1 && listed.length === 1,
+    "1.0.8: heartbeat igual não emite lista nova (cartão não é recriado)");
+  const changed = JSON.parse(presence(Date.now() + 15000));
+  changed.players = 2;
+  browser._onMessage("hooligansrts/v1/room/1234/presence",
+    JSON.stringify(changed));
+  ok(emits === 2 && listed[0].players === 2,
+    "1.0.8: mudança visível na sala emite lista nova");
+  browser.close();
+}
+
 console.log("\n" + pass + " passaram, " + fail + " falharam");
 process.exit(fail ? 1 : 0);
