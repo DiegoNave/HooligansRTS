@@ -1,6 +1,31 @@
 # Hooligans — variante multiplayer P2P LAN/Internet (engine_mp)
 
-**Versão 0.7.2** — a 0.7.1 ainda não conectava PC↔celular de Diego
+**Versão 0.7.3** — dois problemas do teste real com dois navegadores
+no site publicado 0.7.2 (20 dez 2026). (1) **Convite manual sem
+candidato nenhum**: o código saiu como HMP1 com o SDP sem nenhuma
+linha `a=candidate` — `compactSdp` devolvia null por falta de
+candidatos e o fallback HMP1 empacotava o SDP vazio do mesmo jeito,
+com aviso enganoso de "só endereço local". Correções: manual é SDP
+fechado — candidatos colhidos por `onicecandidate` são mesclados ao
+SDP (`sdpWithLocalCandidates`, o `localDescription` nem sempre já os
+traz); gathering que acaba sem candidato nenhum **falha com erro
+claro** em vez de gerar código inútil (convite e resposta); código
+HMP1 sem candidato é rejeitado ao ler, com o motivo; código velho
+some da tela quando a geração falha. (2) **Brokers em portas
+não-padrão**: 8081/8884 bloqueadas no ambiente de teste e a lista de
+salas nunca carregava, com erro persistente mesmo com a sala aberta.
+Correções: **wss na porta 443 primeiro** (Eclipse Projects
+`mqtt.eclipseprojects.io:443/mqtt`), EMQX global/CN em seguida
+(responderam da VM; Eclipse 443 deu timeout daqui e Mosquitto 443
+recusou — a lista é tentada em paralelo e vale o primeiro que
+conectar), Mosquitto/HiveMQ de reserva; erro só aparece **se todos
+os brokers falharem**, dizendo que tentou todos; um broker caindo
+não vira aviso se outro continua conectado; a lista de salas não
+morre mais no primeiro erro — avisa e segue retentando em background,
+acendendo quando um broker responder. Sinalização real com dois
+clientes no EMQX provada daqui; ligação entre os aparelhos de Diego
+continua sendo o teste que decide.
+Antes: **0.7.2** — a 0.7.1 ainda não conectava PC↔celular de Diego
 (os dois em v0.7.1): offer chegava, answer voltava e era aplicado,
 mas o ICE/DataChannel nunca abria. Causa estrutural no código: a
 sala **não usava trickle ICE** — offer/answer iam como SDP fechado

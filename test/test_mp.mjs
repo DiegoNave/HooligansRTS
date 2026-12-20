@@ -1039,6 +1039,135 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
     "0.7.2: buffer aplicado uma vez após o answer, diagnóstico mostra tipos");
 }
 
+/* ---------- 0.7.3: convite manual nunca sai sem candidato ---------- */
+{
+  const bareSdp = fakeSdp.replace(/a=candidate:[^\r]+\r\n/, "");
+  let err = "";
+  try { await NET.encodeSignal("offer", { type: "offer", sdp: bareSdp }, "lan"); }
+  catch (e) { err = e.message; }
+  ok(/nenhum candidato/.test(err),
+    "0.7.3: encode manual sem candidato falha claro (não vira HMP1 vazio)");
+  const bareOld = "HMP1." + Buffer.from(JSON.stringify({ v: 1, kind: "offer",
+    type: "offer", sdp: bareSdp })).toString("base64url");
+  err = "";
+  try { await NET.decodeSignal(bareOld, "offer"); } catch (e) { err = e.message; }
+  ok(/nenhum candidato/.test(err) && /código novo/.test(err),
+    "0.7.3: HMP1 sem candidato é rejeitado com o motivo");
+
+  class BarePC {
+    constructor() {
+      this.iceGatheringState = "new"; this.listeners = {};
+      this.localDescription = null; this.remoteDescription = null;
+      this.closed = false;
+    }
+    addEventListener(t, fn) { (this.listeners[t] ||= []).push(fn); }
+    emit(t) { (this.listeners[t] || []).forEach(fn => fn()); }
+    createDataChannel() { return { readyState: "connecting", send() {}, close() {} }; }
+    async createOffer() { return { type: "offer", sdp: bareSdp }; }
+    async createAnswer() { return { type: "answer", sdp: bareSdp }; }
+    async setLocalDescription(d) {
+      this.localDescription = d; this.iceGatheringState = "gathering";
+      if (BarePC.emitCand) this.onicecandidate && this.onicecandidate({
+        candidate: { candidate: "candidate:1 1 udp 2122260223 192.168.0.10 5000 typ host generation 0",
+          sdpMid: "0", sdpMLineIndex: 0 } });
+      setTimeout(() => {
+        this.iceGatheringState = "complete";
+        this.emit("icegatheringstatechange");
+      }, 5);
+    }
+    async setRemoteDescription(d) { this.remoteDescription = d; }
+    close() { this.closed = true; }
+  }
+  // gathering completa com zero candidatos: erro, sem código
+  BarePC.emitCand = false;
+  err = "";
+  try { await NET.createHostPeer({ mode: "lan", RTCPeerConnection: BarePC }); }
+  catch (e) { err = e.message; }
+  ok(/nenhum candidato/.test(err),
+    "0.7.3: convite manual com gathering vazio não gera código");
+  // candidato só via onicecandidate (localDescription sem ele): mescla
+  BarePC.emitCand = true;
+  const merged = await NET.createHostPeer({ mode: "lan", RTCPeerConnection: BarePC });
+  const mergedDec = await NET.decodeSignal(merged.offerCode, "offer");
+  ok(mergedDec.candidateTypes.includes("host") &&
+     mergedDec.sdp.includes("192.168.0.10 5000 typ host"),
+    "0.7.3: candidato colhido por evento entra no convite manual");
+  // resposta do convidado idem: gathering vazio não gera código
+  BarePC.emitCand = false;
+  err = "";
+  try {
+    await NET.createClientPeer(merged.offerCode,
+      { mode: "lan", RTCPeerConnection: BarePC });
+  } catch (e) { err = e.message; }
+  ok(/nenhum candidato/.test(err),
+    "0.7.3: resposta manual com gathering vazio não gera código");
+}
+
+/* ---------- 0.7.3: brokers 443 + erro só se todos falharem ---------- */
+{
+  ok(NET.MQTT_BROKERS[0] === "wss://mqtt.eclipseprojects.io:443/mqtt" &&
+     NET.MQTT_BROKERS.every(u => u.startsWith("wss://")),
+    "0.7.3: broker wss na porta 443 primeiro na lista");
+  class FlakyWS {
+    constructor(url) {
+      this.url = url; FlakyWS.sockets.push(this);
+      queueMicrotask(() => this.onopen && this.onopen());
+    }
+    send(bytes) {
+      const { packets } = NET.mqttDecode(new Uint8Array(bytes));
+      for (const pkt of packets) {
+        if (pkt.type !== 1) continue;
+        if (this.url.includes("good") || FlakyWS.heal)
+          queueMicrotask(() => this.onmessage &&
+            this.onmessage({ data: new Uint8Array([0x20, 2, 0, 0]).buffer }));
+        else queueMicrotask(() => this.onerror && this.onerror(new Error("blocked")));
+      }
+    }
+    close() { if (this.onclose) this.onclose(); }
+  }
+  FlakyWS.sockets = []; FlakyWS.heal = false;
+  const statuses = [];
+  const multiOk = new NET.MultiBrokerSignaling({
+    brokers: ["wss://bad.invalid/mqtt", "wss://good.invalid/mqtt"],
+    WebSocket: FlakyWS, brokerRetryMs: 60000,
+    onStatus: st => statuses.push(st) });
+  const winner = await multiOk.connect();
+  ok(winner === "wss://good.invalid/mqtt" && multiOk.connected &&
+     !statuses.includes("reconnecting"),
+    "0.7.3: um broker falhando não vira erro se outro conectou");
+  multiOk.close();
+
+  FlakyWS.sockets = []; FlakyWS.heal = false;
+  const multiBad = new NET.MultiBrokerSignaling({
+    brokers: ["wss://bad1.invalid/mqtt", "wss://bad2.invalid/mqtt"],
+    WebSocket: FlakyWS, brokerRetryMs: 60000 });
+  let err = "";
+  try { await multiBad.connect(); } catch (e) { err = e.message; }
+  ok(/nenhum dos 2 brokers/.test(err) && /tentei todos/.test(err),
+    "0.7.3: erro só quando todos os brokers falham, dizendo que tentou todos");
+  multiBad.close();
+
+  // lista de salas: todos fora no início -> avisa e segue tentando;
+  // broker que volta acende a lista sem reabrir a tela
+  FlakyWS.sockets = []; FlakyWS.heal = false;
+  const browserStatuses = [];
+  const browser = new NET.RoomBrowser({
+    brokers: ["wss://bad.invalid/mqtt"], WebSocket: FlakyWS,
+    brokerRetryMs: 30,
+    onRooms: () => {},
+    onStatus: (st, info) => browserStatuses.push([st, info]) });
+  await browser.start();
+  await new Promise(r => setTimeout(r, 60));
+  ok(browserStatuses.some(([st, info]) => st === "error" &&
+       /tentei todos/.test(info)),
+    "0.7.3: lista avisa quando todos os brokers falham");
+  FlakyWS.heal = true;
+  await new Promise(r => setTimeout(r, 120));
+  ok(browserStatuses.some(([st]) => st === "listening"),
+    "0.7.3: broker que volta em background acende a lista (sem erro persistente)");
+  browser.close();
+}
+
 /* ---------- sessão host/cliente com canais mock ---------- */
 function mockPair() {
   // dois extremos como um DataChannel: strings, entrega assíncrona ordenada

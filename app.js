@@ -1120,13 +1120,21 @@ function startRoomBrowser() {
   if (roomBrowser || !HAS_DATA) return;
   const st = $("roomListStatus");
   if (st) st.textContent = "Procurando salas abertas…";
-  roomBrowser = new NET.RoomBrowser({ onRooms: renderRoomList });
-  roomBrowser.start().catch(e => {
-    if (st) st.textContent = "Não consegui listar as salas (" + e.message +
-      "). Confira a internet e tente de novo, ou use o convite manual.";
-    if (roomBrowser) roomBrowser.close();
-    roomBrowser = null;
+  roomBrowser = new NET.RoomBrowser({
+    onRooms: renderRoomList,
+    onStatus: (status, info) => {
+      if (!st) return;
+      if (status === "error")
+        st.textContent = "Não consegui listar as salas (" + info +
+          "). Continuo tentando em segundo plano; confira a " +
+          "internet ou use o convite manual.";
+      else if (status === "listening" && !lastRooms.length)
+        st.textContent = "Nenhuma sala aberta agora. Peça ao " +
+          "anfitrião para clicar em Criar partida — a sala " +
+          "aparece aqui sozinha.";
+    },
   });
+  roomBrowser.start();
 }
 function stopRoomBrowser() {
   if (roomBrowser) { roomBrowser.close(); roomBrowser = null; }
@@ -1252,6 +1260,7 @@ async function generateInvite() {
     scrollToEl($("inviteBox"));
     $("btnCopyOffer").focus && $("btnCopyOffer").focus();
   } catch (e) {
+    $("offerCode").value = ""; // código velho/inútil não fica na tela
     const msg = "Não consegui gerar o convite: " + e.message +
       " Tente de novo; se continuar, abra o jogo pelo arquivo local, " +
       "http://localhost ou https, ou jogue sozinho contra a CPU.";
@@ -1551,6 +1560,7 @@ $("btnJoin").onclick = async () => {
     flowMsg($("joinStatus").textContent, !!clientPeer.warning);
     scrollToEl($("clientPanel"));
   } catch (e) {
+    $("joinAnswer").value = ""; // resposta velha/inútil não fica na tela
     const msg = "Não consegui gerar a resposta: " + e.message +
       " Confira se colou o convite inteiro e se os dois estão no mesmo " +
       "modo de rede (LAN ou Web).";

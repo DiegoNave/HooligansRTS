@@ -179,8 +179,18 @@
     return Uint8Array.from(atob(s), c => c.charCodeAt(0));
   };
   async function encodeSignal(kind, description, mode, opts) {
-    const compact = compactSdp(kind, description, mode,
-      !!(opts && opts.trickle));
+    const trickle = !!(opts && opts.trickle);
+    /* 0.7.3 (teste real no site 0.7.2): convite manual saiu como
+       HMP1 sem NENHUM a=candidate — compactSdp devolvia null por
+       falta de candidatos e o fallback HMP1 empacotava o SDP vazio
+       do mesmo jeito: código inútil com cara de pronto. Manual é
+       SDP fechado: sem candidato, erro claro em vez de código. */
+    if (!trickle && !candidateTypes(description && description.sdp).length)
+      throw new Error("nenhum candidato de rede (host/srflx/relay) foi " +
+        "descoberto neste aparelho — o código sairia sem endereço " +
+        "nenhum e nunca conectaria. Confira a rede/Wi-Fi e tente " +
+        "gerar de novo, ou entre pela lista de salas.");
+    const compact = compactSdp(kind, description, mode, trickle);
     if (!compact) // SDP sem campos essenciais: formato antigo inteiro
       return "HMP1." + b64urlEncode(JSON.stringify({
         v: 1, kind, net: normalizeNetMode(mode),
@@ -206,6 +216,11 @@
             o.sdp.length > 65536 || !o.sdp.includes("m=application") ||
             !["offer", "answer"].includes(o.type))
           throw new Error("bad");
+        /* HMP1 é sempre manual (trickle só existe no HMP2): sem
+           candidato é o código inútil da 0.7.2 — rejeita com o
+           motivo em vez de tentar conectar no vazio. */
+        if (!candidateTypes(o.sdp).length)
+          throw new Error("nocand");
         obj = { type: o.type, kind: o.kind, sdp: o.sdp,
           net: normalizeNetMode(o.net),
           candidateTypes: candidateTypes(o.sdp) };
@@ -213,6 +228,10 @@
     } catch (e) {
       if (e && e.message === "prefix")
         throw new Error("código não reconhecido (deve começar por HMP2. ou HMP1.)");
+      if (e && e.message === "nocand")
+        throw new Error("esse código não tem nenhum candidato de rede " +
+          "(saiu sem endereço de ligação) — peça ao outro jogador " +
+          "para gerar um código novo na versão atual.");
       throw new Error("código corrompido ou incompleto");
     }
     if (expectKind && obj.kind !== expectKind)
@@ -629,9 +648,9 @@
         const sdp = pc.localDescription && pc.localDescription.sdp;
         const types = candidateTypes(sdp);
         const elapsed = Date.now() - started;
-        if (types.includes("host") && types.includes("relay") && elapsed >= 1200)
+        if (types.includes("relay") && elapsed >= 1200)
           finish(false);
-        else if (types.includes("host") && types.includes("srflx") && elapsed >= 5000)
+        else if (types.includes("srflx") && elapsed >= 5000)
           finish(false);
       }, 150);
       if (poll.unref) poll.unref();
@@ -766,6 +785,19 @@
     };
     return peer;
   }
+  /* SDP manual com TODOS os candidatos colhidos: o localDescription
+     nem sempre já traz os candidatos que chegaram por onicecandidate
+     (0.7.3: convite saiu sem nenhum). Mescla os que faltam. */
+  function sdpWithLocalCandidates(peer) {
+    const desc = peer.pc.localDescription || {};
+    let sdp = String(desc.sdp || "");
+    for (const c of peer.localCandidates || []) {
+      const line = "a=" + c.candidate;
+      if (!sdp.includes(line))
+        sdp = sdp.replace(/a=ice-ufrag:/, line + "\r\na=ice-ufrag:");
+    }
+    return { type: desc.type, sdp };
+  }
   async function finishIce(peer, opts) {
     const mode = peer.netMode;
     if (opts && opts.onIceState)
@@ -773,12 +805,22 @@
     const timeout = opts && opts.iceTimeoutMs !== undefined
       ? opts.iceTimeoutMs : 8000;
     const result = await waitIce(peer.pc, timeout);
-    const sdp = peer.pc.localDescription && peer.pc.localDescription.sdp;
+    const sdp = sdpWithLocalCandidates(peer).sdp;
     peer.ice = {
       mode, complete: result.complete, timedOut: result.timedOut,
       candidateTypes: candidateTypes(sdp), hasSrflx: hasSrflx(sdp),
       hasRelay: candidateTypes(sdp).includes("relay"),
     };
+    if (!peer.ice.candidateTypes.length) {
+      /* Gathering acabou (ou estourou o tempo) sem candidato
+         nenhum: nem host. Código manual assim nunca conecta —
+         falha clara em vez de código inútil (0.7.3). */
+      peer.close();
+      throw new Error("nenhum candidato de rede (host/srflx/relay) foi " +
+        "descoberto neste aparelho — o código sairia sem endereço " +
+        "nenhum e nunca conectaria. Confira a rede/Wi-Fi e tente " +
+        "gerar de novo, ou entre pela lista de salas.");
+    }
     if (!peer.ice.hasSrflx && !peer.ice.hasRelay) {
       peer.warning = "Só endereço local (STUN/TURN não responderam; " +
         "pode bloquear fora do mesmo Wi-Fi). Código gerado para tentar.";
@@ -808,7 +850,8 @@
     if (!opts.trickle) await finishIce(peer, opts);
     else peer.ice = { mode: peer.netMode, trickle: true,
       candidateTypes: peer.diag.localTypes };
-    peer.offerCode = await encodeSignal("offer", peer.pc.localDescription,
+    peer.offerCode = await encodeSignal("offer",
+      opts.trickle ? peer.pc.localDescription : sdpWithLocalCandidates(peer),
       peer.netMode, { trickle: !!opts.trickle });
     peer.acceptAnswer = async code => {
       const signal = await decodeSignal(code, "answer");
@@ -834,7 +877,8 @@
     if (!opts.trickle) await finishIce(peer, opts);
     else peer.ice = { mode: peer.netMode, trickle: true,
       candidateTypes: peer.diag.localTypes };
-    peer.answerCode = await encodeSignal("answer", peer.pc.localDescription,
+    peer.answerCode = await encodeSignal("answer",
+      opts.trickle ? peer.pc.localDescription : sdpWithLocalCandidates(peer),
       peer.netMode, { trickle: !!opts.trickle });
     return peer;
   }
@@ -844,8 +888,16 @@
      (EMQX/Mosquitto/HiveMQ, anônimo) só carrega a sinalização
      WebRTC num tópico por sala (chave interna, nunca mostrada).
      O jogo (comandos/snapshots) vai direto P2P. */
+  /* 0.7.3: porta 443 primeiro (Eclipse Projects, wss 443/mqtt) —
+     8081/8084/8884 são bloqueadas por muito firewall/operadora e a
+     lista de salas nunca carregava nesses ambientes. EMQX (global
+     e CN) é o que responde daqui; Mosquitto/HiveMQ ficam de reserva.
+     Todos são tentados em paralelo e vale o primeiro que conectar;
+     erro só aparece se todos falharem. */
   const MQTT_BROKERS = [
+    "wss://mqtt.eclipseprojects.io:443/mqtt",
     "wss://broker.emqx.io:8084/mqtt",
+    "wss://broker-cn.emqx.io:8084/mqtt",
     "wss://test.mosquitto.org:8081/mqtt",
     "wss://broker.hivemq.com:8884/mqtt",
   ];
@@ -1112,6 +1164,8 @@
       this._seen = new Map();
       this._retained = new Map(); // tópico -> payload (presença da sala)
       this._connecting = null; this._closed = false; this._retryTimers = [];
+      this.retryMs = opts.brokerRetryMs === undefined ? 20000
+        : opts.brokerRetryMs;
       this.children = this.brokers.map(url => new MqttSignaling({
         brokers: [url], WebSocket: opts.WebSocket,
         onMessage: (topic, payload, retain) => this._deliver(topic, payload, retain),
@@ -1120,6 +1174,10 @@
             this._onChildConnected(url);
             if (this._onFirstConnected) this._onFirstConnected(url);
           }
+          /* 0.7.3: um broker caindo/reconectando NÃO é erro para a
+             tela se outro continua conectado — sala anunciada em
+             pelo menos um broker é sala anunciada, sem aviso. */
+          if (st === "reconnecting" && this.connected) return;
           this.onStatus(st, info);
         },
         onReconnect: () => this.onReconnect(),
@@ -1157,7 +1215,7 @@
         // quem já conectou em outro
         const timer = setTimeout(() => {
           if (!this._closed && !child.connected) this._connectChild(child);
-        }, 20000);
+        }, this.retryMs);
         if (timer.unref) timer.unref();
         this._retryTimers.push(timer);
       });
@@ -1176,12 +1234,19 @@
             lastErr = e; failures++;
             if (!settled && failures >= this.children.length) {
               settled = true;
-              reject(lastErr || new Error("nenhum broker MQTT respondeu"));
+              /* Erro só quando TODOS falham, dizendo que tentou
+                 todos (antes ia o erro de um broker só, como se
+                 fosse o fim — 0.7.3). Os filhos seguem tentando
+                 em background; quem chama pode manter a assinatura
+                 viva e a lista acende quando um responder. */
+              reject(new Error("nenhum dos " + this.children.length +
+                " brokers de sinalização respondeu (tentei todos" +
+                (lastErr ? "; último erro: " + lastErr.message : "") + ")"));
             }
           });
         }
         if (!this.children.length)
-          reject(new Error("nenhum broker MQTT respondeu"));
+          reject(new Error("nenhum broker de sinalização configurado"));
       });
       const clear = () => { this._connecting = null; };
       this._connecting.then(clear, clear);
@@ -1559,6 +1624,14 @@
       this.rooms = new Map(); // código -> presença saneada
       this._prune = null; this.started = false; this._lastSig = "";
       this.signaling.onMessage = (topic, payload) => this._onMessage(topic, payload);
+      const prevBroker = this.signaling.onBrokerConnected;
+      this.signaling.onBrokerConnected = url => {
+        if (this.started) {
+          this.signaling.subscribe(ROOM_PRESENCE_WILDCARD);
+          this.onStatus("listening", url);
+        }
+        if (prevBroker) prevBroker(url);
+      };
     }
     list() {
       return [...this.rooms.values()].sort((a, b) =>
@@ -1599,9 +1672,16 @@
     async start() {
       if (this.started) return this.list();
       this.started = true;
-      await this.signaling.connect();
       this.signaling.subscribe(ROOM_PRESENCE_WILDCARD);
-      this.onStatus("listening");
+      /* 0.7.3: todos os brokers fora no primeiro instante não mata
+         a lista — avisa (onStatus "error", já dizendo que tentou
+         todos) e os filhos seguem retentando em background; quando
+         um conectar, "listening" limpa o erro e as salas chegam.
+         Antes o start() lançava, a UI fechava a sinalização e o
+         erro ficava persistente mesmo com a sala aberta. */
+      this.signaling.connect()
+        .then(url => { if (this.started) this.onStatus("listening", url); })
+        .catch(e => { if (this.started) this.onStatus("error", e.message); });
       if (typeof setInterval !== "undefined") {
         this._prune = setInterval(() => {
           const now = Date.now();
