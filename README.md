@@ -1,6 +1,10 @@
 # Hooligans — variante multiplayer P2P LAN/Internet (engine_mp)
 
-**Versão 1.0.8** — prints de Diego no celular (20 dez 2026): "vejo a
+**Versão 0.7** — renumeração decidida por Diego (20 dez 2026): o jogo
+ainda não tem cara de 1.0, então a antiga 1.0.8 passa a ser a **0.7**.
+Rumo: **0.7** estágio de polimento do multiplayer · **0.8**
+aprimoramentos de mecânica · **0.9** a definir depois. Conteúdo desta
+versão (antes 1.0.8): prints de Diego no celular (20 dez 2026): "vejo a
 sala através de LAN, mas ao clicar em entrar nada acontece" +
 sobreposição no Briga MP vertical + botões touch enormes. Causas
 provadas no código: (1) a lista **Salas abertas** era recriada a
