@@ -3018,5 +3018,49 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   browser.close();
 }
 
+
+/* ---------- 0.7.4: polícia €800, inocente fora, saque de pub ---------- */
+{
+  const g = SIM.createGame(map, { leaders: 1, cash: 2000, police: false }, [
+    { id: "p1", name: "A", team: "A", shirt: 0 },
+    { id: "p2", name: "B", team: "B", shirt: 8 } ]);
+  const pub = g.pubs.find(p => p.access);
+  pub.owner = "p1";
+  ok(SIM.TYPES.police.price === 800, "0.7.4: unidade da polícia custa €800 (regra de Diego)");
+  const cashB = g.players[0].cash;
+  let rr = SIM.applyCommand(g, "p1", { t: "recruit", pub: pub.idx, kind: "police" });
+  ok(rr.ok && g.players[0].cash === cashB - 800 &&
+     g.units.some(u => u.owner === "p1" && u.kind === "police"),
+     "0.7.4: recrutar polícia debita €800 e cria a unidade");
+  pub.recruitAt = 0;
+  rr = SIM.applyCommand(g, "p1", { t: "recruit", pub: pub.idx, kind: "innocent" });
+  ok(!rr.ok, "0.7.4: inocente não é recrutável");
+  // saque de pub pelo menu ao segurar: quebra, entra, caixa inteiro
+  const pub2 = g.pubs.find(p => p.access && p.idx !== pub.idx) || pub;
+  pub2.owner = "p2"; pub2.money = 400; pub2.loot = 400;
+  const looters = g.units.filter(u => u.owner === "p1" && !u.dead).slice(0, 3);
+  looters.forEach((u, i) => { u.x = pub2.x + i * 12 - 12; u.y = pub2.y + 4;
+    u.path = []; u.order = null; u.insidePub = null; });
+  const cashL = g.players[0].cash;
+  rr = SIM.applyCommand(g, "p1", { t: "loot", units: looters.map(u => u.id), pub: pub2.idx });
+  ok(rr.ok && looters.every(u => u.order && u.order.t === "loot" && u.order.pub),
+     "0.7.4: comando de saque de pub aceito pelo anfitrião");
+  for (let i = 0; i < 600 && pub2.money > 0; i++) SIM.step(g, 0.1);
+  ok(pub2.broken && pub2.money === 0 && g.players[0].cash >= cashL + 400 &&
+     pub2.owner === null,
+     "0.7.4: pub quebrado e saqueado, caixa inteiro e dono removido");
+  // quebrar sem saquear
+  const pub3 = g.pubs.find(p => p.access && p.idx !== pub.idx && p.idx !== pub2.idx);
+  if (pub3) {
+    pub3.money = 250; pub3.loot = 250;
+    looters.forEach((u, i) => { u.x = pub3.x + i * 12 - 12; u.y = pub3.y + 4;
+      u.path = []; u.order = null; u.insidePub = null; u.lootingPub = false; });
+    rr = SIM.applyCommand(g, "p1", { t: "thrashShop", units: looters.map(u => u.id), pub: pub3.idx });
+    for (let i = 0; i < 600 && !pub3.broken; i++) SIM.step(g, 0.1);
+    ok(rr.ok && pub3.broken && pub3.money === 250,
+       "0.7.4: quebrar pub sem saquear mantém o caixa");
+  }
+}
+
 console.log("\n" + pass + " passaram, " + fail + " falharam");
 process.exit(fail ? 1 : 0);

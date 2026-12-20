@@ -195,6 +195,7 @@ const code = ["data/maps.js", "data/story.js", "data/sprites.js", "data/shirts.j
   " updateHud, toggleHud, openPubPopup, closePubPopup, openWeaponPopup, closeWeaponPopup," +
   " renderRecruit, openShopRadial, openBrickRadial, openChantRadial, closeShopRadial," +
   " chooseRadial, brickRadialState, renderNetMode, setNetMode, resizeCanvas, canvasPos, applyLayout," +
+  " openPubRadial, isSelectableUnit, HOLD_MS," +
   " get view() { return { W, H, viewDpr }; } };";
 eval(code);
 const app = globalThis.__app;
@@ -661,6 +662,64 @@ ok(app.viewUnits().every(u => u.insideShop === null || Number.isInteger(u.inside
     "1.0.8 fechou o popup: touch volta");
   app.applyLayout(1280, 720);
   app.setTouchRun(false);
+}
+
+/* ---------- 0.7.4: clique/toque curto vs segurar, inocente, prints ---------- */
+{
+  const appSrc = read("app.js"), cssSrc = read("style.css");
+  ok(!appSrc.includes("caixa suspensa") &&
+     appSrc.includes("setas anterior/seguinte"),
+     "0.7.4 solo: texto sem caixa suspensa, seletor anterior/seguinte");
+  ok(cssSrc.includes('body[data-layout="vertical"] #pubPopupBody .recruitGrid') &&
+     cssSrc.includes("overflow-x:hidden") &&
+     cssSrc.includes('body[data-layout="vertical"] .aboutBox{overflow:visible}'),
+     "0.7.4 prints: popup do pub sem corte lateral e Sobre visível no vertical");
+  ok(app.HOLD_MS === 400, "0.7.4: limiar único curto/segurar de 400 ms");
+  const mineIds = app.viewUnits().filter(u => u.owner === "p1" && !u.dead)
+    .map(u => u.id);
+  const shopProp = app.game.map.props.find(p => p.t === "shop" && p.access);
+  const pubProp = app.game.map.props.find(p => p.t === "pub" && p.access);
+  const center = p => ({ x: (p.base[0] + p.base[2]) / 2 - app.game.cam.x,
+                         y: (p.base[1] + p.base[3]) / 2 - app.game.cam.y });
+  const hostUnits = () => app.host.game.units.filter(u => mineIds.includes(u.id));
+  // toque/clique curto em loja comum: quebra e invade direto
+  app.game.sel = new Set(mineIds); app.game.radial = null;
+  app.orderAt(center(shopProp), false, true);
+  ok(hostUnits().some(u => u.order && u.order.t === "loot") && !app.game.radial,
+     "0.7.4 loja comum: toque curto quebra e invade direto, sem menu");
+  // clique direito simples em loja comum: pendente; segurar abre menu
+  hostUnits().forEach(u => { u.order = null; });
+  app.game.sel = new Set(mineIds);
+  app.orderAt(center(shopProp), false, false);
+  ok(!!app.game.pendingRight && app.game.pendingRight.shop !== undefined &&
+     !app.game.radial,
+     "0.7.4 loja comum: clique simples aguarda soltar (segurar abre menu)");
+  clearTimeout(app.game.pendingRight.timer); app.game.pendingRight = null;
+  // pub: toque curto entra/domina; segurar abre radial de saque
+  hostUnits().forEach(u => { u.order = null; });
+  app.game.sel = new Set(mineIds);
+  app.orderAt(center(pubProp), false, true);
+  ok(hostUnits().some(u => u.order && (u.order.t === "pub" || u.order.t === "move")) &&
+     !app.game.radial,
+     "0.7.4 pub: toque curto entra/domina direto, sem menu");
+  const pubHit = app.pubShopAt((pubProp.base[0] + pubProp.base[2]) / 2,
+    (pubProp.base[1] + pubProp.base[3]) / 2);
+  app.openPubRadial(pubHit.pub, mineIds, false, 200, 200);
+  ok(app.game.radial && app.game.radial.kind === "pub",
+     "0.7.4 pub: segurar abre menu de saque/quebrar");
+  app.chooseRadial("loot");
+  ok(hostUnits().some(u => u.order && u.order.t === "loot" && u.order.pub),
+     "0.7.4 pub: menu saqueia o pub");
+  // inocente nunca selecionável
+  const innocent = app.viewUnits().find(u => u.owner === "innocent");
+  ok(!!innocent && app.isSelectableUnit(innocent) === false,
+     "0.7.4: inocente não é selecionável");
+  const fakeInnocent = { id: 999999, owner: "p1", kind: "innocent", dead: false };
+  ok(app.isSelectableUnit(fakeInnocent) === false,
+     "0.7.4: nem inocente do próprio time entra na seleção");
+  app.selectAllUnits();
+  ok(![...app.game.sel].includes(innocent.id),
+     "0.7.4: selecionar todas não inclui inocentes");
 }
 
 // loja de armas na interface: direito entra, painel compra, botão sai
@@ -1652,6 +1711,7 @@ ok(read("style.css").includes('body[data-layout="vertical"][data-mp-mode="host"]
   app.setJoinWatchdogMsForTest(45000);
   app.renderRoomList([]);
 }
+
 
 console.log("\n" + pass + " passaram, " + fail + " falharam");
 process.exit(fail ? 1 : 0);

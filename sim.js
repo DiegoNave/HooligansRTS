@@ -19,7 +19,7 @@
     bulch:     { name: "Bulch",     atk: 10,  def: 25, spd: 2.0, hardcore: true,  price: 500, cons: 30, stam: 0.5 },
     supporter: { name: "Supporter", atk: 3,   def: 0,  spd: 2.6, hardcore: false, price: 100, cons: 1, stam: 1.0 },
     chick:     { name: "Chick",     atk: 2,   def: 0,  spd: 2.8, hardcore: false, price: 500, cons: 1, stam: 1.0 }, // U011; preço/dano decifrados, spd/stam palpite
-    police:    { name: "Polícia",   atk: 5,   def: 30, spd: 2.6, hardcore: false, price: 0, cons: 30, stam: 1.0 },
+    police:    { name: "Polícia",   atk: 5,   def: 30, spd: 2.6, hardcore: false, price: 800, cons: 30, stam: 1.0 }, // preço €800: regra de Diego (20 dez 2026), não dado decifrado do original
     // riot squad: atk/def/cons decifrados (5/35%/33); spd/stam palpite
     riot:      { name: "Riot Squad", atk: 5,  def: 35, spd: 2.8, hardcore: false, price: 0, cons: 33, stam: 1.0 },
     // dono da loja de armas (manual: Gunsalesman, defesa Shotgun).
@@ -531,6 +531,11 @@
         access: p.access !== false,
         owner: null, capBy: null, cap: 0, recruitAt: 0,
         money: 1, supporterBeer: 0, beerAmount: BEER_DEFAULT, state: "intact",
+        // saque/quebra do pub (menu ao segurar, Diego 20 dez 2026):
+        // hp/armor como loja comercial (palpite), caixa = money
+        kind: "pub", label: "Pub", hp: SHOP_HP, maxHp: SHOP_HP,
+        armor: SHOP_ARMOR, broken: false, loot: 1, totalLoot: 1,
+        occupant: null, repairT: 0,
       })),
       // lojas comerciais + prédios genéricos (casa/prédio/dope/
       // bordel/hotel/delegacia): todos saqueáveis do mesmo jeito,
@@ -686,7 +691,9 @@
     st.units.filter(u => !u.dead && u.insidePub === pubIdx);
   const insideServiceUnits = (st, shopIdx) =>
     st.units.filter(u => !u.dead && u.insideService === shopIdx);
-  const shopOf = (st, cmd) => cmd && cmd.weapon
+  const shopOf = (st, cmd) => cmd && cmd.pub !== undefined && cmd.pub !== null
+    ? st.pubs[cmd.pub]
+    : cmd && cmd.weapon
     ? st.weaponShops[cmd.shop] : st.shops[cmd && cmd.shop];
   /* Arma à distância pronta para usar (líder pistola / hooligan
      explosivos, com nível e munição); null = corpo a corpo. */
@@ -921,7 +928,7 @@
     const pub = st.pubs[u.insidePub];
     const slot = slotHint !== undefined ? slotHint
       : (u.order && u.order.slot !== undefined ? u.order.slot : 0);
-    u.insidePub = null;
+    u.insidePub = null; u.lootingPub = false; u.lootT = 0;
     if (pub) {
       const c = st.nav.snap(pub.x + ((slot % 4) - 1.5) * 14,
         pub.y + 4 + Math.floor(slot / 4) * 10);
@@ -1111,7 +1118,7 @@
     if (cmd.t === "recruit") {
       const pub = st.pubs[cmd.pub];
       const kind = cmd.kind;
-      if (!pub || !TYPES[kind] || kind === "police") return { ok: false, error: "recrutamento inválido" };
+      if (!pub || !TYPES[kind] || kind === "innocent" || kind === "owner") return { ok: false, error: "recrutamento inválido" };
       if (!pub.access) return { ok: false, error: "pub sem acesso (fachada sobreposta) — não dá para dominar nem recrutar" };
       if (pub.owner !== playerId) return { ok: false, error: "o pub não é seu" };
       if (st.time < pub.recruitAt) return { ok: false, error: "o pub ainda está a juntar gente (aguarde uns segundos)" };
@@ -1534,8 +1541,10 @@
       // assaltar (punho) e jogar tijolo (só perto de pilha)
       const shop = shopOf(st, cmd);
       if (!shop) return { ok: false, error: "prédio inválido" };
+      const isPub = cmd.pub !== undefined && cmd.pub !== null;
+      if (isPub) shop.loot = Math.floor(shop.money || 0);
       const shopLabel = cmd.weapon ? "loja de armas"
-        : (shop.label || "loja").toLowerCase();
+        : isPub ? "pub" : (shop.label || "loja").toLowerCase();
       if (!shop.access)
         return { ok: false, error: shopLabel + " sem acesso (fachada sobreposta, sem piso plano à frente) — não dá para saquear" };
       if (shop.loot <= 0) return { ok: false, error: shopLabel + " esgotado(a)" };
@@ -1550,7 +1559,7 @@
         for (const { u, slot } of planned.plan) {
           u.turret = null;
           u.order = { t: "brickShop", shop: shop.idx, weapon: !!cmd.weapon,
-                      x: slot[0], y: slot[1], run: !!cmd.run };
+                      pub: isPub, x: slot[0], y: slot[1], run: !!cmd.run };
           u.path = []; u.repath = 0;
         }
         return { ok: true };
@@ -1559,7 +1568,7 @@
         return { ok: false, error: shopLabel + " já quebrado(a) — assalte (€) para pegar o dinheiro" };
       exitsForOrder();
       const orderT = cmd.t === "loot" ? "loot" : "thrash";
-      units.forEach((u, k) => { u.turret = null; u.order = { t: orderT, shop: shop.idx, weapon: !!cmd.weapon, slot: k, run: !!cmd.run }; u.path = []; u.repath = 0; });
+      units.forEach((u, k) => { u.turret = null; u.order = { t: orderT, shop: shop.idx, weapon: !!cmd.weapon, pub: isPub, slot: k, run: !!cmd.run }; u.path = []; u.repath = 0; });
       return { ok: true };
     }
     if (cmd.t === "enterPub") {
@@ -2150,6 +2159,34 @@
       u.path = [];
       return;
     }
+    if (u.insidePub !== null && u.lootingPub) {
+      const pub = st.pubs[u.insidePub];
+      u.state = "inside"; u.path = [];
+      if (!pub || (pub.money || 0) <= 0) {
+        if (pub) { pub.occupant = null; }
+        exitPub(st, u); u.order = null; u.state = "idle";
+        return;
+      }
+      u.lootT += dt;
+      if (u.lootT >= (u.lootNeed || 3)) {
+        const player = playerById(st, u.owner);
+        const take = Math.floor(pub.money || 0);
+        pub.money = 0; pub.loot = 0; pub.state = "trashed";
+        pub.repairT = REPAIR_S; pub.owner = null; pub.cap = 0; pub.capBy = null;
+        if (player) player.cash += take;
+        st.events.push({ t: "loot", x: pub.x, y: pub.y, by: u.owner,
+          kind: u.kind, shop: pub.idx, pub: true, amount: take,
+          inside: insidePubUnits(st, pub.idx).length });
+        addScore(st, u.owner, SCORE.special);
+        st.events.push({ t: "lootDone", x: pub.x, y: pub.y, by: u.owner,
+          shop: pub.idx, pub: true });
+        pub.occupant = null;
+        insidePubUnits(st, pub.idx).forEach((w, i) => {
+          exitPub(st, w, i); w.order = null; w.state = "idle";
+        });
+      }
+      return;
+    }
     if (u.insidePub !== null) {
       u.state = "inside";
       u.path = [];
@@ -2362,7 +2399,9 @@
       }
       engage(target, o.run);
     } else if (o.t === "brickShop") {
-      const shop = o.weapon ? st.weaponShops[o.shop] : st.shops[o.shop];
+      const shop = o.pub ? st.pubs[o.shop]
+        : o.weapon ? st.weaponShops[o.shop] : st.shops[o.shop];
+      if (o.pub && shop) shop.loot = Math.floor(shop.money || 0);
       if (!shop || !shop.access || shop.broken || shop.loot <= 0 ||
           (u.bricks || 0) <= 0) {
         u.order = null; u.state = "idle"; return; // sem pedra na mão: para
@@ -2382,7 +2421,7 @@
         st.projectiles.push({
           id: st.nextProjectileId++, type: "brick", owner: u.owner,
           kind: u.kind, from: u.id, target: null, targetShop: shop.idx,
-          targetWeapon: !!o.weapon,
+          targetWeapon: !!o.weapon, targetPub: !!o.pub,
           sx: u.x, sy: u.y - 34, x: u.x, y: u.y - 34, h: 0,
           tx: shop.x, ty: shop.y - 26, t: 0, dur: TURRET_FLIGHT,
           dmg: BRICK_SHOP_DMG, radius: 0,
@@ -2410,7 +2449,9 @@
       st.events.push({ t: "flirt", x: target.x, y: target.y, by: u.owner, kind: "chick", unit: u.id, target: target.id, victim: target.owner, victimKind: target.kind });
       u.order = null;
     } else if (o.t === "loot" || o.t === "thrash" || o.t === "breakIn") {
-      const shop = o.weapon ? st.weaponShops[o.shop] : st.shops[o.shop];
+      const shop = o.pub ? st.pubs[o.shop]
+        : o.weapon ? st.weaponShops[o.shop] : st.shops[o.shop];
+      if (o.pub && shop) shop.loot = Math.floor(shop.money || 0);
       if (!shop || !shop.access || shop.loot <= 0) { u.order = null; u.state = "idle"; return; }
       // slot à frente da porta, ajustado para célula andável (a formação
       // pode cair dentro da fachada/colisão)
@@ -2436,7 +2477,8 @@
         }
         // entra pela porta e desaparece do mapa saqueando lá dentro
         shop.occupant = u.owner;
-        if (o.weapon) u.insideLootWeapon = shop.idx;
+        if (o.pub) { u.insidePub = shop.idx; u.lootingPub = true; }
+        else if (o.weapon) u.insideLootWeapon = shop.idx;
         else u.insideShop = shop.idx;
         u.state = "inside";
         u.x = shop.x; u.y = shop.y;
@@ -2455,8 +2497,9 @@
           }
         }
         st.events.push({ t: "enterShop", x: shop.x, y: shop.y, by: u.owner,
-          kind: u.kind, shop: shop.idx, weapon: !!o.weapon, unit: u.id,
-          inside: o.weapon ? insideLootWeaponUnits(st, shop.idx).length
+          kind: u.kind, shop: shop.idx, weapon: !!o.weapon, pub: !!o.pub, unit: u.id,
+          inside: o.pub ? insidePubUnits(st, shop.idx).length
+            : o.weapon ? insideLootWeaponUnits(st, shop.idx).length
                            : insideUnits(st, shop.idx).length });
         return;
       }
@@ -2766,7 +2809,8 @@
         } else if (pr.targetShop !== undefined && pr.targetShop !== null) {
           // tijolo na loja: danifica o prédio, sem entrar nem saquear
           damageShop(st, pr.owner, pr.kind,
-            pr.targetWeapon ? st.weaponShops[pr.targetShop]
+            pr.targetPub ? st.pubs[pr.targetShop]
+            : pr.targetWeapon ? st.weaponShops[pr.targetShop]
                             : st.shops[pr.targetShop], pr.dmg);
         } else if (target && !target.dead && !isInside(target)) {
           const dmg = pr.dmg * (1 - TYPES[target.kind].def / 100);
@@ -2798,9 +2842,9 @@
       }
     }
     // reparo (0.6): trashed -> repairing -> intact (caixa volta a €1)
-    for (const shop of [...st.shops, ...st.weaponShops]) {
+    for (const shop of [...st.shops, ...st.weaponShops, ...st.pubs]) {
       if (shop.state === "trashed" || shop.state === "repairing") {
-        if (insideUnits(st, shop.idx).length || insideLootWeaponUnits(st, shop.idx).length) continue;
+        if (insideUnits(st, shop.idx).length || insideLootWeaponUnits(st, shop.idx).length || insidePubUnits(st, shop.idx).length) continue;
         shop.state = "repairing";
         shop.repairT = (shop.repairT || REPAIR_S) - dt;
         shop.hp = Math.min(shop.maxHp, shop.hp + shop.maxHp * dt / REPAIR_S);

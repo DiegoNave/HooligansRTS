@@ -1267,3 +1267,29 @@ body[data-layout="vertical"] #roomStatus{max-height:none;overflow:visible}
 body[data-layout="vertical"] #inviteBox{max-height:46dvh;overflow-y:auto}
 body[data-layout="vertical"] .joinStatus{max-height:none;overflow:visible}
 .manualInvite{position:relative;clear:both}
+
+/* 0.7.4 prints Diego: popup do pub inteiro no vertical (sem corte
+   na direita nem rolagem lateral), Sobre com conteúdo visível e
+   feedback visual ao segurar (curto = ordem, segurar = menu) */
+#holdHint{position:absolute;width:44px;height:44px;margin:-22px 0 0 -22px;
+  border:3px solid #ffb25e;border-radius:50%;pointer-events:none;z-index:8;
+  box-shadow:0 0 0 2px rgba(0,0,0,.55);animation:holdPulse .4s linear forwards}
+@keyframes holdPulse{from{transform:scale(.45);opacity:.95}to{transform:scale(1);opacity:.35}}
+body[data-layout="vertical"] #pubPopupBody,body[data-layout="vertical"] #weaponPopupBody{
+  overflow-y:auto;overflow-x:hidden;box-sizing:border-box;max-width:100vw}
+body[data-layout="vertical"] #pubPopupBody .pubPanel,
+body[data-layout="vertical"] #pubPopupBody .pubPanel>div{min-width:0;max-width:100%}
+body[data-layout="vertical"] #pubPopupBody .pubFacts,
+body[data-layout="vertical"] #pubPopupBody .pubInside,
+body[data-layout="vertical"] #pubPopupBody .beerHint,
+body[data-layout="vertical"] #pubPopupBody .status{overflow-wrap:anywhere}
+body[data-layout="vertical"] #pubPopupBody .pubActions{display:flex;flex-wrap:wrap}
+body[data-layout="vertical"] #pubPopupBody .pubActions button{flex:1 1 140px;min-width:0}
+body[data-layout="vertical"] #pubPopupBody .beerRound label{flex:1 1 100%;min-width:0}
+body[data-layout="vertical"] #pubPopupBody .beerRound input[type="range"]{flex:1;min-width:0;width:auto}
+body[data-layout="vertical"] #pubPopupBody .recruitGrid{
+  display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+body[data-layout="vertical"] #pubPopupBody .recruitGrid button{min-width:0}
+body[data-layout="vertical"] #panel-sobre .aboutCard{overflow-y:auto}
+body[data-layout="vertical"] .aboutGrid{flex:none}
+body[data-layout="vertical"] .aboutBox{overflow:visible}

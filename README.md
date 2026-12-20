@@ -1,6 +1,21 @@
 # Hooligans — variante multiplayer P2P LAN/Internet (engine_mp)
 
-**Versão 0.7.3** — dois problemas do teste real com dois navegadores
+**Versão 0.7.4** — regras de interação de Diego (20 dez 2026):
+lojas comuns e residências quebram e invadem com clique direito/
+toque simples; clicar e segurar (limiar único de 400 ms, com anel
+visual) abre o menu radial (saquear/quebrar/tijolo). Pub, loja de
+armas, dope e prostíbulo entram com clique/toque simples; segurar
+abre o menu de saque e quebrar — pub ganhou saque/quebra de verdade
+(hp/armor como loja comercial, palpite; caixa inteiro, dono
+removido, reparo como as lojas). Unidade da polícia custa **€800**
+no recrutamento do pub — regra definida por Diego, separada do
+dado decifrado do original (preço não estava nos stats). Inocente
+não é selecionável (clique/toque, caixa, selecionar todas, grupos)
+nem recrutável. Prints do celular: popup do pub sem corte na
+direita no vertical, Sobre com O JOGO/CONTROLES visíveis, texto do
+solo sem "caixa suspensa" e Dinheiro inicial padrão €1000 forçado
+na abertura (navegador restaurava 0).
+Antes: **0.7.3** — dois problemas do teste real com dois navegadores
 no site publicado 0.7.2 (20 dez 2026). (1) **Convite manual sem
 candidato nenhum**: o código saiu como HMP1 com o SDP sem nenhuma
 linha `a=candidate` — `compactSdp` devolvia null por falta de

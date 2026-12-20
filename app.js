@@ -279,6 +279,12 @@ if (typeof document !== "undefined" && document.querySelectorAll) {
     btn.onclick = () => cycleSelect(btn.dataset.arrowFor, +btn.dataset.arrowDir || 1);
   });
 }
+/* Dinheiro inicial padrão €1000 (print Diego: navegador restaurava 0) */
+if ($("cfgCash") && $("cfgCash").options) {
+  const cashOpts = [...$("cfgCash").options];
+  const defCash = cashOpts.findIndex(o => o.value === "1000" || o.textContent === "1000");
+  if (defCash >= 0) { $("cfgCash").selectedIndex = defCash; $("cfgCash").value = "1000"; }
+}
 ARROW_SELECTS.forEach(id => {
   syncSelectLabel(id);
   const sel = $(id);
@@ -1611,8 +1617,8 @@ function setMode(m, fromClick) {
     }
   } else if (m === "solo") {
     closeRoom();
-    flowMsg("Modo solo pronto: escolha o mapa na caixa suspensa (se quiser " +
-      "trocar) e clique em Começar partida.");
+    flowMsg("Modo solo pronto: escolha o mapa com as setas anterior/seguinte " +
+      "(se quiser trocar) e clique em Começar partida.");
     scrollToEl($("startRow"));
     $("btnStart").focus && $("btnStart").focus();
   } else if (m === "client") {
@@ -2246,7 +2252,7 @@ function renderLeaderPortraits(units) {
     b.onclick = () => {
       if (leader.dead) return;
       const group = viewUnits().filter(u =>
-        u.owner === myId && !u.dead && u.group === leader.group);
+        isSelectableUnit(u) && u.group === leader.group);
       game.sel = new Set(group.map(u => u.id));
       game.selPub = game.selShop = game.selWeapon = null;
       updateSelInfo(viewUnits());
@@ -2518,7 +2524,7 @@ function renderPubPanel(box, snap, idx, visualW) {
       " também é palpite.</p>" +
       '<div class="row recruitGrid">' +
       Object.entries(SIM.TYPES)
-        .filter(([k]) => k !== "police" && k !== "owner")
+        .filter(([k]) => k !== "innocent" && k !== "owner")
         .map(([k, t]) => '<button data-recruit="' + k + '" title="' + t.name +
           " €" + t.price + '" aria-label="Recrutar ' + t.name + '"' +
           (cash < t.price ? " disabled" : "") +
@@ -2579,8 +2585,8 @@ function renderPubPanel(box, snap, idx, visualW) {
   const selectAll = box.querySelector("[data-select-all-pub]");
   if (selectAll) selectAll.onclick = () => {
     const near = box._nearMine || [];
-    const chosen = near.length ? near
-      : viewUnits().filter(u => u.owner === myId && !u.dead);
+    const chosen = (near.length ? near
+      : viewUnits()).filter(isSelectableUnit);
     game.sel = new Set(chosen.map(u => u.id));
     updateSelInfo(viewUnits());
     selectVoice(chosen);
@@ -3900,6 +3906,30 @@ function openShopRadial(shopIdx, unitIds, run, sx, sy, weapon) {
   sfx.uiClick();
   return game.radial;
 }
+/* Radial do pub (segurar): saquear €, quebrar sem saquear e
+   tijolo — mesmos botões da loja (Diego, 20 dez 2026). */
+function openPubRadial(pubIdx, unitIds, run, sx, sy) {
+  const menu = $("radialMenu");
+  const brickState = brickRadialState(pubIdx, unitIds, false);
+  game.radial = { kind: "pub", shop: pubIdx, pub: pubIdx, weapon: false,
+                  units: [...unitIds], run: !!run, x: sx, y: sy,
+                  hover: null, brickEnabled: brickState.enabled };
+  menu.classList.remove("pileOnly", "chantOnly");
+  menu.style.left = (clamp(sx, 65, W - 65) / W * 100) + "%";
+  menu.style.top = (clamp(sy, 65, H - 76) / H * 100) + "%";
+  menu.hidden = false;
+  document.querySelectorAll("[data-radial]").forEach(b => {
+    b.classList.remove("hover");
+    b.hidden = b.dataset.radial === "chant" || b.dataset.radial === "breakIn";
+    if (b.dataset.radial === "brick") {
+      b.disabled = !brickState.enabled;
+      b.title = brickState.reason;
+      b.setAttribute("aria-label", "Jogar tijolo");
+    }
+  });
+  sfx.uiClick();
+  return game.radial;
+}
 /* Pilha de tijolos: radial mínimo com apenas o botão do tijolo
    (desenho original, sem texto, mesmo tamanho do radial da loja).
    Sem seleção o botão aparece desabilitado/esmaecido. Direito no
@@ -3996,11 +4026,14 @@ function chooseRadial(action) {
     return true;
   }
   const { shop, units, run, weapon } = game.radial;
+  const isPub = game.radial.kind === "pub";
   closeShopRadial();
   const cmdT = action === "loot" ? "loot" : action === "breakIn" ? "breakIn"
     : action === "thrash" ? "thrashShop" : "brickShop";
-  sendCommand({ t: cmdT, units, shop, run, weapon: !!weapon });
-  if (weapon) { game.selWeapon = shop; game.selPub = game.selShop = null; }
+  if (isPub) sendCommand({ t: cmdT, units, pub: shop, run });
+  else sendCommand({ t: cmdT, units, shop, run, weapon: !!weapon });
+  if (isPub) { game.selPub = shop; game.selShop = game.selWeapon = null; }
+  else if (weapon) { game.selWeapon = shop; game.selPub = game.selShop = null; }
   else { game.selShop = shop; game.selPub = game.selWeapon = null; }
   if (game.snap) renderRecruit(game.snap);
   return true;
@@ -4042,6 +4075,16 @@ cv.addEventListener("mousedown", e => {
     orderAt(p, e.ctrlKey);
   }
 });
+/* Inocente não é selecionável (Diego, 20 dez 2026): clique/toque,
+   caixa de seleção, selecionar todas e grupos nunca o incluem. */
+const isSelectableUnit = u => !!u && u.owner === myId &&
+  u.kind !== "innocent" && u.owner !== "innocent" && !u.dead;
+const HOLD_MS = 400; // limiar único: curto = ordem, segurar = menu
+function showHoldHint(x, y) {
+  const el = $("holdHint"); if (!el) return;
+  el.style.left = x + "px"; el.style.top = y + "px"; el.hidden = false;
+}
+function hideHoldHint() { const el = $("holdHint"); if (el) el.hidden = true; }
 /* Ordem no ponto (botão direito do mouse e toque no chão/alvo):
    mover, atacar, dominar/entrar, radial da loja, carro, van etc.
    run = Ctrl+direito no mouse ou botão Correr ligado no toque. */
@@ -4132,53 +4175,73 @@ function orderAt(p, run, immediate) {
       ? game.snap.weaponShops[weapon] : null;
     game.selWeapon = weapon; game.selPub = game.selShop = null;
     if (run) {
-      // Ctrl+direito: assalta a loja de armas direto, sem radial
+      // Ctrl+direito/Correr: assalta a loja de armas direto
       sendCommand({ t: "loot", units: sel, shop: weapon,
                     run: true, weapon: true });
-    } else if (ws && (ws[4] === 1 || ws[10] === 1)) {
-      // quebrada/dono defendendo: radial de saque na hora
-      openShopRadial(weapon, sel, run, p.x, p.y, true);
     } else if (immediate) {
-      sendCommand({ t: "enterWeapon", units: sel, shop: weapon, run });
+      // toque curto (Diego): entra; quebrada/defendida, saqueia
+      if (ws && (ws[4] === 1 || ws[10] === 1))
+        sendCommand({ t: "loot", units: sel, shop: weapon, run: false, weapon: true });
+      else sendCommand({ t: "enterWeapon", units: sel, shop: weapon, run });
     } else {
-      // intacta: direito simples entra para comprar (nunca assalta
-      // sozinho); segurar o direito abre o radial com assaltar.
+      // direito simples entra para comprar; segurar abre o menu
+      // de saque/quebrar (Diego, 20 dez 2026)
+      showHoldHint(p.x, p.y);
       game.pendingRight = { weapon, units: sel, x: p.x, y: p.y,
         opened: false,
         timer: setTimeout(() => {
           if (!game.pendingRight) return;
-          game.pendingRight.opened = true;
+          game.pendingRight.opened = true; hideHoldHint();
           openShopRadial(weapon, sel, false, p.x, p.y, true);
-        }, 350) };
+        }, HOLD_MS) };
     }
     return;
   }
   if (pub !== null) {
     const snapPub = game.snap && game.snap.pubs ? game.snap.pubs[pub] : null;
-    if (snapPub && snapPub[0] === myId)
-      sendCommand({ t: "enterPub", units: sel, pub, run });
-    else
-      sendCommand({ t: "capture", units: sel, pub, run });
-    game.selPub = pub; game.selShop = game.selWeapon = null; return;
+    const enterOrCapture = () => {
+      if (snapPub && snapPub[0] === myId)
+        sendCommand({ t: "enterPub", units: sel, pub, run });
+      else
+        sendCommand({ t: "capture", units: sel, pub, run });
+    };
+    game.selPub = pub; game.selShop = game.selWeapon = null;
+    if (run || immediate) { enterOrCapture(); return; }
+    // clique simples entra/domina; segurar abre saque/quebrar
+    showHoldHint(p.x, p.y);
+    game.pendingRight = { pub, units: sel, x: p.x, y: p.y, opened: false,
+      timer: setTimeout(() => {
+        if (!game.pendingRight) return;
+        game.pendingRight.opened = true; hideHoldHint();
+        openPubRadial(pub, sel, false, p.x, p.y);
+      }, HOLD_MS) };
+    return;
   }
   if (shop !== null) {
     game.selShop = shop; game.selPub = game.selWeapon = null;
     const prop = propByIndex("shop", shop);
     const snapShop = game.snap && game.snap.shops ? game.snap.shops[shop] : null;
-    if (prop && (prop.kind === "dope" || prop.kind === "sex") && !run &&
-        snapShop && snapShop[1] !== 1 && snapShop[8] !== 1 && immediate) {
-      sendCommand({ t: "enterService", units: sel, shop, run: false });
-    } else if (prop && (prop.kind === "dope" || prop.kind === "sex") && !run &&
-        snapShop && snapShop[1] !== 1 && snapShop[8] !== 1) {
-      game.pendingRight = { service: shop, units: sel, x: p.x, y: p.y, opened: false,
-        timer: setTimeout(() => { if (!game.pendingRight) return;
-          game.pendingRight.opened = true; openShopRadial(shop, sel, false, p.x, p.y, false); }, 350) };
-    } else if (run) {
-      // Ctrl+direito: assaltar € automático, sem abrir o menu
+    const service = prop && (prop.kind === "dope" || prop.kind === "sex");
+    const serviceOpen = service && snapShop &&
+      snapShop[1] !== 1 && snapShop[8] !== 1;
+    if (run) {
+      // Ctrl+direito/Correr: assaltar direto, sem menu
       sendCommand({ t: "loot", units: sel, shop, run: true });
+    } else if (immediate) {
+      // toque curto (Diego): dope/prostíbulo entra; loja comum e
+      // residência quebra e invade direto
+      if (serviceOpen)
+        sendCommand({ t: "enterService", units: sel, shop, run: false });
+      else sendCommand({ t: "loot", units: sel, shop, run: false });
     } else {
-      // clique direito abre o radial na hora (sem segurar)
-      openShopRadial(shop, sel, run, p.x, p.y, false);
+      // clique simples: especial entra, comum saqueia; segurar
+      // abre o menu (saquear/quebrar/tijolo)
+      showHoldHint(p.x, p.y);
+      game.pendingRight = { shop, service: serviceOpen ? shop : undefined,
+        units: sel, x: p.x, y: p.y, opened: false,
+        timer: setTimeout(() => { if (!game.pendingRight) return;
+          game.pendingRight.opened = true; hideHoldHint();
+          openShopRadial(shop, sel, false, p.x, p.y, false); }, HOLD_MS) };
     }
     return;
   }
@@ -4191,13 +4254,14 @@ function orderAt(p, run, immediate) {
     return;
   }
   // chão/unidade: direito simples anda; segurar abre o radial de canto
+  showHoldHint(p.x, p.y);
   game.pendingRight = { ground: true, units: sel, x: wx, y: wy,
     sx: p.x, sy: p.y, opened: false,
     timer: setTimeout(() => {
       if (!game.pendingRight) return;
-      game.pendingRight.opened = true;
+      game.pendingRight.opened = true; hideHoldHint();
       openChantRadial(sel, p.x, p.y);
-    }, 350) };
+    }, HOLD_MS) };
 }
 cv.addEventListener("mouseup", e => {
   if (e.button === 2) {
@@ -4205,14 +4269,26 @@ cv.addEventListener("mouseup", e => {
     // se segurou, o radial já abriu e fica para clicar no botão
     const pending = game.pendingRight;
     game.pendingRight = null;
+    hideHoldHint();
     if (pending) {
       if (pending.timer) clearTimeout(pending.timer);
       if (!pending.opened && !game.radial) {
         if (pending.ground)
           sendCommand({ t: "move", units: pending.units,
                         x: pending.x, y: pending.y, run: false });
+        else if (pending.pub !== undefined) {
+          const snapPub = game.snap && game.snap.pubs
+            ? game.snap.pubs[pending.pub] : null;
+          if (snapPub && snapPub[0] === myId)
+            sendCommand({ t: "enterPub", units: pending.units, pub: pending.pub, run: false });
+          else
+            sendCommand({ t: "capture", units: pending.units, pub: pending.pub, run: false });
+        }
         else if (pending.service !== undefined)
           sendCommand({ t: "enterService", units: pending.units, shop: pending.service, run: false });
+        else if (pending.shop !== undefined)
+          // loja comum/residência: clique simples quebra e invade
+          sendCommand({ t: "loot", units: pending.units, shop: pending.shop, run: false });
         else
           sendCommand({ t: "enterWeapon", units: pending.units,
                         shop: pending.weapon, run: false });
@@ -4225,7 +4301,7 @@ cv.addEventListener("mouseup", e => {
   }
   if (e.button !== 0 || !game.drag) return;
   const d = game.drag; game.drag = null;
-  const allMine = viewUnits().filter(u => u.owner === myId && !u.dead);
+  const allMine = viewUnits().filter(isSelectableUnit);
   const units = allMine.filter(u => u.insideShop === null && u.insideWeapon === null && u.insidePub === null); // arrastar só pega quem está fora
   if (d.moved) {
     const x0 = Math.min(d.x0, d.x1) + game.cam.x, x1 = Math.max(d.x0, d.x1) + game.cam.x;
@@ -4289,7 +4365,7 @@ cv.addEventListener("mouseup", e => {
 });
 cv.addEventListener("dblclick", () => {
   if (game.debugOpen && game.debugDraft) { finishDebugDraft(); return; }
-  const mine = viewUnits().filter(u => u.owner === myId && !u.dead);
+  const mine = viewUnits().filter(isSelectableUnit);
   game.sel = new Set(mine.map(u => u.id)); // inclui quem está dentro da loja
   updateSelInfo(viewUnits());
   selectVoice(mine);
@@ -4303,13 +4379,20 @@ cv.addEventListener("dblclick", () => {
 function touchTapAt(p) {
   const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
   if (debugCanvasMouse(0, wx, wy)) return "debug";
-  const mine = viewUnits().filter(u => u.owner === myId && !u.dead &&
+  const mine = viewUnits().filter(u => isSelectableUnit(u) &&
     u.insideShop === null && u.insideWeapon === null && u.insidePub === null)
     .sort((a, b) => Math.hypot(a.x - wx, (a.y - wy) * 2) -
                     Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
   const { pub, shop, weapon } = pubShopAt(wx, wy);
   const onOwnUnit = mine && Math.hypot(mine.x - wx, (mine.y - wy) * 2) < 24;
-  // toque seleciona: unidade própria ou prédio (info/popup)
+  // toque curto em prédio com seleção = ordem direta (Diego):
+  // loja comum/residência quebra e invade; pub/armas/dope/
+  // prostíbulo entra. Sem seleção, toque seleciona/info.
+  if (!onOwnUnit && game.sel.size &&
+      (pub !== null || shop !== null || weapon !== null)) {
+    orderAt(p, game.touchRun, true);
+    return "order";
+  }
   if (onOwnUnit || pub !== null || shop !== null || weapon !== null ||
       !game.sel.size) {
     game.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y,
@@ -4332,7 +4415,7 @@ function releaseSelection() { // como clique esquerdo no vazio
   if (game.snap) renderRecruit(game.snap);
 }
 function selectAllUnits() {
-  const mine = viewUnits().filter(u => u.owner === myId && !u.dead);
+  const mine = viewUnits().filter(isSelectableUnit);
   game.sel = new Set(mine.map(u => u.id)); // inclui quem está dentro
   game.selPub = game.selShop = game.selWeapon = null;
   game.selCar = null;
@@ -4379,23 +4462,26 @@ cv.addEventListener("touchstart", e => {
     return;
   }
   const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
-  const { shop, shopAccess, weapon, weaponAccess } = pubShopAt(wx, wy);
+  const { pub, pubAccess, shop, shopAccess, weapon, weaponAccess } = pubShopAt(wx, wy);
   const brick = brickAt(wx, wy);
   const sel = [...game.sel];
   game.touchHold = { x: p.x, y: p.y, lastX: p.x, lastY: p.y,
-                     shop, weapon, brick, timer: null, opened: false,
+                     pub, shop, weapon, brick, timer: null, opened: false,
                      panned: false };
   if (brick !== null || sel.length) {
+    showHoldHint(p.x, p.y);
     game.touchHold.timer = setTimeout(() => {
       if (!game.touchHold || game.touchHold.panned) return;
-      game.touchHold.opened = true;
+      game.touchHold.opened = true; hideHoldHint();
       if (brick !== null) openBrickRadial(brick, sel, game.touchRun, p.x, p.y);
       else if (weapon !== null && weaponAccess)
         openShopRadial(weapon, sel, game.touchRun, p.x, p.y, true);
+      else if (pub !== null && pubAccess)
+        openPubRadial(pub, sel, game.touchRun, p.x, p.y);
       else if (shop !== null && shopAccess)
         openShopRadial(shop, sel, game.touchRun, p.x, p.y, false);
       else openChantRadial(sel, p.x, p.y);
-    }, 500);
+    }, HOLD_MS);
   }
 }, { passive: true });
 cv.addEventListener("touchmove", e => {
@@ -4403,7 +4489,7 @@ cv.addEventListener("touchmove", e => {
   if (!hold || hold.consumed || hold.opened || e.touches.length !== 1) return;
   const p = canvasPos(e.touches[0]);
   if (!hold.panned && Math.hypot(p.x - hold.x, p.y - hold.y) > 14) {
-    hold.panned = true; // arrastar = câmera, cancela toque longo
+    hold.panned = true; hideHoldHint(); // arrastar = câmera, cancela toque longo
     if (hold.timer) { clearTimeout(hold.timer); hold.timer = null; }
   }
   if (hold.panned) {
@@ -4422,10 +4508,12 @@ cv.addEventListener("touchend", e => {
   const hold = game.touchHold;
   game.touchHold = null;
   if (hold.timer) clearTimeout(hold.timer);
+  hideHoldHint();
   if (hold.consumed || hold.opened || hold.panned) return;
   touchTapAt({ x: hold.x, y: hold.y });
 }, { passive: false });
 cv.addEventListener("touchcancel", () => {
+  hideHoldHint();
   if (game.touchHold && game.touchHold.timer)
     clearTimeout(game.touchHold.timer);
   game.touchHold = null;
@@ -4577,14 +4665,14 @@ window.addEventListener("keydown", e => {
     renderSfxButtons();
     if (!sfx.muted) sfx.uiClick();
   } else if (k === "~" || k === "`") {
-    const mine = viewUnits().filter(u => u.owner === myId && !u.dead);
+    const mine = viewUnits().filter(isSelectableUnit);
     game.sel = new Set(mine.map(u => u.id)); // inclui quem está dentro da loja
     updateSelInfo(viewUnits());
     selectVoice(mine);
   } else if (["1", "2", "3"].includes(k)) {
     const g = +k - 1;
     const grp = viewUnits()
-      .filter(u => u.owner === myId && !u.dead && u.group === g);
+      .filter(u => isSelectableUnit(u) && u.group === g);
     game.sel = new Set(grp.map(u => u.id));
     updateSelInfo(viewUnits());
     selectVoice(grp);
