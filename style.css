@@ -1071,3 +1071,12 @@ body[data-layout="vertical"] #touchBar button{min-height:46px;
   border:2px solid #55585f;border-radius:8px;touch-action:manipulation}
 body[data-layout="vertical"] #touchBar button[aria-pressed="true"]{
   background:#b5121b;color:#fff;border-color:#5f090f}
+
+/* 1.0.7 (Diego): versão ao lado de STORM OVER EUROPE no título,
+   para acompanhar a evolução a cada versão. Atualizar junto com
+   aboutVersion/README/cache-busting a cada release. */
+.menuTitleWrap{position:relative;width:fit-content;max-width:96%;margin:0 auto}
+.menuTitleWrap .menuTitleImg{width:min(540px,92vw)}
+.titleVersion{position:absolute;right:-64px;bottom:6%;padding:2px 8px;background:#111;color:#fff;border:2px solid #fff;border-radius:999px;font-size:13px;font-weight:900;letter-spacing:.04em;text-shadow:none;box-shadow:0 1px 4px rgba(0,0,0,.55);white-space:nowrap}
+@media (max-width:760px){.titleVersion{right:2px;bottom:-4px;font-size:11px;padding:1px 6px}}
+body[data-layout="vertical"] .titleVersion{right:2px;bottom:-4px;font-size:11px;padding:1px 6px}

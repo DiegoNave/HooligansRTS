@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hooligans — Multiplayer P2P LAN (Last Man Standing)</title>
-<link rel="stylesheet" href="style.css?v=1.0.6">
+<link rel="stylesheet" href="style.css?v=1.0.7">
 <script>
 /* Fallback das imagens geradas, registrado antes de qualquer outro script:
    no alfa só-código (sem data/ gerado) as imagens do menu/HUD não existem;
@@ -35,9 +35,12 @@ document.addEventListener("error", function (e) {
   <section id="lobby" class="menuShell">
     <img class="menuBg" src="data/menu/background.jpg" alt="" data-fallback-hide>
     <header class="menuHeader">
-      <img class="menuTitleImg" src="data/menu/title.png"
-           alt="HOOLIGANS — Storm over Europe" data-fallback-hide>
-      <p class="menuTitleFallback" hidden>HOOLIGANS <span>STORM OVER EUROPE</span></p>
+      <div class="menuTitleWrap">
+        <img class="menuTitleImg" src="data/menu/title.png"
+             alt="HOOLIGANS — Storm over Europe" data-fallback-hide>
+        <p class="menuTitleFallback" hidden>HOOLIGANS <span>STORM OVER EUROPE</span></p>
+        <span class="titleVersion" title="Versão do HooligansRTS">v1.0.7</span>
+      </div>
       <h1 class="srOnly">Hooligans: Storm over Europe — Multiplayer P2P LAN</h1>
       <p class="sub">Variante separada do single-player · mapas multiplayer originais ·
          Last Man Standing · cada jogador com seu grupo e a cor da torcida na camisa.</p>
@@ -407,7 +410,7 @@ document.addEventListener("error", function (e) {
             <div class="card aboutCard">
               <div class="aboutHead">
                 <h2>Sobre</h2>
-                <span class="aboutVersion">versão 1.0.6</span>
+                <span class="aboutVersion">versão 1.0.7</span>
               </div>
               <p class="aboutLead">Recriação de fã, por engenharia reversa da cópia
                  original de <b>Hooligans: Storm Over Europe</b> (2002) —
@@ -643,16 +646,16 @@ document.addEventListener("error", function (e) {
   </section>
 </main>
 
-<script src="data/maps.js?v=1.0.6"></script>
-<script src="data/story.js?v=1.0.6"></script>
-<script src="data/sprites.js?v=1.0.6"></script>
-<script src="data/shirts.js?v=1.0.6"></script>
-<script src="data/emblems.js?v=1.0.6"></script>
-<script src="data/sounds.js?v=1.0.6"></script>
-<script src="sim.js?v=1.0.6"></script>
-<script src="audio.js?v=1.0.6"></script>
-<script src="recolor.js?v=1.0.6"></script>
-<script src="net.js?v=1.0.6"></script>
-<script src="app.js?v=1.0.6"></script>
+<script src="data/maps.js?v=1.0.7"></script>
+<script src="data/story.js?v=1.0.7"></script>
+<script src="data/sprites.js?v=1.0.7"></script>
+<script src="data/shirts.js?v=1.0.7"></script>
+<script src="data/emblems.js?v=1.0.7"></script>
+<script src="data/sounds.js?v=1.0.7"></script>
+<script src="sim.js?v=1.0.7"></script>
+<script src="audio.js?v=1.0.7"></script>
+<script src="recolor.js?v=1.0.7"></script>
+<script src="net.js?v=1.0.7"></script>
+<script src="app.js?v=1.0.7"></script>
 </body>
 </html>

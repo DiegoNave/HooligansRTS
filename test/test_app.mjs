@@ -1410,7 +1410,7 @@ document.getElementById("optDebugger").dispatch("change");
     "sem dados, Opções responde (volume dos SFX)");
   ok(indexHtml.includes('document.addEventListener("error"') &&
      indexHtml.indexOf('document.addEventListener("error"') <
-       indexHtml.indexOf('src="data/maps.js?v=1.0.6"'),
+       indexHtml.indexOf('src="data/maps.js?v=1.0.7"'),
     "fallback de imagem quebrada registrado antes dos scripts de dados");
 }
 
@@ -1456,8 +1456,8 @@ ok(read("index.html").includes('id="roomList"') &&
    read("net.js").includes("broker.emqx.io") &&
    read("net.js").includes("RoomBrowser"),
   "0.8/1.0.5: sala anunciada na lista + reconexão básica");
-ok(read("index.html").includes("versão 1.0.6") &&
-   read("README.md").includes("**Versão 1.0.6**") &&
+ok(read("index.html").includes("versão 1.0.7") &&
+   read("README.md").includes("**Versão 1.0.7**") &&
    read("app.js").includes("feedBoxW") &&
    read("style.css").includes(".storyBriefing{") &&
    read("index.html").includes('value="lastman"') &&
@@ -1486,7 +1486,7 @@ ok(read("index.html").includes('id="roomList"') &&
    read("style.css").includes(".roomCard{") &&
    read("style.css").includes(".roomJoinRow{flex-wrap:nowrap"),
   "1.0.5: lobby de salas abertas, sem código na interface, vertical sem corte");
-ok((read("index.html").match(/\?v=1\.0\.6/g) || []).length >= 12 &&
+ok((read("index.html").match(/\?v=1\.0\.7/g) || []).length >= 12 &&
    read("index.html").includes('id="manualInvite" class="manualInvite"') &&
    read("index.html").includes('id="manualInviteClient" class="manualInvite"') &&
    !read("index.html").includes('id="manualInvite" class="manualInvite" open') &&
@@ -1513,6 +1513,11 @@ ok(read("index.html").includes('id="touchBar"') &&
    read("app.js").includes("function releaseSelection") &&
    read("app.js").includes('addEventListener("touchmove"'),
   "1.0.6 touch: toque seleciona/chão move/longo radial + botões correr/parar/cantar/depurador/soltar");
+ok(read("index.html").includes('class="titleVersion"') &&
+   read("index.html").includes(">v1.0.7<") &&
+   read("index.html").includes('class="aboutVersion">versão 1.0.7') &&
+   read("style.css").includes(".titleVersion{position:absolute"),
+  "1.0.7: versão ao lado de STORM OVER EUROPE no título");
 console.log("\n" + pass + " passaram, " + fail + " falharam");
 process.exit(fail ? 1 : 0);
 

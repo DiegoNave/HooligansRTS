@@ -321,7 +321,7 @@ check('id="dataMissingNotice"' in index_html and
       'python build/build_mp.py' in index_html and
       'document.addEventListener("error"' in index_html and
       index_html.index('document.addEventListener("error"') <
-        index_html.index('src="data/maps.js?v=1.0.6"') and
+        index_html.index('src="data/maps.js?v=1.0.7"') and
       'typeof MP_MAPS !== "undefined"' in app_js_early and
       'applyDataState' in app_js_early,
       'sem data/ gerado: fallback de imagem cedo, aviso com passo a passo '
@@ -495,8 +495,8 @@ check('Promise.allSettled' not in net_js
       and '_onFirstConnected' in net_js
       and 'onBrokerConnected' in net_js
       and 'setInterval(() => this._publishPresence(), 5000)' in net_js
-      and index_html.count('?v=1.0.6') >= 12
-      and 'versão 1.0.6' in index_html
+      and index_html.count('?v=1.0.7') >= 12
+      and 'versão 1.0.7' in index_html
       and 'id="manualInvite"' in index_html
       and 'id="manualInviteClient"' in index_html
       and '#inviteBox{position:static;inset:auto' in style_css

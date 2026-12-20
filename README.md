@@ -1,6 +1,9 @@
 # Hooligans — variante multiplayer P2P LAN/Internet (engine_mp)
 
-**Versão 1.0.6** — multi-broker rápido + enxugamento (Diego, 20 dez
+**Versão 1.0.7** — versão visível ao lado de **STORM OVER EUROPE**
+no título do menu (Diego, 20 dez 2026: acompanhar a evolução);
+atualizar selo `titleVersion`, Sobre, README e cache-busting a cada
+release. Antes: **1.0.6** — multi-broker rápido + enxugamento (Diego, 20 dez
 2026, prints PC/celular). Testado de verdade: EMQX responde ponta a
 ponta (sala real vista no lobby); Mosquitto/HiveMQ dão timeout desta
 rede — e a sinalização esperava TODOS os brokers (timeout de 8 s)
