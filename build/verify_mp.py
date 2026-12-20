@@ -321,7 +321,7 @@ check('id="dataMissingNotice"' in index_html and
       'python build/build_mp.py' in index_html and
       'document.addEventListener("error"' in index_html and
       index_html.index('document.addEventListener("error"') <
-        index_html.index('src="data/maps.js?v=0.7"') and
+        index_html.index('src="data/maps.js?v=0.7.1"') and
       'typeof MP_MAPS !== "undefined"' in app_js_early and
       'applyDataState' in app_js_early,
       'sem data/ gerado: fallback de imagem cedo, aviso com passo a passo '
@@ -377,9 +377,10 @@ check('function openBrickRadial' in app_js
 check(all(x in index_html for x in
           ('id="leaderBar"', 'id="bottomBar"', 'id="minimap"',
            'id="unitPortraits"', 'id="fragsValue"', 'id="unitsValue"',
-           'data-net-mode="lan"', 'data-net-mode="internet"')) and
+           'id="netModeSelect"', '<option value="lan" selected>LAN</option>',
+           '<option value="internet">Web</option>')) and
       'Ctrl+Shift+D' in index_html and 'Ctrl+Shift+D' in app_js,
-      'HUD com líderes/minimapa/infobox/FRAGS/#UNITS, seletor LAN/Internet '
+      'HUD com líderes/minimapa/infobox/FRAGS/#UNITS, caixa LAN/Web '
       'e atalho Ctrl+Shift+D documentado')
 check('stun:stun.l.google.com:19302' in net_js and
       'iceServersForMode' in net_js and 'srflx' in net_js,
@@ -494,8 +495,8 @@ check('Promise.allSettled' not in net_js
       and '_onFirstConnected' in net_js
       and 'onBrokerConnected' in net_js
       and 'setInterval(() => this._publishPresence(), 5000)' in net_js
-      and index_html.count('?v=0.7') >= 12
-      and 'versão 0.7' in index_html
+      and index_html.count('?v=0.7.1') >= 12
+      and 'versão 0.7.1' in index_html
       and 'id="manualInvite"' in index_html
       and 'id="manualInviteClient"' in index_html
       and '#inviteBox{position:static;inset:auto' in style_css

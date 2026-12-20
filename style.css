@@ -1225,3 +1225,30 @@ body[data-layout="vertical"] #scoreboard .chip{padding:2px 5px;font-size:11px;
   gap:4px}
 body[data-layout="vertical"] #scoreboard .chip img{width:20px;height:20px}
 body[data-layout="vertical"] #scoreboard .chip img.emblem{width:22px;height:22px}
+
+/* 0.7.1 (prints Diego 20 dez 2026): caixa de seleção LAN/Web,
+   Briga MP horizontal limpo e erro de entrada uma vez só, inteiro.
+   PC: status de eventos caía por cima da configuração porque a
+   grade encolhia no flex e as colunas vazavam para baixo; texto do
+   topo cortado pelo cartão com overflow escondido. */
+.netPick{display:inline-flex;gap:6px;align-items:center}
+.netPick select{min-height:36px;padding:4px 8px;font-size:14px;
+  font-weight:700;border-radius:4px}
+body[data-layout="vertical"] .netPick select{min-height:40px;
+  padding:4px 6px;font-size:14px}
+.brigaCard{min-height:0}
+.brigaTop{flex:none}
+.netHint{flex:none}
+.brigaCard .tabs{flex:none}
+.flowStatus{flex:none}
+#hostPanel,#clientPanel{flex:1;min-height:0;overflow:hidden}
+.brigaCol{min-height:0;overflow:hidden}
+#lobbyMsg{flex:none;position:relative;z-index:2;margin:4px 0 0;
+  min-height:1.25em;background:rgba(248,245,238,.95)}
+.brigaCard .noteDetails{flex:none}
+.mapPreview img{width:128px;height:64px}
+.configGrid{gap:3px 10px}
+body[data-layout="vertical"] #clientPanel .roomList{
+  flex:0 1 auto;min-height:48px}
+body[data-layout="vertical"] .joinStatus{flex:none;max-height:none;
+  overflow:visible}

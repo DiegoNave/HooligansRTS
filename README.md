@@ -1,10 +1,33 @@
 # Hooligans — variante multiplayer P2P LAN/Internet (engine_mp)
 
-**Versão 0.7** — renumeração decidida por Diego (20 dez 2026): o jogo
+**Versão 0.7.1** — prints de Diego (20 dez 2026, PC + celular): a sala
+aparecia, o pedido de entrada chegava ao anfitrião, mas a **ligação
+direta WebRTC nunca abria** ("a sala não confirmou a entrada").
+Causas no código: (1) modo LAN usava **só candidatos host**, que no
+Chrome são nomes mDNS `.local` — muito roteador/Android não resolve,
+e sem STUN não havia candidato srflx de reserva; (2) o código de
+sinalização levava no máximo **6 candidatos na ordem do SDP**, o que
+num PC com várias interfaces/IPv6 cortava o endereço útil; (3) o
+**answer era enviado uma única vez** em QoS 0 — perdido, o anfitrião
+nunca aplicava a descrição remota. Correções: LAN e **Web** (caixa de
+seleção LAN/Web pedida por Diego, no lugar dos botões LAN/Internet)
+usam STUN público + **TURN público de reserva (OpenRelay)** — o ICE
+prefere o par direto e só cai para o relay (tráfego cifrado DTLS por
+servidor de terceiros) se a ligação direta não abrir; até 12
+candidatos em rodízio host/srflx/relay com IPv4 primeiro e
+`end-of-candidates`; answer **reenviado a cada 2 s até o ack** do
+anfitrião; **diagnóstico de entrada numa linha** (etapas + candidatos
++ estado ICE) para o print dizer onde parou; erro de entrada **uma
+vez só, inteiro** (antes duplicado topo/rodapé e cortado); Briga MP
+horizontal sem status sobre a configuração nem texto cortado no topo.
+Sem navegador na VM: prova aqui é código + testes do fluxo (answer
+perdido/duplicado, candidatos fora de ordem); a ligação entre os
+aparelhos de Diego continua sendo o teste que decide.
+Antes: **0.7** — renumeração decidida por Diego (20 dez 2026): o jogo
 ainda não tem cara de 1.0, então a antiga 1.0.8 passa a ser a **0.7**.
 Rumo: **0.7** estágio de polimento do multiplayer · **0.8**
-aprimoramentos de mecânica · **0.9** a definir depois. Conteúdo desta
-versão (antes 1.0.8): prints de Diego no celular (20 dez 2026): "vejo a
+aprimoramentos de mecânica · **0.9** a definir depois. Conteúdo da
+0.7 (antes 1.0.8): prints de Diego no celular (20 dez 2026): "vejo a
 sala através de LAN, mas ao clicar em entrar nada acontece" +
 sobreposição no Briga MP vertical + botões touch enormes. Causas
 provadas no código: (1) a lista **Salas abertas** era recriada a

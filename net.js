@@ -4,12 +4,14 @@
    público sobre WebSocket só troca a sinalização (offer/answer)
    num tópico por sala; o jogo em si continua direto P2P, sem
    servidor próprio nem conta. Código manual HMP2 fica de reserva.
-   LAN: iceServers vazio, só candidatos host. Internet: STUN público
-   para descobrir candidato srflx (endereço público) e incluí-lo no
-   mesmo código manual; sem TURN nesta rodada — NAT fechado/CGNAT pode
-   impedir a ligação direta. Nenhum dado do jogo passa por servidor:
-   o STUN só ajuda a descobrir o endereço público que vai no código
-   que o próprio usuário envia ao outro jogador. A lógica de sessão
+   LAN (mesmo Wi-Fi) e Web (redes diferentes) usam STUN público +
+   TURN público de reserva (OpenRelay): o ICE prefere o par direto
+   (host/srflx) e só cai para o relay se a ligação direta não abrir
+   — candidato host do Chrome é nome mDNS (.local), que muito
+   roteador/Android não resolve, e era a causa do "sala responde,
+   ligação direta não abre" (0.7.1, print Diego 20 dez 2026). No
+   relay, o tráfego do jogo passa cifrado (DTLS) pelo servidor de
+   terceiros; sem relay, nenhum dado do jogo passa por servidor. A lógica de sessão
    (lobby/comandos/snapshots/chat) é pura e testável com canais mock;
    só createHostPeer/createClientPeer tocam no RTCPeerConnection. */
 (function (root) {
@@ -35,11 +37,29 @@
              "stun:stun1.l.google.com:19302"] },
     { urls: "stun:stun.cloudflare.com:3478" },
   ];
+  /* TURN público de reserva (OpenRelay, credencial pública do
+     projeto): só entra se nenhum par direto conectar — prioridade
+     ICE do relay é a menor. Portas 80/443 e TLS p/ redes que
+     bloqueiam UDP/portas altas. */
+  const TURN_SERVERS = [
+    { urls: ["turn:openrelay.metered.ca:80",
+             "turn:openrelay.metered.ca:443",
+             "turns:openrelay.metered.ca:443?transport=tcp"],
+      username: "openrelayproject", credential: "openrelayproject" },
+  ];
   const normalizeNetMode = mode => mode === "internet" ? "internet" : "lan";
   function iceServersForMode(mode) {
-    return normalizeNetMode(mode) === "internet"
-      ? STUN_SERVERS.map(s => ({ urls: Array.isArray(s.urls) ? [...s.urls] : s.urls }))
-      : [];
+    /* LAN também leva STUN+TURN (0.7.1): só candidato host (.local
+       mDNS) não abria entre PC e celular no mesmo Wi-Fi. O modo
+       continua valendo como escolha do anfitrião (sala anunciada
+       LAN/Web, quem entra usa o mesmo); o ICE tenta direto antes
+       do relay nos dois. */
+    void mode;
+    return [...STUN_SERVERS, ...TURN_SERVERS].map(s => {
+      const out = { urls: Array.isArray(s.urls) ? [...s.urls] : s.urls };
+      if (s.username) { out.username = s.username; out.credential = s.credential; }
+      return out;
+    });
   }
   function candidateTypes(sdp) {
     const types = new Set();
@@ -60,11 +80,30 @@
     const fpVal = (sdp.match(/a=fingerprint:\S+\s+(\S+)/) || [])[1] || "";
     const setup = get(/a=setup:(\S+)/) || (kind === "offer" ? "actpass" : "active");
     if (!ufrag || !pwd || !fpVal) return null;
-    const cands = [];
+    /* Candidatos: teto antigo de 6 na ordem do SDP podia cortar o
+       endereço útil (PC com várias interfaces/IPv6 enche a lista
+       antes do host IPv4/srflx/relay). Agora até 12, em rodízio
+       por tipo (host, srflx, relay) para garantir um de cada, e
+       dentro do tipo IPv4/.local antes de IPv6, link-local por
+       último. */
+    const byType = { host: [], srflx: [], relay: [], prflx: [] };
+    const addrRank = ip => /^fe80:/i.test(ip) ? 2 : ip.includes(":") ? 1 : 0;
     for (const m of sdp.matchAll(/a=candidate:(\S+)\s+(\d+)\s+(\S+)\s+(\d+)\s+(\S+)\s+(\d+)\s+typ\s+(\S+)(?:\s+raddr\s+(\S+)\s+rport\s+(\d+))?/g)) {
       if (m[3].toLowerCase() !== "udp") continue; // datachannel é UDP
-      cands.push([m[1], m[2], m[4], m[5], m[6], m[7], m[8] || "", m[9] || ""].join(","));
-      if (cands.length >= 6) break;
+      const bucket = byType[m[7]] || (byType[m[7]] = []);
+      bucket.push({ rank: addrRank(m[5]),
+        text: [m[1], m[2], m[4], m[5], m[6], m[7], m[8] || "", m[9] || ""].join(",") });
+    }
+    for (const bucket of Object.values(byType))
+      bucket.sort((a, b) => a.rank - b.rank);
+    const cands = [];
+    for (let round = 0; cands.length < 12; round++) {
+      let added = false;
+      for (const type of ["host", "srflx", "relay", "prflx"]) {
+        const c = (byType[type] || [])[round];
+        if (c && cands.length < 12) { cands.push(c.text); added = true; }
+      }
+      if (!added) break;
     }
     if (!cands.length) return null;
     return [kind === "offer" ? "o" : "a",
@@ -89,7 +128,7 @@
     const sdp = ["v=0", "o=- 0 0 IN IP4 127.0.0.1", "s=-", "t=0 0",
       "a=group:BUNDLE 0", "a=msid-semantic: WMS",
       "m=application 9 UDP/DTLS/SCTP webrtc-datachannel",
-      "c=IN IP4 0.0.0.0", ...candLines,
+      "c=IN IP4 0.0.0.0", ...candLines, "a=end-of-candidates",
       "a=ice-ufrag:" + ufrag, "a=ice-pwd:" + pwd,
       "a=ice-options:trickle",
       "a=fingerprint:" + fpAlgo + " " + fp,
@@ -551,16 +590,31 @@
       if (pc.iceGatheringState === "complete")
         return resolve({ complete: true, timedOut: false });
       let done = false;
+      const started = Date.now();
       const finish = timedOut => {
         if (done) return;
         done = true;
-        clearTimeout(to);
+        clearTimeout(to); clearInterval(poll);
         resolve({ complete: pc.iceGatheringState === "complete", timedOut });
       };
-      const to = setTimeout(() => finish(true), timeoutMs || 2500);
+      const to = setTimeout(() => finish(true), timeoutMs || 8000);
       pc.addEventListener("icegatheringstatechange", () => {
         if (pc.iceGatheringState === "complete") finish(false);
       });
+      /* Sem trickle (código/sala levam o SDP fechado): espera o
+         relay aparecer, mas não trava até o teto se ele não vier
+         (rede bloqueando TURN): host+relay após 1,2 s ou
+         host+srflx após 3 s já é conjunto suficiente. */
+      const poll = setInterval(() => {
+        const sdp = pc.localDescription && pc.localDescription.sdp;
+        const types = candidateTypes(sdp);
+        const elapsed = Date.now() - started;
+        if (types.includes("host") && types.includes("relay") && elapsed >= 1200)
+          finish(false);
+        else if (types.includes("host") && types.includes("srflx") && elapsed >= 3000)
+          finish(false);
+      }, 150);
+      if (poll.unref) poll.unref();
     });
   }
   function wirePeer(pc, channel, peer) {
@@ -598,16 +652,17 @@
     if (opts && opts.onIceState)
       opts.onIceState(mode === "internet" ? "discovering" : "gathering");
     const timeout = opts && opts.iceTimeoutMs !== undefined
-      ? opts.iceTimeoutMs : mode === "internet" ? 8000 : 2500;
+      ? opts.iceTimeoutMs : 8000;
     const result = await waitIce(peer.pc, timeout);
     const sdp = peer.pc.localDescription && peer.pc.localDescription.sdp;
     peer.ice = {
       mode, complete: result.complete, timedOut: result.timedOut,
       candidateTypes: candidateTypes(sdp), hasSrflx: hasSrflx(sdp),
+      hasRelay: candidateTypes(sdp).includes("relay"),
     };
-    if (mode === "internet" && !peer.ice.hasSrflx) {
-      peer.warning = "Sem endereço público (NAT/CGNAT pode bloquear; " +
-        "sem TURN ainda). Código gerado para tentar.";
+    if (!peer.ice.hasSrflx && !peer.ice.hasRelay) {
+      peer.warning = "Só endereço local (STUN/TURN não responderam; " +
+        "pode bloquear fora do mesmo Wi-Fi). Código gerado para tentar.";
     }
     if (opts && opts.onIceState) opts.onIceState("done", peer.ice);
     return peer.ice;
@@ -615,7 +670,7 @@
   function assertModeMatches(signal, mode, what) {
     const expected = normalizeNetMode(mode);
     if (signal.net !== expected) {
-      const label = m => m === "internet" ? "Internet (STUN)" : "LAN";
+      const label = m => m === "internet" ? "Web" : "LAN";
       throw new Error("modo de rede divergente: esse " + what + " foi gerado em " +
         label(signal.net) + ", mas você está em " + label(expected) +
         ". Selecione " + label(signal.net) + " na Briga MP e tente de novo.");
@@ -1111,6 +1166,7 @@
         ? msg.from : null;
       if (!from) return;
       if (msg.t === "join") {
+        this.onStatus("join", "room" + from);
         let entry = this.peers.get(from);
         if (!entry) {
           if (this.peers.size >= this.maxPeers) return;
@@ -1126,18 +1182,30 @@
           entry.making = false;
           this.onPeer(entry.peer, entry.clientId);
         }
-        if (entry.peer && !entry.answered)
+        if (entry.peer && !entry.answered) {
           this.signaling.publish(topics.toClient(from),
             { t: "offer", hostId: this.hostId, netMode: this.netMode,
               code: entry.peer.offerCode });
+          this.onStatus("offer-sent", entry.clientId);
+        }
       } else if (msg.t === "answer") {
         const entry = this.peers.get(from);
-        if (!entry || !entry.peer || entry.answered) return;
+        if (!entry || !entry.peer) return;
         if (typeof msg.code !== "string" || msg.code.length > 8192 ||
             !msg.code.startsWith("HMP")) return;
+        /* Answer é reenviado pelo convidado até o ack (QoS 0 pode
+           perder o único envio e a ligação nunca abria): duplicado
+           só confirma de novo, sem reaplicar a descrição. */
+        if (entry.answered) {
+          this.signaling.publish(topics.toClient(from),
+            { t: "ack", hostId: this.hostId, n: msg.n || 0 });
+          return;
+        }
         try {
           await entry.peer.acceptAnswer(msg.code);
           entry.answered = true;
+          this.signaling.publish(topics.toClient(from),
+            { t: "ack", hostId: this.hostId, n: msg.n || 0 });
           this.onStatus("answered", entry.clientId);
         } catch (e) { this.onStatus("answer-error", e.message); }
       }
@@ -1161,6 +1229,7 @@
       this.makePeer = opts.makePeer || ((code, o) => createClientPeer(code, o));
       this.onPeer = opts.onPeer || (() => {});
       this.onStatus = opts.onStatus || (() => {});
+      this.answerResendMs = opts.answerResendMs || 2000;
       this.hostId = null; this.netMode = null; this.peer = null;
       this._waiters = [];
       this.signaling.onMessage = (topic, payload) => this._onMessage(topic, payload);
@@ -1173,6 +1242,17 @@
     _sendJoin() {
       this.signaling.publish(roomTopics(this.code).toHost,
         { t: "join", from: this.nonce, hostId: this.hostId });
+    }
+    _stopAnswerResend() {
+      if (this._answerTimer) { clearInterval(this._answerTimer); this._answerTimer = null; }
+    }
+    _sendAnswer() {
+      /* n varia a cada envio: o dedupe multi-broker descarta
+         payload idêntico em 1,5 s e o reenvio precisa passar. */
+      this._answerN = (this._answerN || 0) + 1;
+      this.signaling.publish(roomTopics(this.code).toHost,
+        { t: "answer", from: this.nonce, hostId: this.hostId,
+          code: this.peer.answerCode, n: this._answerN });
     }
     _onMessage(topic, payload) {
       const topics = roomTopics(this.code);
@@ -1188,6 +1268,11 @@
                  msg.code.startsWith("HMP") && !this._offer) {
         this._offer = msg;
         this._wake();
+      } else if (topic === topics.toClient(this.nonce) &&
+                 msg.t === "ack" && msg.hostId === this.hostId) {
+        this._acked = true;
+        this._stopAnswerResend();
+        this.onStatus("ack", this.code);
       }
     }
     _wake() { this._waiters.splice(0).forEach(r => r()); }
@@ -1226,13 +1311,24 @@
       } finally { clearInterval(resend); }
       this.peer = await this.makePeer(this._offer.code, { mode: this.netMode });
       this.onPeer(this.peer);
-      this.signaling.publish(topics.toHost,
-        { t: "answer", from: this.nonce, hostId: this.hostId,
-          code: this.peer.answerCode });
+      this._sendAnswer();
+      /* QoS 0, envio único: se o answer se perdia (broker trocando,
+         conexão caindo), o anfitrião nunca aplicava a descrição e
+         a ligação direta nunca abria. Reenvia até o ack do
+         anfitrião, o canal abrir ou 25 s. */
+      const answerStarted = Date.now();
+      this._answerTimer = setInterval(() => {
+        const open = this.peer && this.peer.channel &&
+          this.peer.channel.readyState === "open";
+        if (this._acked || open || Date.now() - answerStarted > 25000)
+          this._stopAnswerResend();
+        else this._sendAnswer();
+      }, this.answerResendMs);
+      if (this._answerTimer.unref) this._answerTimer.unref();
       this.onStatus("answered", this.code);
       return { peer: this.peer, hostId: this.hostId, netMode: this.netMode, code: this.code };
     }
-    close() { this.signaling.close(); }
+    close() { this._stopAnswerResend(); this.signaling.close(); }
   }
 
   /* Lobby de salas abertas (1.0.5, pedido de Diego): assina o
@@ -1315,7 +1411,7 @@
     mqttConnectPacket, mqttSubscribePacket, mqttPublishPacket, mqttDecode,
     MqttSignaling, MultiBrokerSignaling, RoomHost, RoomClient, RoomBrowser,
     ROOM_PRESENCE_WILDCARD, freshPresence, sanitizeRoomInfo,
-    STUN_SERVERS, normalizeNetMode, iceServersForMode, candidateTypes, hasSrflx,
+    STUN_SERVERS, TURN_SERVERS, normalizeNetMode, iceServersForMode, candidateTypes, hasSrflx,
     HostSession, ClientSession, createHostPeer, createClientPeer,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

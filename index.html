@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hooligans — Multiplayer P2P LAN (Last Man Standing)</title>
-<link rel="stylesheet" href="style.css?v=0.7">
+<link rel="stylesheet" href="style.css?v=0.7.1">
 <script>
 /* Fallback das imagens geradas, registrado antes de qualquer outro script:
    no alfa só-código (sem data/ gerado) as imagens do menu/HUD não existem;
@@ -39,7 +39,7 @@ document.addEventListener("error", function (e) {
         <img class="menuTitleImg" src="data/menu/title.png"
              alt="HOOLIGANS — Storm over Europe" data-fallback-hide>
         <p class="menuTitleFallback" hidden>HOOLIGANS <span>STORM OVER EUROPE</span></p>
-        <span class="titleVersion" title="Versão do HooligansRTS">v0.7</span>
+        <span class="titleVersion" title="Versão do HooligansRTS">v0.7.1</span>
       </div>
       <h1 class="srOnly">Hooligans: Storm over Europe — Multiplayer P2P LAN</h1>
       <p class="sub">Variante separada do single-player · mapas multiplayer originais ·
@@ -175,11 +175,12 @@ document.addEventListener("error", function (e) {
                     <option value="last-man-standing" selected>Last Man Standing</option>
                   </select></span><button type="button" class="arrowBtn" data-arrow-for="cfgGameType" data-arrow-dir="1" aria-label="Seguinte">▶</button></span>
                 </label>
-                <div class="netPick" aria-label="Rede da partida">
-                  <span><b>Rede:</b></span>
-                  <button type="button" data-net-mode="lan" aria-pressed="true">LAN</button>
-                  <button type="button" data-net-mode="internet" aria-pressed="false">Internet (STUN)</button>
-                </div>
+                <label class="netPick"><b>Rede:</b>
+                  <select id="netModeSelect" aria-label="Rede da partida">
+                    <option value="lan" selected>LAN</option>
+                    <option value="internet">Web</option>
+                  </select>
+                </label>
                 <span class="status" id="netModeStatus"></span>
               </div>
               <p class="hint netHint" id="netModeHint"></p>
@@ -347,9 +348,10 @@ document.addEventListener("error", function (e) {
                    Um broker MQTT público só troca a sinalização da conexão; o jogo
                    vai direto entre os aparelhos (P2P), sem servidor nosso e sem conta.
                    Abra pelo arquivo local ou <code>localhost</code> (não por
-                   <code>http://IP-da-LAN</code>). LAN = mesmo Wi-Fi; Internet = STUN
-                   para redes diferentes. NAT fechado/CGNAT pode bloquear (sem TURN
-                   ainda); aí use o convite manual de reserva.</p>
+                   <code>http://IP-da-LAN</code>). <b>LAN</b> = mesmo Wi-Fi;
+                   <b>Web</b> = redes diferentes. Nos dois, a ligação tenta
+                   direto e só cai para relay público se não abrir; o convite
+                   manual fica de reserva.</p>
               </details>
             </div>
           </div>
@@ -410,7 +412,7 @@ document.addEventListener("error", function (e) {
             <div class="card aboutCard">
               <div class="aboutHead">
                 <h2>Sobre</h2>
-                <span class="aboutVersion">versão 0.7</span>
+                <span class="aboutVersion">versão 0.7.1</span>
               </div>
               <p class="aboutLead">Recriação de fã, por engenharia reversa da cópia
                  original de <b>Hooligans: Storm Over Europe</b> (2002) —
@@ -420,7 +422,7 @@ document.addEventListener("error", function (e) {
                   <h3>O jogo</h3>
                   <ul class="aboutList">
                     <li><b>Briga MP</b> — 2–4 jogadores nos 7 mapas originais,
-                        lista de <b>salas abertas</b> (LAN ou internet).</li>
+                        lista de <b>salas abertas</b> (LAN ou Web).</li>
                     <li><b>4 modos</b> — Last Man Standing, Strategic Battle,
                         Hold The Cup e Drink It!</li>
                     <li><b>História</b> — as 11 fases originais jogáveis.</li>
@@ -442,8 +444,9 @@ document.addEventListener("error", function (e) {
                 </section>
               </div>
               <p class="aboutNote"><b>Rumo:</b> 0.7 polimento do multiplayer · 0.8 aprimoramentos de mecânica · 0.9 a definir. Limites honestos: a lista de salas usa broker
-                 MQTT público só para sinalização (o jogo é P2P direto), sem TURN
-                 nem migração de anfitrião; valores sem dado no original são
+                 MQTT público só para sinalização; o jogo tenta ligação direta
+                 P2P e só usa relay público (TURN) se ela não abrir. Sem
+                 migração de anfitrião; valores sem dado no original são
                  palpites rotulados no README. Uso local/pessoal: os dados vêm
                  da cópia original.</p>
               <div class="aboutFoot">
@@ -646,16 +649,16 @@ document.addEventListener("error", function (e) {
   </section>
 </main>
 
-<script src="data/maps.js?v=0.7"></script>
-<script src="data/story.js?v=0.7"></script>
-<script src="data/sprites.js?v=0.7"></script>
-<script src="data/shirts.js?v=0.7"></script>
-<script src="data/emblems.js?v=0.7"></script>
-<script src="data/sounds.js?v=0.7"></script>
-<script src="sim.js?v=0.7"></script>
-<script src="audio.js?v=0.7"></script>
-<script src="recolor.js?v=0.7"></script>
-<script src="net.js?v=0.7"></script>
-<script src="app.js?v=0.7"></script>
+<script src="data/maps.js?v=0.7.1"></script>
+<script src="data/story.js?v=0.7.1"></script>
+<script src="data/sprites.js?v=0.7.1"></script>
+<script src="data/shirts.js?v=0.7.1"></script>
+<script src="data/emblems.js?v=0.7.1"></script>
+<script src="data/sounds.js?v=0.7.1"></script>
+<script src="sim.js?v=0.7.1"></script>
+<script src="audio.js?v=0.7.1"></script>
+<script src="recolor.js?v=0.7.1"></script>
+<script src="net.js?v=0.7.1"></script>
+<script src="app.js?v=0.7.1"></script>
 </body>
 </html>

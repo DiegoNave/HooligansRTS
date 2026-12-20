@@ -395,21 +395,23 @@ document.querySelectorAll("img[data-fallback-hide], img.panelArt, img.menuTitleI
   if (img.complete && img.naturalWidth === 0) hide();
 });
 
-/* Rede da Briga MP: LAN (só candidatos host) ou Internet (STUN público
-   descobre o endereço público e ele vai no código manual; sem TURN).
-   O seletor vale para anfitrião e cliente e fica salvo neste aparelho. */
+/* Rede da Briga MP (caixa de seleção, pedido de Diego 20 dez 2026):
+   LAN = mesmo Wi-Fi, Web = redes diferentes. Nos dois a ligação
+   tenta direto (host/srflx) e só cai para relay público se não
+   abrir. A caixa vale para anfitrião e cliente e fica salva. */
+function netModeLabel(mode) {
+  return NET.normalizeNetMode(mode) === "internet" ? "Web" : "LAN";
+}
 function renderNetMode() {
   const netMode = NET.normalizeNetMode(menuOptions.netMode);
-  document.querySelectorAll("[data-net-mode]").forEach(b =>
-    b.setAttribute("aria-pressed",
-      b.dataset.netMode === netMode ? "true" : "false"));
+  const sel = $("netModeSelect");
+  if (sel) sel.value = netMode;
   $("netModeStatus").textContent = netMode === "internet"
-    ? "Internet: aparelhos em redes diferentes (STUN)."
+    ? "Web: aparelhos em redes diferentes."
     : "LAN: celular e computador no mesmo Wi-Fi.";
   $("netModeHint").textContent = netMode === "internet"
-    ? "Internet: STUN descobre o endereço público. " +
-      "NAT fechado/CGNAT pode bloquear (sem TURN ainda)."
-    : "LAN: mesmo Wi-Fi, ligação direta. Redes diferentes: anfitrião em Internet (STUN).";
+    ? "Web: redes diferentes; ligação direta, relay público só se não abrir."
+    : "LAN: mesmo Wi-Fi; ligação direta, relay público só se não abrir.";
   return netMode;
 }
 function setNetMode(netMode) {
@@ -424,23 +426,13 @@ function setNetMode(netMode) {
     flowMsg("Você trocou o modo de rede: o convite gerado era do modo " +
       "anterior e não vale mais. Clique em Criar partida de novo para " +
       "gerar um convite no modo " +
-      (menuOptions.netMode === "internet" ? "Internet (STUN)." : "LAN."), true);
+      (menuOptions.netMode === "internet" ? "Web." : "LAN."), true);
   return menuOptions.netMode;
 }
-document.querySelectorAll("[data-net-mode]").forEach(b => {
-  // toque no smartphone: pointerup direto (click às vezes se perde
-  // com rolagem/gesto); guarda contra disparo duplo
-  let lastTap = 0;
-  const pick = e => {
-    const now = Date.now();
-    if (now - lastTap < 350) return;
-    lastTap = now;
-    if (e) e.preventDefault();
-    setNetMode(b.dataset.netMode); sfx.uiClick();
+if ($("netModeSelect"))
+  $("netModeSelect").onchange = e => {
+    setNetMode(e.target.value); sfx.uiClick();
   };
-  b.addEventListener("pointerup", pick);
-  b.onclick = pick;
-});
 
 /* Torcida: prévia grande, Confirmar salva e sincroniza; perfil salvo
    é restaurado ao abrir (antes de criar a sala). */
@@ -827,7 +819,7 @@ $("btnStart").onclick = () => {
   enterGame(map, host.lobbyState().players);
 };
 
-/* convites P2P (LAN ou Internet com STUN, código manual).
+/* convites P2P (LAN ou Web, código manual).
    Fluxo: clicar em "Criar partida" já gera o convite e rola até ele —
    nenhum clique extra escondido abaixo dos mapas. */
 function flowMsg(text, isError) {
@@ -950,12 +942,15 @@ function wireHostPeer(peer, pp) {
     renderHostLobby();
   };
   peer.onstate = st => {
+    if (!pp.joined && ["checking", "connected", "completed"].includes(st))
+      $("roomStatus").textContent = "Ligando ao jogador… ICE " + st +
+        " (" + candLabel(peer) + ").";
     if (["failed", "disconnected", "closed"].includes(st) && !pp.joined) {
       const msg = "Conexão: " + st + ". Se o jogador não entrar, peça " +
         "para ele tocar na sua sala de novo na lista" +
         (renderNetMode() === "internet"
-          ? " — NAT fechado/CGNAT pode impedir a ligação direta (sem TURN ainda)."
-          : " — confirme que os dois estão no mesmo Wi-Fi (ou anfitrião em Internet).");
+          ? " — ligação direta e relay falharam nesta rede."
+          : " — confirme que os dois estão no mesmo Wi-Fi (ou anfitrião em Web).");
       $("connectStatus").textContent = msg;
       flowMsg(msg, st === "failed");
     }
@@ -977,15 +972,33 @@ function roomInfo() {
    tocar numa sala preenche o código e entra. Texto via textContent
    (nome/time vêm da rede = entrada não confiável). */
 function setJoinStatus(text, isError) {
-  /* 1.0.8: status de entrada FORA do convite manual recolhido e
-     também no fluxo do topo — tocar numa sala sempre mostra algo. */
+  /* Status de entrada num lugar só, embaixo da lista de salas.
+     Antes também ia para o banner do topo e o erro aparecia
+     duplicado e cortado no celular (print Diego, 20 dez 2026). */
   const el = $("joinStatus");
   if (el) {
     el.textContent = text || "";
     el.classList.toggle("error", !!isError);
   }
-  if (text) flowMsg(text, isError);
+  flowMsg("");
 }
+/* Diagnóstico da entrada numa linha só: o print do próximo teste
+   diz em que etapa parou (pedido, resposta, candidatos, ICE). */
+let joinDiag = null;
+function diagJoin(stage, detail) {
+  if (!joinDiag) joinDiag = { stages: [], ice: "" };
+  if (stage && !joinDiag.stages.includes(stage)) joinDiag.stages.push(stage);
+  if (detail !== undefined) joinDiag.ice = detail;
+  const el = $("joinStatus");
+  if (el) {
+    el.classList.remove("error");
+    el.textContent = "Entrando… " + joinDiag.stages.join(" ✓ ") +
+      (joinDiag.ice ? " · " + joinDiag.ice : "");
+  }
+  flowMsg("");
+}
+const candLabel = peer => peer && peer.ice && peer.ice.candidateTypes.length
+  ? "candidatos " + peer.ice.candidateTypes.join("/") : "candidatos ?";
 function isOwnRoom(r) {
   return !!(r && ownRoom && r.code === ownRoom.code &&
     r.hostId === ownRoom.hostId);
@@ -1044,7 +1057,7 @@ function renderRoomList(rooms) {
       : joining ? "Entrando…" : "Entrar →";
     b._meta.textContent = [r.gameMode, r.map,
       r.players + "/" + r.slots + " jogadores",
-      r.netMode === "internet" ? "Internet" : "LAN",
+      netModeLabel(r.netMode),
       r.started ? "partida em andamento" : "aguardando"].filter(Boolean).join(" · ");
     b.onclick = () => {
       if (own) {
@@ -1107,11 +1120,13 @@ async function openRoom(code) {
       const pp = { peer, clientId, joined: false, answered: true };
       pendingPeers.push(pp);
       wireHostPeer(peer, pp);
+      $("roomStatus").textContent = "Um jogador tocou na sua sala: " +
+        "convite enviado (" + candLabel(peer) + "), aguardando a resposta…";
       flowMsg("Um jogador tocou na sua sala e está conectando…");
     },
     onStatus: (st, info) => {
       if (st === "answered") $("roomStatus").textContent =
-        "Jogador conectando pela lista de salas…";
+        "Resposta recebida, abrindo a ligação direta…";
       if (st === "peer-error" || st === "answer-error")
         $("roomStatus").textContent = "⚠ " + info;
     },
@@ -1123,7 +1138,7 @@ async function openRoom(code) {
   try {
     await roomHost.open();
     const msg = "Sala aberta (" +
-      (netMode === "internet" ? "Internet/STUN" : "LAN, mesmo Wi-Fi") +
+      (netMode === "internet" ? "Web, redes diferentes" : "LAN, mesmo Wi-Fi") +
       "): no celular/computador, Entrar numa partida e tocar na sua " +
       "sala em Salas abertas.";
     $("roomStatus").textContent = msg;
@@ -1158,7 +1173,7 @@ async function generateInvite() {
   inviteGenerating = true;
   const netMode = renderNetMode();
   const waiting = netMode === "internet"
-    ? "Partida criada. Descobrindo endereço público (STUN) para gerar o convite…"
+    ? "Partida criada. Descobrindo endereços de ligação para gerar o convite…"
     : "Partida criada. Gerando o código de convite…";
   $("inviteStatus").textContent = waiting;
   flowMsg(waiting);
@@ -1168,7 +1183,7 @@ async function generateInvite() {
       mode: netMode,
       onIceState: state => {
         if (state === "discovering")
-          $("inviteStatus").textContent = "descobrindo endereço público (STUN)…";
+          $("inviteStatus").textContent = "descobrindo endereços de ligação…";
       },
     });
     const clientId = "lan" + Math.random().toString(36).slice(2, 9);
@@ -1182,7 +1197,7 @@ async function generateInvite() {
     const copied = await copyCodeValue(peer.offerCode, $("btnCopyOffer"),
                                        "offerCode", true);
     const done = (peer.warning ? "⚠ " + peer.warning + " " : "") +
-      "Convite pronto (" + (netMode === "internet" ? "Internet/STUN" : "LAN") +
+      "Convite pronto (" + netModeLabel(netMode) +
       ")" + (copied
         ? " e já copiado: envie ao outro jogador."
         : ": clique em Copiar convite e envie ao outro jogador.") +
@@ -1235,7 +1250,7 @@ $("btnConnect").onclick = async () => {
   } catch (e) {
     const msg = "Não consegui conectar com esse código de resposta: " +
       e.message + " Confira se colou o código inteiro e se os dois estão " +
-      "no mesmo modo de rede (LAN ou Internet).";
+      "no mesmo modo de rede (LAN ou Web).";
     $("connectStatus").textContent = "⚠ " + msg; flowMsg(msg, true);
   }
 };
@@ -1273,7 +1288,11 @@ function failJoinAttempt(message) {
   clientLeaving = false;
   clientRoomCode = null;
   joiningRoomCode = null;
-  setJoinStatus("⚠ " + message, true);
+  const diag = joinDiag && joinDiag.stages.length
+    ? " (parou em: " + joinDiag.stages.join(" ✓ ") +
+      (joinDiag.ice ? " · " + joinDiag.ice : "") + ")" : "";
+  joinDiag = null;
+  setJoinStatus("⚠ " + message + diag, true);
   renderRoomList(lastRooms);
 }
 function armJoinWatchdog(ms, phase) {
@@ -1282,7 +1301,7 @@ function armJoinWatchdog(ms, phase) {
     if (client && client.yourId) return;
     failJoinAttempt("a sala não confirmou a entrada (" + phase + "). " +
       "Confirme que os dois aparelhos estão na mesma rede escolhida " +
-      "(LAN = mesmo Wi-Fi; senão o anfitrião cria em Internet) e " +
+      "(LAN = mesmo Wi-Fi; senão o anfitrião cria em Web) e " +
       "toque na sala de novo. Se continuar, use o convite manual.");
   }, ms);
   if (joinWatchdog && joinWatchdog.unref) joinWatchdog.unref();
@@ -1295,6 +1314,7 @@ function makeClientSession() {
         myId = msg.yourId;
         clientReconnects = 0;
         finishJoinAttempt();
+        joinDiag = null;
         setJoinStatus("Conectado! Você entrou na sala. Marque Estou " +
           "pronto e aguarde o anfitrião começar.");
         renderClientLobby();
@@ -1318,7 +1338,7 @@ function makeClientSession() {
 }
 function wireClientPeer(peer) {
   peer.onopen = () => {
-    if (!game.on) setJoinStatus("Ligação aberta, entrando na sala…");
+    if (!game.on) diagJoin("ligação aberta");
     if (client) client.hello(profile());
   };
   peer.onmessage = raw => client && client.handle(NET.parseMsg(raw));
@@ -1348,14 +1368,15 @@ function wireClientPeer(peer) {
   };
   peer.onstate = s => {
     if (!client || client.yourId) return;
+    if (["checking", "connected", "completed"].includes(s))
+      diagJoin(null, "ICE " + s);
     if (s === "failed") {
       failJoinAttempt("a ligação direta falhou (ICE failed). " +
         (renderNetMode() === "internet"
-          ? "NAT fechado/CGNAT pode impedir a ligação direta (sem TURN ainda). Tente de novo ou use o convite manual."
-          : "Confirme que os dois estão no mesmo Wi-Fi — ou o anfitrião cria a sala em Internet — e toque na sala de novo."));
+          ? "A ligação direta e o relay falharam. Tente de novo ou use o convite manual."
+          : "Confirme que os dois estão no mesmo Wi-Fi — ou o anfitrião cria a sala em Web — e toque na sala de novo."));
     } else if (s === "disconnected") {
-      setJoinStatus("Ligação instável com a sala — aguardando ela " +
-        "confirmar a entrada…");
+      diagJoin(null, "ICE disconnected, aguardando…");
     } else if (s === "closed" && joiningRoomCode) {
       failJoinAttempt("a ligação com a sala fechou antes de entrar. " +
         "Toque na sala de novo na lista.");
@@ -1393,8 +1414,8 @@ async function joinRoom(isReconnect, room) {
   clientRoomCode = code;
   if (!isReconnect) clientReconnects = 0;
   renderRoomList(lastRooms);
-  setJoinStatus((isReconnect ? "Reconectando" : "Entrando") +
-    " na sala… procurando o anfitrião.");
+  joinDiag = null;
+  diagJoin(isReconnect ? "reconectando" : "procurando a sala");
   armJoinWatchdog(joinWatchdogMs, "sem resposta da sala");
   try {
     clientLeaving = true;
@@ -1406,20 +1427,19 @@ async function joinRoom(isReconnect, room) {
       code,
       onPeer: peer => { clientPeer = peer; wireClientPeer(peer); },
       onStatus: st => {
-        if (st === "found")
-          setJoinStatus("Sala achada, conectando…");
+        if (st === "found") diagJoin("sala achada, pedido enviado");
         else if (st === "answered")
-          setJoinStatus("Sala respondeu, abrindo a ligação direta…");
+          diagJoin("sala respondeu, resposta enviada");
+        else if (st === "ack") diagJoin("anfitrião confirmou");
       },
     });
     const result = await roomClient.join();
     if (!joiningRoomCode) return; // watchdog/ICE já encerrou com erro visível
-    // o modo de rede é o do anfitrião (LAN mesmo Wi-Fi ou Internet)
+    // o modo de rede é o do anfitrião (LAN mesmo Wi-Fi ou Web)
     menuOptions.netMode = NET.normalizeNetMode(result.netMode);
     saveMenuOptions(); renderNetMode();
-    setJoinStatus("Ligando à sala (" +
-      (result.netMode === "internet" ? "Internet/STUN" : "LAN") +
-      ")… aguardando confirmação.");
+    diagJoin("ligando (" + netModeLabel(result.netMode) + ")",
+      candLabel(clientPeer));
     /* Sinalização respondeu não é entrar: sem welcome em 15 s,
        erro visível e cartão liberado para tocar de novo. */
     armJoinWatchdog(Math.min(15000, joinWatchdogMs),
@@ -1456,7 +1476,7 @@ $("btnJoin").onclick = async () => {
   }
   const netMode = renderNetMode();
   $("joinStatus").textContent = netMode === "internet"
-    ? "descobrindo endereço público (STUN)…"
+    ? "descobrindo endereços de ligação…"
     : "a gerar resposta…";
   try {
     clientLeaving = true;
@@ -1468,7 +1488,7 @@ $("btnJoin").onclick = async () => {
       mode: netMode,
       onIceState: state => {
         if (state === "discovering")
-          $("joinStatus").textContent = "descobrindo endereço público (STUN)…";
+          $("joinStatus").textContent = "descobrindo endereços de ligação…";
       },
     });
     wireClientPeer(clientPeer);
@@ -1478,7 +1498,7 @@ $("btnJoin").onclick = async () => {
                                        $("btnCopyAnswer"), "joinAnswer", true);
     $("joinStatus").textContent = (clientPeer.warning
       ? "⚠ " + clientPeer.warning + " " : "") +
-      "Resposta gerada (" + (netMode === "internet" ? "Internet/STUN" : "LAN") +
+      "Resposta gerada (" + netModeLabel(netMode) +
       ")" + (copied
         ? " e já copiada: devolva ao anfitrião e aguarde ele conectar."
         : ": clique em Copiar resposta, devolva ao anfitrião e aguarde.");
@@ -1487,7 +1507,7 @@ $("btnJoin").onclick = async () => {
   } catch (e) {
     const msg = "Não consegui gerar a resposta: " + e.message +
       " Confira se colou o convite inteiro e se os dois estão no mesmo " +
-      "modo de rede (LAN ou Internet).";
+      "modo de rede (LAN ou Web).";
     $("joinStatus").textContent = "⚠ " + msg; flowMsg(msg, true);
   }
 };

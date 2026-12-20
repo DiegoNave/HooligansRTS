@@ -851,8 +851,9 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
 
 /* ---------- LAN x Internet (STUN) com RTCPeerConnection mock ---------- */
 {
-  ok(NET.iceServersForMode("lan").length === 0,
-    "LAN continua sem STUN (iceServers vazio, só candidatos host)");
+  const lanIce = JSON.stringify(NET.iceServersForMode("lan"));
+  ok(lanIce.includes("stun:") && lanIce.includes("turn:openrelay.metered.ca:443"),
+    "0.7.1: LAN também leva STUN + TURN de reserva (host .local sozinho não abria)");
   const stun = NET.iceServersForMode("internet");
   ok(stun.length >= 2 && JSON.stringify(stun).includes("stun:stun.l.google.com:19302"),
     "Internet usa STUN público conhecido + reserva");
@@ -898,13 +899,12 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
     async setRemoteDescription(desc) { this.remoteDescription = desc; }
     close() {}
   }
-  // LAN: sem STUN, código LAN
+  // LAN: STUN+TURN de reserva, código continua LAN
   MockPC.nextSdp = fakeSdp; MockPC.gatherMs = 1;
   const lanPeer = await NET.createHostPeer({ mode: "lan", RTCPeerConnection: MockPC });
-  ok(configs.at(-1).iceServers.length === 0 &&
-     (await NET.decodeSignal(lanPeer.offerCode, "offer")).net === "lan" &&
-     !lanPeer.warning,
-    "host LAN: iceServers vazio e código LAN inalterado");
+  ok(JSON.stringify(configs.at(-1).iceServers).includes("turn:") &&
+     (await NET.decodeSignal(lanPeer.offerCode, "offer")).net === "lan",
+    "0.7.1: host LAN com relay de reserva e código LAN");
   // Internet: STUN, espera ICE, srflx no código
   MockPC.nextSdp = srflxSdp; MockPC.gatherMs = 15;
   const states = [];
@@ -933,7 +933,7 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
     await NET.createClientPeer(netPeer.offerCode,
       { mode: "lan", RTCPeerConnection: MockPC });
   } catch (e) { modeErr = e.message; }
-  ok(/modo de rede divergente/.test(modeErr) && /Internet/.test(modeErr),
+  ok(/modo de rede divergente/.test(modeErr) && /Web/.test(modeErr),
     "convite Internet em modo LAN avisa a divergência");
   modeErr = "";
   try { await lanPeer.acceptAnswer(clientPeer.answerCode); }
@@ -945,10 +945,33 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
   const slowPeer = await NET.createHostPeer({ mode: "internet",
     RTCPeerConnection: MockPC, iceTimeoutMs: 20 });
   ok(slowPeer.ice.timedOut && !slowPeer.ice.hasSrflx &&
-     /Sem endereço público/.test(slowPeer.warning) &&
-     /CGNAT/.test(slowPeer.warning) && /sem TURN/.test(slowPeer.warning) &&
+     /Só endereço local/.test(slowPeer.warning) &&
+     /STUN\/TURN não responderam/.test(slowPeer.warning) &&
      slowPeer.warning.length < 110 && slowPeer.offerCode.startsWith("HMP2."),
-    "timeout sem srflx gera código com aviso curto NAT/CGNAT/sem TURN");
+    "timeout sem srflx/relay gera código com aviso curto");
+}
+
+/* ---------- 0.7.1: candidatos host/srflx/relay no código ---------- */
+{
+  // PC com muitas interfaces: 8 host IPv6/link-local antes do útil;
+  // o teto antigo de 6 cortava srflx/relay e o host IPv4
+  let many = fakeSdp.replace("a=ice-ufrag",
+    Array.from({ length: 8 }, (_, i) =>
+      "a=candidate:f" + i + " 1 udp 1 fe80::" + i + " 500" + i +
+      " typ host generation 0\r\n").join("") +
+    "a=candidate:9 1 udp 1 203.0.113.7 6000 typ srflx raddr 192.168.0.10 rport 5000\r\n" +
+    "a=candidate:10 1 udp 1 198.51.100.9 3478 typ relay raddr 203.0.113.7 rport 6000\r\n" +
+    "a=ice-ufrag");
+  const code2 = await NET.encodeSignal("offer", { type: "offer", sdp: many }, "lan");
+  const dec2 = await NET.decodeSignal(code2, "offer");
+  const candLines = dec2.sdp.split("\r\n").filter(l => l.startsWith("a=candidate:"));
+  ok(dec2.candidateTypes.includes("host") &&
+     dec2.candidateTypes.includes("srflx") &&
+     dec2.candidateTypes.includes("relay") && candLines.length <= 12,
+    "0.7.1: código leva host+srflx+relay mesmo com muitas interfaces");
+  ok(candLines[0].includes("192.168.0.10") &&
+     dec2.sdp.includes("a=end-of-candidates"),
+    "0.7.1: host IPv4 primeiro e SDP fechado com end-of-candidates");
 }
 
 /* ---------- sessão host/cliente com canais mock ---------- */
@@ -2458,6 +2481,39 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   ok(hostPeers.length === 1 && hostPeers[0].mode === "internet" &&
      hostPeers[0].answeredWith === "HMP2.resposta-fake",
     "0.8: resposta volta pela sala e anfitrião aceita");
+
+  // 0.7.1: primeiro answer perdido (QoS 0) -> reenvio até o ack
+  {
+    const host3 = new NET.RoomHost({
+      code: "7777", netMode: "lan", signaling: mockSignaling(), probeMs: 1,
+      makePeer: async () => fakeHostPeer(), onPeer: () => {},
+    });
+    await host3.open();
+    const sig = mockSignaling();
+    const origPublish = sig.publish.bind(sig);
+    let answersSeen = 0, dropped = 0;
+    sig.publish = (topic, payload, retain) => {
+      const o = typeof payload === "string" ? JSON.parse(payload) : payload;
+      if (o && o.t === "answer") {
+        answersSeen++;
+        if (answersSeen === 1) { dropped++; return true; } // perdido
+      }
+      return origPublish(topic, payload, retain);
+    };
+    const client3 = new NET.RoomClient({
+      code: "7777", signaling: sig, answerResendMs: 30,
+      makePeer: async () => fakeClientPeer(), onPeer: () => {},
+    });
+    await client3.join(3000);
+    await new Promise(r => setTimeout(r, 200));
+    ok(dropped === 1 && answersSeen >= 2 && client3._acked === true,
+      "0.7.1: answer perdido é reenviado e o ack do anfitrião para o reenvio");
+    const seenAfterAck = answersSeen;
+    await new Promise(r => setTimeout(r, 120));
+    ok(answersSeen === seenAfterAck,
+      "0.7.1: depois do ack, nenhum answer a mais");
+    client3.close(); host3.close();
+  }
 
   // código errado: erro claro, sem travar
   const lost = new NET.RoomClient({

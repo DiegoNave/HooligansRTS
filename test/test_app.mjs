@@ -104,9 +104,7 @@ const debugLayerButtons = ["shops", "bars", "bricks", "weapons"].map(t => {
 const menuButtons = ["torcida", "historia", "briga", "opcoes", "sobre"].map(t => {
   const b = el("button"); b.dataset.menuPanel = t; return b;
 });
-const netModeButtons = ["lan", "internet"].map(t => {
-  const b = el("button"); b.dataset.netMode = t; return b;
-});
+const netModeButtons = []; // 0.7.1: caixa de seleção LAN/Web, sem botões
 const radialButtons = ["brick", "loot", "chant", "thrash"].map(t => {
   const b = el("button"); b.dataset.radial = t; return b;
 });
@@ -953,20 +951,23 @@ document.getElementById("optDebugger").dispatch("change");
 
 /* ---------- HUD + radial da loja + atalho + seletor LAN/Internet ---------- */
 {
-  // seletor de rede persiste e explica privacidade do STUN
-  netModeButtons.find(b => b.dataset.netMode === "internet").click();
+  // caixa de seleção LAN/Web persiste e explica o relay de reserva
+  const netSel = document.getElementById("netModeSelect");
+  netSel.value = "internet";
+  netSel.onchange({ target: netSel });
   ok(app.menuOptions.netMode === "internet" &&
      JSON.parse(storageData.hooligans_mp_options_v1).netMode === "internet" &&
-     netModeButtons.find(b => b.dataset.netMode === "internet")
-       .getAttribute("aria-pressed") === "true" &&
-     /endereço público/.test(document.getElementById("netModeHint").textContent) &&
-     /NAT fechado\/CGNAT pode bloquear/.test(
+     netSel.value === "internet" &&
+     /Web: aparelhos em redes diferentes/.test(document.getElementById("netModeStatus").textContent) &&
+     /relay público só se não abrir/.test(
        document.getElementById("netModeHint").textContent) &&
      document.getElementById("netModeHint").textContent.length < 140,
-    "seletor Internet (STUN) persiste com aviso curto de NAT");
-  netModeButtons.find(b => b.dataset.netMode === "lan").click();
-  ok(app.menuOptions.netMode === "lan",
-    "seletor volta para LAN (sem STUN)");
+    "0.7.1: caixa de seleção Web persiste com aviso curto do relay");
+  netSel.value = "lan";
+  netSel.onchange({ target: netSel });
+  ok(app.menuOptions.netMode === "lan" && netSel.value === "lan" &&
+     /mesmo Wi-Fi/.test(document.getElementById("netModeStatus").textContent),
+    "0.7.1: caixa de seleção volta para LAN (mesmo Wi-Fi)");
 
   document.getElementById("btnStart").click(); // mp1
   ok(app.game.on && app.game.map.id === "mp1", "partida para testar o HUD");
@@ -1449,7 +1450,7 @@ document.getElementById("optDebugger").dispatch("change");
     "sem dados, Opções responde (volume dos SFX)");
   ok(indexHtml.includes('document.addEventListener("error"') &&
      indexHtml.indexOf('document.addEventListener("error"') <
-       indexHtml.indexOf('src="data/maps.js?v=0.7"'),
+       indexHtml.indexOf('src="data/maps.js?v=0.7.1"'),
     "fallback de imagem quebrada registrado antes dos scripts de dados");
 }
 
@@ -1554,10 +1555,12 @@ ok(read("index.html").includes('id="touchBar"') &&
    read("app.js").includes('addEventListener("touchmove"'),
   "1.0.8 touch: toque seleciona/chão move/longo radial + botões pequenos correr/parar/cantar/selecionar todas/soltar");
 ok(read("index.html").includes('class="titleVersion"') &&
-   read("index.html").includes(">v0.7<") &&
-   read("index.html").includes('class="aboutVersion">versão 0.7') &&
+   read("index.html").includes(">v0.7.1<") &&
+   read("index.html").includes('class="aboutVersion">versão 0.7.1') &&
+   read("index.html").includes('id="netModeSelect"') &&
+   read("index.html").includes('<option value="internet">Web</option>') &&
    read("style.css").includes(".titleVersion{position:absolute"),
-  "0.7: versão ao lado de STORM OVER EUROPE no título");
+  "0.7.1: versão ao lado de STORM OVER EUROPE + caixa LAN/Web");
 
 ok(read("style.css").includes('body[data-layout="vertical"] #touchBar{right:5px;bottom:5px;gap:4px;') &&
    read("style.css").includes('width:96px;min-width:0;') &&
@@ -1618,7 +1621,7 @@ ok(read("style.css").includes('body[data-layout="vertical"][data-mp-mode="host"]
     join: async () => ({ netMode: "lan" }), close() {} }));
   card1.click();
   ok(card1.disabled === true && card1._act.textContent.includes("Entrando") &&
-     /Entrando na sala/.test(document.getElementById("joinStatus").textContent),
+     /Entrando… procurando a sala/.test(document.getElementById("joinStatus").textContent),
     "1.0.8: tocar na sala mostra Entrando… na hora");
   await new Promise(r => setTimeout(r, 70));
   ok(/não confirmou a entrada/.test(
