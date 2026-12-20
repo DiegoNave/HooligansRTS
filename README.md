@@ -1,6 +1,37 @@
 # Hooligans — variante multiplayer P2P LAN/Internet (engine_mp)
 
-**Versão 1.0.4** — correção de veículos (Diego, 19 dez 2026): só o
+**Versão 1.0.6** — multi-broker rápido + enxugamento (Diego, 20 dez
+2026, prints PC/celular). Testado de verdade: EMQX responde ponta a
+ponta (sala real vista no lobby); Mosquitto/HiveMQ dão timeout desta
+rede — e a sinalização esperava TODOS os brokers (timeout de 8 s)
+antes de assinar/publicar. Agora `connect()` resolve no **primeiro**
+broker que conectar, os demais seguem em background (com nova
+tentativa), a presença é **republicada ao conectar cada broker** e o
+heartbeat da presença caiu para **5 s**. CSS/JS do `index.html` com
+cache-busting `?v=1.0.6` (texto antigo no print era cache). Sala
+aguardando compacta no fluxo da coluna, **convite manual recolhido**
+como reserva discreta (anfitrião e cliente) e painel cliente
+vertical enxuto: lista de salas visível, sem steps/detalhes, botões
+menores, nenhum texto de código na tela. **Controles touch novos**
+(vertical/smartphone, pedido de Diego): toque seleciona, toque no
+chão move a seleção (em inimigo ataca), toque longo abre o radial,
+arrastar move a câmera; botões na tela **Correr** (liga/desliga),
+**Parar**, **Cantar**, **Depurador** e **Soltar seleção** (como
+clique esquerdo no vazio). Mouse segue como no original. Antes:
+**1.0.5** — lobby de
+salas abertas (Diego, 20 dez 2026, prints do celular: sala não
+achada e painel vertical cortado). **Entrar numa
+partida** mostra a lista **Salas abertas** ao vivo (time/anfitrião,
+modo, mapa, jogadores/slots, LAN/Internet); tocar numa sala entra
+direto. **Criar partida** mantém todas as opções anteriores e anuncia
+a sala na lista. O código de 4 dígitos saiu temporariamente da
+interface (continua interno, como chave da sala). Causa provável da
+sala não achada: cada aparelho pegava o primeiro broker MQTT que
+respondesse — anfitrião num broker e celular em outro nunca se viam;
+agora a sinalização publica/assina em **todos os brokers** ao mesmo
+tempo (com dedupe), e presença com relógio do aparelho torto não é
+mais descartada. Painel cliente vertical sem corte (linha/lista
+dentro da largura do cartão). Antes: **1.0.4** — correção de veículos (Diego, 19 dez 2026): só o
 veículo da cor bronze (`Vehicle022-manta`) é pilotável; todos os
 outros modelos `HLTCar` (golf, bmwblue, babybenz, jeep, trabant,
 2cv, boxer, biker, tram, bus2) são cenário estático com colisão,

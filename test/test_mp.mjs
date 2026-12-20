@@ -2392,9 +2392,11 @@ const flush = () => new Promise(res => setTimeout(res, 5));
         this.topics.add(topic);
         if (!hub.subs.has(topic)) hub.subs.set(topic, new Set());
         hub.subs.get(topic).add(this);
-        if (hub.retained.has(topic) && hub.retained.get(topic))
-          queueMicrotask(() => this.onMessage &&
-            this.onMessage(topic, hub.retained.get(topic), true));
+        const match = t => topic.endsWith("/+/presence")
+          ? /^hooligansrts\/v1\/room\/\d{4}\/presence$/.test(t) : t === topic;
+        for (const [t, v] of hub.retained)
+          if (v && match(t))
+            queueMicrotask(() => this.onMessage && this.onMessage(t, v, true));
       },
       unsubscribe(topic) {
         this.topics.delete(topic);
@@ -2403,7 +2405,10 @@ const flush = () => new Promise(res => setTimeout(res, 5));
       publish(topic, payload, retain) {
         const text = typeof payload === "string" ? payload : JSON.stringify(payload);
         if (retain) { if (text) hub.retained.set(topic, text); else hub.retained.delete(topic); }
-        for (const sub of [...(hub.subs.get(topic) || [])])
+        const targets = new Set(hub.subs.get(topic) || []);
+        if (/^hooligansrts\/v1\/room\/\d{4}\/presence$/.test(topic))
+          for (const s of hub.subs.get(NET.ROOM_PRESENCE_WILDCARD) || []) targets.add(s);
+        for (const sub of targets)
           queueMicrotask(() => sub.onMessage && sub.onMessage(topic, text, !!retain));
         return true;
       },
@@ -2420,6 +2425,8 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   const hostPeers = [];
   const roomHost = new NET.RoomHost({
     code: "1234", netMode: "internet", signaling: mockSignaling(),
+    info: () => ({ name: "Diego", team: "Meneslândia", gameMode: "Last Man Standing",
+      map: "Small Brawl", players: 1, slots: 4 }),
     probeMs: 1,
     makePeer: async opts => {
       const peer = fakeHostPeer(); peer.mode = opts.mode;
@@ -2459,8 +2466,8 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   });
   let lostErr = "";
   try { await lost.join(300); } catch (e) { lostErr = e.message; }
-  ok(/não achei sala com o código 9998/.test(lostErr),
-    "0.8: código sem sala dá erro claro");
+  ok(/não achei a sala/.test(lostErr) && !/9998|dígitos/.test(lostErr),
+    "1.0.6: sala não achada dá erro claro, sem texto de código");
   lost.close();
 
   // código fixo em uso é recusado; automático sorteia outro
@@ -2544,6 +2551,152 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   const stranger = hs.addClient("c3", { name: "Outro", shirt: 8, emblem: 3,
     token: "token-outro-999" });
   ok(stranger === null, "0.8: estranho não entra em partida começada");
+}
+
+/* ---------- 1.0.5 lobby de salas + multi-broker (print Diego) ---------- */
+{
+  // relógio torto não esconde a sala
+  const now = Date.now();
+  ok(NET.freshPresence({ t: "host", hostId: "abc12345", ts: now + 5 * 60000 }, now),
+    "1.0.5: presença com relógio adiantado continua válida");
+  ok(!NET.freshPresence({ t: "host", hostId: "abc12345", ts: now - 5 * 60000 }, now),
+    "1.0.5: presença velha (sem heartbeat) expira");
+  const info = NET.sanitizeRoomInfo({ name: "x".repeat(80), players: 99, slots: 0 });
+  ok(info.name.length === 32 && info.players === 8 && info.slots === 2,
+    "1.0.5: dados da sala saneados/limitados");
+
+  // lobby lista salas abertas via curinga, some quando fecha
+  const hub2 = { retained: new Map(), subs: new Map() };
+  const mkSig = () => {
+    const sig = { onMessage: null, onReconnect: null, topics: new Set(),
+      async connect() { return "mock://b"; },
+      subscribe(topic) {
+        this.topics.add(topic);
+        if (!hub2.subs.has(topic)) hub2.subs.set(topic, new Set());
+        hub2.subs.get(topic).add(this);
+        const match = t => topic === NET.ROOM_PRESENCE_WILDCARD
+          ? /^hooligansrts\/v1\/room\/\d{4}\/presence$/.test(t) : t === topic;
+        for (const [t, v] of hub2.retained) if (v && match(t))
+          queueMicrotask(() => this.onMessage && this.onMessage(t, v, true));
+      },
+      unsubscribe(topic) { this.topics.delete(topic); hub2.subs.get(topic)?.delete(this); },
+      publish(topic, payload, retain) {
+        const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+        if (retain) { if (text) hub2.retained.set(topic, text); else hub2.retained.delete(topic); }
+        const targets = new Set(hub2.subs.get(topic) || []);
+        if (/^hooligansrts\/v1\/room\/\d{4}\/presence$/.test(topic))
+          for (const s of hub2.subs.get(NET.ROOM_PRESENCE_WILDCARD) || []) targets.add(s);
+        for (const sub of targets)
+          queueMicrotask(() => sub.onMessage && sub.onMessage(topic, text, !!retain));
+        return true;
+      },
+      close() { for (const t of this.topics) this.unsubscribe(t); } };
+    return sig;
+  };
+  const host2 = new NET.RoomHost({ code: "3481", netMode: "internet",
+    signaling: mkSig(), probeMs: 1, makePeer: async () => fakeHostPeer(),
+    info: () => ({ name: "Diego", team: "Meneslândia",
+      gameMode: "Hold The Cup", map: "River Crossings", players: 2, slots: 4 }) });
+  await host2.open();
+  let listed = [];
+  const browser = new NET.RoomBrowser({ signaling: mkSig(),
+    onRooms: rooms => { listed = rooms; } });
+  await browser.start(); await flush();
+  ok(listed.length === 1 && listed[0].code === "3481" &&
+     listed[0].team === "Meneslândia" && listed[0].gameMode === "Hold The Cup" &&
+     listed[0].players === 2 && listed[0].slots === 4,
+    "1.0.5: lobby lista sala aberta com time/modo/jogadores");
+  host2.close(); await flush();
+  ok(listed.length === 0, "1.0.5: sala fechada some da lista");
+  browser.close();
+
+  // multi-broker: publica/assina em todos, dedupe do mesmo recado
+  const sockets2 = [];
+  class MockWS2 {
+    constructor(url, proto) { this.url = url; sockets2.push(this);
+      queueMicrotask(() => this.onopen && this.onopen()); }
+    send(bytes) {
+      const { packets } = NET.mqttDecode(new Uint8Array(bytes));
+      for (const pkt of packets) {
+        if (pkt.type === 1)
+          queueMicrotask(() => this.onmessage &&
+            this.onmessage({ data: new Uint8Array([0x20, 2, 0, 0]).buffer }));
+        else if (pkt.type === 3)
+          queueMicrotask(() => this.onmessage && this.onmessage(
+            { data: bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) }));
+      }
+    }
+    close() { if (this.onclose) this.onclose(); }
+  }
+  const got2 = [];
+  const multi = new NET.MultiBrokerSignaling({
+    brokers: ["wss://a.invalid/mqtt", "wss://b.invalid/mqtt"],
+    WebSocket: MockWS2, onMessage: (t, p) => got2.push([t, p]) });
+  multi.subscribe(NET.ROOM_PRESENCE_WILDCARD);
+  await multi.connect();
+  ok(multi.connected && sockets2.length === 2,
+    "1.0.5: sinalização conecta em todos os brokers (sem desencontro)");
+  multi.publish("hooligansrts/v1/room/3481/presence", { t: "host" }, true);
+  await flush();
+  ok(got2.length === 1, "1.0.5: mesmo recado de vários brokers é entregue uma vez");
+  multi.close();
+}
+
+/* ---------- 1.0.6 multi-broker rápido (EMQX ok, outros timeout) ---------- */
+{
+  const sockets3 = [];
+  class MockWS3 {
+    constructor(url, proto) {
+      this.url = url; this.sent = []; sockets3.push(this);
+      queueMicrotask(() => this.onopen && this.onopen());
+    }
+    send(bytes) {
+      const { packets } = NET.mqttDecode(new Uint8Array(bytes));
+      for (const pkt of packets) {
+        this.sent.push(pkt);
+        if (pkt.type === 1 && this.url.includes("fast"))
+          queueMicrotask(() => this.connack());
+      }
+    }
+    connack() {
+      if (this.onmessage)
+        this.onmessage({ data: new Uint8Array([0x20, 2, 0, 0]).buffer });
+    }
+    close() { if (this.onclose) this.onclose(); }
+  }
+  const brokerHits = [];
+  const multi3 = new NET.MultiBrokerSignaling({
+    brokers: ["wss://fast.invalid/mqtt", "wss://slow.invalid/mqtt"],
+    WebSocket: MockWS3,
+    onBrokerConnected: url => brokerHits.push(url) });
+  multi3.subscribe(NET.ROOM_PRESENCE_WILDCARD);
+  // resolve no primeiro broker, sem esperar o lento (timeout de 8 s)
+  const winner = await Promise.race([
+    multi3.connect(),
+    new Promise(res => setTimeout(() => res("TIMEOUT-TESTE"), 1000))]);
+  ok(winner === "wss://fast.invalid/mqtt" && multi3.connected,
+    "1.0.6: connect resolve no primeiro broker (não espera todos)");
+  multi3.publish("hooligansrts/v1/room/9653/presence",
+    { t: "host", hostId: "abc12345", ts: Date.now() }, true);
+  const fast = sockets3.find(x => x.url.includes("fast"));
+  const slow = sockets3.find(x => x.url.includes("slow"));
+  ok(fast.sent.some(pkt => pkt.type === 3 &&
+       pkt.topic.endsWith("/presence") && pkt.retain),
+    "1.0.6: presença publicada já no primeiro broker");
+  ok(!slow.sent.some(pkt => pkt.type === 3),
+    "1.0.6: broker lento ainda em background, sem travar");
+  slow.connack(); await flush();
+  ok(slow.sent.some(pkt => pkt.type === 8) &&
+     slow.sent.some(pkt => pkt.type === 3 &&
+       pkt.topic.endsWith("/presence") && pkt.retain),
+    "1.0.6: ao conectar o broker tardio, assina e republica a presença nele");
+  ok(brokerHits.length === 2,
+    "1.0.6: onBrokerConnected avisa cada broker que conecta");
+  multi3.close();
+  const netSrc = fs.readFileSync(path.join(ROOT, "net.js"), "utf8");
+  ok(netSrc.includes("setInterval(() => this._publishPresence(), 5000)") &&
+     !netSrc.includes("Promise.allSettled"),
+    "1.0.6: heartbeat de presença 5 s e sem allSettled esperando todos");
 }
 
 /* ---------- 0.9 polimento: determinismo, anti-travamento, CPU estável ---------- */

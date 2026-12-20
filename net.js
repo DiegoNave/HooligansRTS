@@ -1,8 +1,8 @@
 "use strict";
 /* Rede P2P LAN/Internet: WebRTC DataChannel em estrela, host
-   autoritativo. Sala por código de 4 dígitos (0.8): broker MQTT
+   autoritativo. Sala anunciada na lista Salas abertas: broker MQTT
    público sobre WebSocket só troca a sinalização (offer/answer)
-   num tópico por código; o jogo em si continua direto P2P, sem
+   num tópico por sala; o jogo em si continua direto P2P, sem
    servidor próprio nem conta. Código manual HMP2 fica de reserva.
    LAN: iceServers vazio, só candidatos host. Internet: STUN público
    para descobrir candidato srflx (endereço público) e incluí-lo no
@@ -647,12 +647,11 @@
     return peer;
   }
 
-  /* ---------- sala por código de 4 dígitos (MQTT público) ----------
+  /* ---------- sala anunciada na lista (MQTT público) ----------
      Sem servidor próprio: um broker MQTT público sobre WebSocket
      (EMQX/Mosquitto/HiveMQ, anônimo) só carrega a sinalização
-     WebRTC num tópico por código de sala. Quem souber o código
-     pode tentar entrar — é uma senhazinha de sala entre amigos,
-     não uma conta. O jogo (comandos/snapshots) vai direto P2P. */
+     WebRTC num tópico por sala (chave interna, nunca mostrada).
+     O jogo (comandos/snapshots) vai direto P2P. */
   const MQTT_BROKERS = [
     "wss://broker.emqx.io:8084/mqtt",
     "wss://test.mosquitto.org:8081/mqtt",
@@ -664,6 +663,7 @@
   };
   const generateRoomCode = rand =>
     String(Math.floor((rand || Math.random)() * 10000)).padStart(4, "0");
+  const ROOM_PRESENCE_WILDCARD = "hooligansrts/v1/room/+/presence";
   const roomTopics = code => ({
     presence: "hooligansrts/v1/room/" + code + "/presence",
     toHost: "hooligansrts/v1/room/" + code + "/to-host",
@@ -874,9 +874,155 @@
     try { const o = JSON.parse(raw); return o && typeof o === "object" ? o : null; }
     catch (e) { return null; }
   };
-  const freshPresence = (o, now) => !!o && o.t === "host" &&
-    typeof o.hostId === "string" && /^[a-z0-9]{6,32}$/.test(o.hostId) &&
-    typeof o.ts === "number" && Math.abs((now || Date.now()) - o.ts) < 45000;
+  /* Relógio do celular pode estar adiantado/atrasado: aceita presença
+     com ts até 10 min no futuro e até 2 min no passado (heartbeat 5 s).
+     Antes era ±45 s — relógio torto fazia a sala "não existir". */
+  const freshPresence = (o, now) => {
+    if (!o || o.t !== "host" || typeof o.hostId !== "string" ||
+        !/^[a-z0-9]{6,32}$/.test(o.hostId) || typeof o.ts !== "number")
+      return false;
+    const t = now || Date.now();
+    return t - o.ts < 120000 && o.ts - t < 600000;
+  };
+  const cleanRoomText = (v, max) =>
+    typeof v === "string" ? v.replace(/[\u0000-\u001f\u007f]/g, "").slice(0, max || 40) : "";
+  const sanitizeRoomInfo = info => {
+    info = info && typeof info === "object" ? info : {};
+    const num = (v, lo, hi) => Number.isFinite(+v)
+      ? Math.max(lo, Math.min(hi, Math.round(+v))) : lo;
+    return {
+      name: cleanRoomText(info.name, 32), team: cleanRoomText(info.team, 40),
+      gameMode: cleanRoomText(info.gameMode, 40),
+      map: cleanRoomText(info.map, 48),
+      players: num(info.players, 1, 8), slots: num(info.slots, 2, 8),
+      started: !!info.started,
+    };
+  };
+
+  /* 1.0.5: publica/assina em TODOS os brokers ao mesmo tempo
+     (dedupe), senão anfitrião num broker e celular em outro nunca
+     se veem. 1.0.6 (testado de verdade: EMQX responde na hora,
+     Mosquitto/HiveMQ dão timeout desta rede): connect() resolve no
+     PRIMEIRO broker que conectar — não espera os lentos (timeout de
+     8 s travava assinar/publicar). Os demais seguem em background
+     (com nova tentativa se falharem) e, ao conectar cada um, as
+     assinaturas já valem nele e a presença retained é republicada
+     nele (onBrokerConnected avisa o RoomHost p/ republicar fresca). */
+  class MultiBrokerSignaling {
+    constructor(opts) {
+      opts = opts || {};
+      this.brokers = (opts.brokers && opts.brokers.length) ? opts.brokers : MQTT_BROKERS;
+      this.onMessage = opts.onMessage || (() => {});
+      this.onStatus = opts.onStatus || (() => {});
+      this.onReconnect = opts.onReconnect || (() => {});
+      this.onBrokerConnected = opts.onBrokerConnected || (() => {});
+      this.subscriptions = new Set();
+      this._seen = new Map();
+      this._retained = new Map(); // tópico -> payload (presença da sala)
+      this._connecting = null; this._closed = false; this._retryTimers = [];
+      this.children = this.brokers.map(url => new MqttSignaling({
+        brokers: [url], WebSocket: opts.WebSocket,
+        onMessage: (topic, payload, retain) => this._deliver(topic, payload, retain),
+        onStatus: (st, info) => {
+          if (st === "connected") {
+            this._onChildConnected(url);
+            if (this._onFirstConnected) this._onFirstConnected(url);
+          }
+          this.onStatus(st, info);
+        },
+        onReconnect: () => this.onReconnect(),
+      }));
+    }
+    get connected() { return this.children.some(c => c.connected); }
+    get broker() {
+      const c = this.children.find(x => x.connected);
+      return c ? c.broker : null;
+    }
+    _onChildConnected(url) {
+      const child = this.children.find(c => c.broker === url);
+      if (this._closed) { if (child) child.close(); return; }
+      if (child) {
+        for (const t of this.subscriptions) child.subscribe(t);
+        // presença republicada no broker que acabou de conectar
+        for (const [t, p] of this._retained) child.publish(t, p, true);
+      }
+      this.onBrokerConnected(url);
+    }
+    _deliver(topic, payload, retain) {
+      const key = topic + "\u0000" + payload;
+      const now = Date.now();
+      if (now - (this._seen.get(key) || 0) < 1500) return; // mesmo recado, outro broker
+      this._seen.set(key, now);
+      if (this._seen.size > 400)
+        for (const [k, t] of this._seen) if (now - t > 10000) this._seen.delete(k);
+      this.onMessage(topic, payload, retain);
+    }
+    _connectChild(child, onFirstFail) {
+      child.connect().catch(e => {
+        if (onFirstFail) onFirstFail(e);
+        if (this._closed) return;
+        // broker lento/fora: tenta de novo em background, sem travar
+        // quem já conectou em outro
+        const timer = setTimeout(() => {
+          if (!this._closed && !child.connected) this._connectChild(child);
+        }, 20000);
+        if (timer.unref) timer.unref();
+        this._retryTimers.push(timer);
+      });
+    }
+    connect() {
+      if (this.connected) return Promise.resolve(this.broker);
+      if (this._connecting) return this._connecting;
+      this._closed = false;
+      this._connecting = new Promise((resolve, reject) => {
+        let failures = 0, settled = false, lastErr = null;
+        this._onFirstConnected = url => {
+          if (!settled) { settled = true; resolve(url); }
+        };
+        for (const child of this.children) {
+          this._connectChild(child, e => {
+            lastErr = e; failures++;
+            if (!settled && failures >= this.children.length) {
+              settled = true;
+              reject(lastErr || new Error("nenhum broker MQTT respondeu"));
+            }
+          });
+        }
+        if (!this.children.length)
+          reject(new Error("nenhum broker MQTT respondeu"));
+      });
+      const clear = () => { this._connecting = null; };
+      this._connecting.then(clear, clear);
+      return this._connecting;
+    }
+    subscribe(topic) {
+      this.subscriptions.add(topic);
+      for (const c of this.children) c.subscribe(topic);
+    }
+    unsubscribe(topic) {
+      this.subscriptions.delete(topic);
+      for (const c of this.children) c.unsubscribe(topic);
+    }
+    publish(topic, payload, retain) {
+      if (retain) {
+        const text = typeof payload === "string" ? payload
+          : JSON.stringify(payload);
+        if (text) this._retained.set(topic, text);
+        else this._retained.delete(topic);
+      }
+      let any = false;
+      for (const c of this.children) any = c.publish(topic, payload, retain) || any;
+      return any;
+    }
+    close() {
+      this._closed = true;
+      for (const t of this._retryTimers) clearTimeout(t);
+      this._retryTimers = [];
+      for (const c of this.children) c.close();
+    }
+  }
+  const defaultSignaling = opts =>
+    opts.signaling || new MultiBrokerSignaling(opts);
 
   class RoomHost {
     constructor(opts) {
@@ -885,7 +1031,8 @@
       this.autoCode = !normalizeRoomCode(opts.code);
       this.netMode = normalizeNetMode(opts.netMode);
       this.hostId = opts.hostId || randomId();
-      this.signaling = opts.signaling || new MqttSignaling(opts);
+      this.signaling = defaultSignaling(opts);
+      this.info = opts.info || null; // objeto ou função -> dados p/ lobby
       this.makePeer = opts.makePeer || (o => createHostPeer(o));
       this.onPeer = opts.onPeer || (() => {});
       this.onStatus = opts.onStatus || (() => {});
@@ -899,11 +1046,29 @@
         if (this.opened) this._publishPresence();
         if (prevReconnect) prevReconnect();
       };
+      // 1.0.6: broker que conecta depois (background) recebe a
+      // presença na hora, sem esperar o próximo heartbeat
+      const prevBroker = this.signaling.onBrokerConnected;
+      this.signaling.onBrokerConnected = url => {
+        if (this.opened) this._publishPresence();
+        if (prevBroker) prevBroker(url);
+      };
+    }
+    _roomInfo() {
+      try {
+        return sanitizeRoomInfo(typeof this.info === "function"
+          ? this.info() : this.info);
+      } catch (e) { return sanitizeRoomInfo(null); }
+    }
+    updateInfo(info) {
+      if (info !== undefined) this.info = info;
+      if (this.opened) this._publishPresence();
     }
     _publishPresence() {
       const t = roomTopics(this.code);
       this.signaling.publish(t.presence,
-        { t: "host", hostId: this.hostId, netMode: this.netMode, ts: Date.now() }, true);
+        { t: "host", hostId: this.hostId, netMode: this.netMode,
+          code: this.code, ...this._roomInfo(), ts: Date.now() }, true);
     }
     async open() {
       await this.signaling.connect();
@@ -916,7 +1081,7 @@
         if (seen && seen.hostId !== this.hostId && freshPresence(seen)) {
           this.signaling.unsubscribe(topics.presence);
           if (!this.autoCode)
-            throw new Error("código " + this.code + " já está em uso por outra sala");
+            throw new Error("essa sala já está em uso; tente criar de novo");
           this.code = generateRoomCode();
           continue;
         }
@@ -924,13 +1089,13 @@
         this.opened = true;
         this._publishPresence();
         if (typeof setInterval !== "undefined") {
-          this._heartbeat = setInterval(() => this._publishPresence(), 10000);
+          this._heartbeat = setInterval(() => this._publishPresence(), 5000);
           if (this._heartbeat.unref) this._heartbeat.unref();
         }
         this.onStatus("open", this.code);
         return this.code;
       }
-      throw new Error("não achei um código de sala livre; tente criar de novo");
+      throw new Error("não achei uma sala livre; tente criar de novo");
     }
     async _onMessage(topic, payload) {
       const topics = roomTopics(this.code);
@@ -990,9 +1155,9 @@
     constructor(opts) {
       opts = opts || {};
       this.code = normalizeRoomCode(opts.code);
-      if (!this.code) throw new Error("código de sala precisa ter 4 dígitos");
+      if (!this.code) throw new Error("sala inválida");
       this.nonce = opts.nonce || randomId();
-      this.signaling = opts.signaling || new MqttSignaling(opts);
+      this.signaling = defaultSignaling(opts);
       this.makePeer = opts.makePeer || ((code, o) => createClientPeer(code, o));
       this.onPeer = opts.onPeer || (() => {});
       this.onStatus = opts.onStatus || (() => {});
@@ -1049,14 +1214,14 @@
       this.signaling.subscribe(topics.toClient(this.nonce));
       this.onStatus("searching", this.code);
       await this._waitUntil(() => !!this.hostId, Math.min(timeout, 12000),
-        "não achei sala com o código " + this.code +
-        ". Confira os 4 dígitos e se o anfitrião já criou a partida.");
+        "não achei a sala. Confira se o anfitrião já criou a " +
+        "partida e toque na sala de novo na lista.");
       this.onStatus("found", this.code);
       this._sendJoin();
       const resend = setInterval(() => { if (!this._offer) this._sendJoin(); }, 3000);
       try {
         await this._waitUntil(() => !!this._offer, timeout,
-          "a sala " + this.code + " não respondeu. Peça ao anfitrião " +
+          "a sala não respondeu. Peça ao anfitrião " +
           "para recriar a partida ou use o convite manual de reserva.");
       } finally { clearInterval(resend); }
       this.peer = await this.makePeer(this._offer.code, { mode: this.netMode });
@@ -1070,11 +1235,72 @@
     close() { this.signaling.close(); }
   }
 
+  /* Lobby de salas abertas (1.0.5, pedido de Diego): assina o
+     curinga de presença em todos os brokers e lista as salas vivas.
+     Tocar numa sala entra pelo código dela, sem digitar. */
+  class RoomBrowser {
+    constructor(opts) {
+      opts = opts || {};
+      this.signaling = defaultSignaling(opts);
+      this.onRooms = opts.onRooms || (() => {});
+      this.onStatus = opts.onStatus || (() => {});
+      this.rooms = new Map(); // código -> presença saneada
+      this._prune = null; this.started = false;
+      this.signaling.onMessage = (topic, payload) => this._onMessage(topic, payload);
+    }
+    list() {
+      return [...this.rooms.values()].sort((a, b) =>
+        a.code.localeCompare(b.code));
+    }
+    _emit() { this.onRooms(this.list()); }
+    _onMessage(topic, payload) {
+      const m = /^hooligansrts\/v1\/room\/(\d{4})\/presence$/.exec(topic || "");
+      if (!m) return;
+      const code = m[1];
+      if (!payload) { // presença limpa: sala fechou
+        if (this.rooms.delete(code)) this._emit();
+        return;
+      }
+      const msg = parseSignalJson(payload);
+      if (!freshPresence(msg)) return;
+      this.rooms.set(code, {
+        code, hostId: msg.hostId,
+        netMode: normalizeNetMode(msg.netMode),
+        ...sanitizeRoomInfo(msg), ts: msg.ts, seenAt: Date.now(),
+      });
+      this._emit();
+    }
+    async start() {
+      if (this.started) return this.list();
+      this.started = true;
+      await this.signaling.connect();
+      this.signaling.subscribe(ROOM_PRESENCE_WILDCARD);
+      this.onStatus("listening");
+      if (typeof setInterval !== "undefined") {
+        this._prune = setInterval(() => {
+          const now = Date.now();
+          let changed = false;
+          for (const [code, r] of this.rooms)
+            if (now - r.seenAt > 150000) { this.rooms.delete(code); changed = true; }
+          if (changed) this._emit();
+        }, 5000);
+        if (this._prune.unref) this._prune.unref();
+      }
+      return this.list();
+    }
+    close() {
+      this.started = false;
+      if (this._prune) { clearInterval(this._prune); this._prune = null; }
+      this.signaling.close();
+    }
+  }
+
   const api = {
     encodeSignal, decodeSignal, parseMsg, cleanName, cleanShirt, cleanEmblem,
     MQTT_BROKERS, normalizeRoomCode, generateRoomCode, roomTopics,
     mqttConnectPacket, mqttSubscribePacket, mqttPublishPacket, mqttDecode,
-    MqttSignaling, RoomHost, RoomClient,
+    MqttSignaling, MultiBrokerSignaling, RoomHost, RoomClient, RoomBrowser,
+    ROOM_PRESENCE_WILDCARD, freshPresence, sanitizeRoomInfo,
     STUN_SERVERS, normalizeNetMode, iceServersForMode, candidateTypes, hasSrflx,
     HostSession, ClientSession, createHostPeer, createClientPeer,
   };

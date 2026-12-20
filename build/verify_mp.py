@@ -321,7 +321,7 @@ check('id="dataMissingNotice"' in index_html and
       'python build/build_mp.py' in index_html and
       'document.addEventListener("error"' in index_html and
       index_html.index('document.addEventListener("error"') <
-        index_html.index('src="data/maps.js"') and
+        index_html.index('src="data/maps.js?v=1.0.6"') and
       'typeof MP_MAPS !== "undefined"' in app_js_early and
       'applyDataState' in app_js_early,
       'sem data/ gerado: fallback de imagem cedo, aviso com passo a passo '
@@ -489,3 +489,25 @@ check('.menuBtn:has(.menuBtnImgNormal[hidden]) .menuBtnLabel{opacity:1}' in styl
       and 'body[data-layout="vertical"] .pickList{position:fixed' in style_css
       and 'Escolher camisa' in index_html and 'Escolher emblema' in index_html,
       'vertical sem texto duplicado e seletores suspensos cabendo na tela')
+
+# 1.0.6: multi-broker rápido, cache-busting, convite recolhido, touch
+check('Promise.allSettled' not in net_js
+      and '_onFirstConnected' in net_js
+      and 'onBrokerConnected' in net_js
+      and 'setInterval(() => this._publishPresence(), 5000)' in net_js
+      and index_html.count('?v=1.0.6') >= 12
+      and 'versão 1.0.6' in index_html
+      and 'id="manualInvite"' in index_html
+      and 'id="manualInviteClient"' in index_html
+      and '#inviteBox{position:static;inset:auto' in style_css
+      and '4 dígitos' not in index_html
+      and 'Confira os 4 dígitos' not in net_js,
+      '1.0.6: primeiro broker resolve, presença 5s/republicada, cache-busting, convite manual recolhido')
+check(all(f'id="btnTouch{b}"' in index_html
+          for b in ('Run', 'Stop', 'Chant', 'Debug', 'Release'))
+      and 'Soltar seleção' in index_html
+      and 'function touchTapAt' in app_js
+      and 'function orderAt' in app_js
+      and 'function releaseSelection' in app_js
+      and 'body[data-layout="vertical"] #touchBar{position:absolute' in style_css,
+      '1.0.6 touch: toque seleciona/chão move/longo radial + botões na tela')

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Hooligans — Multiplayer P2P LAN (Last Man Standing)</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=1.0.6">
 <script>
 /* Fallback das imagens geradas, registrado antes de qualquer outro script:
    no alfa só-código (sem data/ gerado) as imagens do menu/HUD não existem;
@@ -241,15 +241,15 @@ document.addEventListener("error", function (e) {
 
                 <div id="inviteBox" hidden>
                   <div class="inviteHead">
-                    <h3>Sala criada — código para entrar</h3>
+                    <h3>Sala criada — aguardando jogadores</h3>
                     <button type="button" id="btnInviteClose" aria-label="Fechar e voltar à sala">×</button>
                   </div>
-                  <div id="roomCodeDisplay" class="roomCodeBig" aria-label="Código da sala">----</div>
-                  <p class="hint roomHint">No celular/computador: <b>Entrar numa partida</b>,
-                     digitar esse código de <b>4 dígitos</b> e clicar em <b>Entrar na sala</b>.
-                     Mesmo Wi-Fi = LAN; redes diferentes = anfitrião em Internet (STUN).</p>
+                  <p class="hint roomHint">Sua sala já está na lista: no outro
+                     aparelho, <b>Entrar numa partida</b> e tocar na sua sala em
+                     <b>Salas abertas</b>.</p>
                   <p id="roomStatus" class="status" role="status"></p>
-                  <h3>Convite manual (reserva)</h3>
+                  <details id="manualInvite" class="manualInvite">
+                  <summary>Convite manual (reserva)</summary>
                   <ol class="steps inviteSteps">
                     <li>Gere o convite, envie ao outro jogador.</li>
                     <li>Quando ele devolver a resposta, clique em <b>Colar resposta</b> e <b>Conectar</b>.</li>
@@ -274,6 +274,7 @@ document.addEventListener("error", function (e) {
                     <textarea id="answerCode" rows="2" placeholder="HMP2.…"
                               aria-label="Código de resposta"></textarea>
                   </details>
+                  </details>
                 </div>
 
                 <h3>Jogadores na sala</h3>
@@ -290,17 +291,15 @@ document.addEventListener("error", function (e) {
               <!-- cliente -->
               <div id="clientPanel" class="brigaGrid" hidden>
                 <div class="brigaCol">
-                <h3>Entrar na sala pelo código</h3>
-                <div class="row roomJoinRow">
-                  <input id="roomCodeInput" class="roomCodeInput" type="text"
-                         inputmode="numeric" autocomplete="one-time-code"
-                         maxlength="4" placeholder="1234"
-                         aria-label="Código da sala, 4 dígitos">
-                  <button id="btnJoinRoom" class="primary inviteBig">Entrar na sala</button>
-                </div>
-                <p class="hint roomHint">Digite os <b>4 dígitos</b> que aparecem na tela
-                   do anfitrião. Ao conectar, marque <b>Estou pronto</b>.</p>
-                <h3>Convite manual (reserva)</h3>
+                <h3>Salas abertas</h3>
+                <p class="hint roomHint">Toque numa sala para entrar.
+                   Ao conectar, marque <b>Estou pronto</b>.</p>
+                <div id="roomList" class="roomList" role="list"
+                     aria-label="Salas abertas"></div>
+                <p id="roomListStatus" class="status" role="status">Procurando salas abertas…</p>
+                <input id="roomCodeInput" type="hidden" value="">
+                <details id="manualInviteClient" class="manualInvite">
+                <summary>Convite manual (reserva)</summary>
                 <ol class="steps inviteSteps">
                   <li>Clique em <b>Colar convite</b> e gere a <b>resposta</b>.</li>
                   <li>A resposta é copiada para devolver ao anfitrião.</li>
@@ -315,8 +314,6 @@ document.addEventListener("error", function (e) {
                   <textarea id="joinOffer" rows="2" placeholder="HMP2.…"
                             aria-label="Código de convite do anfitrião"></textarea>
                 </details>
-                </div>
-                <div class="brigaCol">
                 <div class="row inviteActions">
                   <button id="btnCopyAnswer" class="primary inviteBig">📋 Copiar resposta</button>
                 </div>
@@ -325,6 +322,9 @@ document.addEventListener("error", function (e) {
                   <textarea id="joinAnswer" rows="2" readonly placeholder="—"
                             aria-label="Seu código de resposta"></textarea>
                 </details>
+                </details>
+                </div>
+                <div class="brigaCol">
                 <div id="clientLobby" hidden>
                   <h3>Sala</h3>
                   <p class="hint" id="clientCfg"></p>
@@ -338,16 +338,15 @@ document.addEventListener("error", function (e) {
               </div>
               <p id="lobbyMsg" class="msg" role="status"></p>
               <details class="noteDetails">
-                <summary>Como funciona a sala por código</summary>
-                <p>O anfitrião cria a partida e aparece um <b>código de 4 dígitos</b>;
-                   o outro aparelho digita o código e entra. Um broker MQTT público
-                   só troca a sinalização da conexão; o jogo vai direto entre os
-                   aparelhos (P2P), sem servidor nosso e sem conta. Quem souber o
-                   código pode tentar entrar. Abra pelo arquivo local ou
-                   <code>localhost</code> (não por <code>http://IP-da-LAN</code>).
-                   LAN = mesmo Wi-Fi; Internet = STUN para redes diferentes.
-                   NAT fechado/CGNAT pode bloquear (sem TURN ainda); aí use o
-                   convite manual de reserva.</p>
+                <summary>Como funciona a lista de salas</summary>
+                <p>O anfitrião clica em <b>Criar partida</b> e a sala aparece na lista
+                   <b>Salas abertas</b> do outro aparelho; é só tocar nela para entrar.
+                   Um broker MQTT público só troca a sinalização da conexão; o jogo
+                   vai direto entre os aparelhos (P2P), sem servidor nosso e sem conta.
+                   Abra pelo arquivo local ou <code>localhost</code> (não por
+                   <code>http://IP-da-LAN</code>). LAN = mesmo Wi-Fi; Internet = STUN
+                   para redes diferentes. NAT fechado/CGNAT pode bloquear (sem TURN
+                   ainda); aí use o convite manual de reserva.</p>
               </details>
             </div>
           </div>
@@ -408,7 +407,7 @@ document.addEventListener("error", function (e) {
             <div class="card aboutCard">
               <div class="aboutHead">
                 <h2>Sobre</h2>
-                <span class="aboutVersion">versão 1.0.4</span>
+                <span class="aboutVersion">versão 1.0.6</span>
               </div>
               <p class="aboutLead">Recriação de fã, por engenharia reversa da cópia
                  original de <b>Hooligans: Storm Over Europe</b> (2002) —
@@ -418,7 +417,7 @@ document.addEventListener("error", function (e) {
                   <h3>O jogo</h3>
                   <ul class="aboutList">
                     <li><b>Briga MP</b> — 2–4 jogadores nos 7 mapas originais,
-                        sala por <b>código de 4 dígitos</b> (LAN ou internet).</li>
+                        lista de <b>salas abertas</b> (LAN ou internet).</li>
                     <li><b>4 modos</b> — Last Man Standing, Strategic Battle,
                         Hold The Cup e Drink It!</li>
                     <li><b>História</b> — as 11 fases originais jogáveis.</li>
@@ -431,14 +430,15 @@ document.addEventListener("error", function (e) {
                   <dl class="help">
                     <dt>Esquerdo</dt><dd>Seleciona; pub próprio/loja de armas abre o popup.</dd>
                     <dt>Direito</dt><dd>Mover, atacar, dominar pub, torre; na loja abre o radial.</dd>
-                    <dt>Ctrl + direito</dt><dd>Correr; na loja, assalta direto.</dd>
+                    <dt>Toque 📱</dt><dd>No smartphone/vertical: <b>toque seleciona</b> unidade/prédio, <b>toque no chão move</b> a seleção (toque em inimigo ataca), <b>toque longo abre o radial</b> (loja/entulho/canto), arrastar move a câmera. Botões na tela: <b>Correr</b> (liga/desliga; próximo toque vai correndo), <b>Parar</b>, <b>Cantar</b>, <b>Depurador</b> e <b>Soltar seleção</b> (como clique esquerdo no vazio).</dd>
+      <dt>Ctrl + direito</dt><dd>Correr; na loja, assalta direto.</dd>
                     <dt>Câmera</dt><dd>Bordas, WASD/setas ou minimapa.</dd>
                     <dt>Teclas</dt><dd>~ todos · 1–3 grupo · X parar · C colisão ·
                        F2 depurador · Espaço HUD · T chat · M SFX.</dd>
                   </dl>
                 </section>
               </div>
-              <p class="aboutNote">Limites honestos: a sala de 4 dígitos usa broker
+              <p class="aboutNote">Limites honestos: a lista de salas usa broker
                  MQTT público só para sinalização (o jogo é P2P direto), sem TURN
                  nem migração de anfitrião; valores sem dado no original são
                  palpites rotulados no README. Uso local/pessoal: os dados vêm
@@ -467,6 +467,21 @@ document.addEventListener("error", function (e) {
     <div id="stageWrap">
       <div id="stage">
         <canvas id="cv" width="960" height="540" tabindex="0" aria-label="Área do jogo"></canvas>
+        <!-- controles touch (vertical/smartphone, Diego 1.0.6): toque
+             seleciona, toque no chão move, toque longo abre o radial;
+             botões na tela para correr/parar/cantar/depurador/soltar -->
+        <div id="touchBar" aria-label="Controles touch">
+          <button id="btnTouchRun" type="button" aria-pressed="false"
+                  title="Correr: próximo toque no chão/alvo vai correndo">🏃 Correr</button>
+          <button id="btnTouchStop" type="button"
+                  title="Parar a seleção">✋ Parar</button>
+          <button id="btnTouchChant" type="button"
+                  title="Cantar com a seleção">🎤 Cantar</button>
+          <button id="btnTouchDebug" type="button" aria-pressed="false"
+                  title="Abrir/fechar o depurador">🛠 Depurador</button>
+          <button id="btnTouchRelease" type="button"
+                  title="Soltar a seleção (como clique esquerdo no vazio)">↩ Soltar seleção</button>
+        </div>
         <div id="leaderBar" aria-label="Líderes">
           <div id="leaderPortraits"></div>
           <button id="btnLeaderHandle" type="button" aria-pressed="false"
@@ -628,16 +643,16 @@ document.addEventListener("error", function (e) {
   </section>
 </main>
 
-<script src="data/maps.js"></script>
-<script src="data/story.js"></script>
-<script src="data/sprites.js"></script>
-<script src="data/shirts.js"></script>
-<script src="data/emblems.js"></script>
-<script src="data/sounds.js"></script>
-<script src="sim.js"></script>
-<script src="audio.js"></script>
-<script src="recolor.js"></script>
-<script src="net.js"></script>
-<script src="app.js"></script>
+<script src="data/maps.js?v=1.0.6"></script>
+<script src="data/story.js?v=1.0.6"></script>
+<script src="data/sprites.js?v=1.0.6"></script>
+<script src="data/shirts.js?v=1.0.6"></script>
+<script src="data/emblems.js?v=1.0.6"></script>
+<script src="data/sounds.js?v=1.0.6"></script>
+<script src="sim.js?v=1.0.6"></script>
+<script src="audio.js?v=1.0.6"></script>
+<script src="recolor.js?v=1.0.6"></script>
+<script src="net.js?v=1.0.6"></script>
+<script src="app.js?v=1.0.6"></script>
 </body>
 </html>

@@ -46,8 +46,9 @@ let lobbyPlayers = [];             // última lista conhecida (host ou cliente)
 let pendingPeers = [];             // convites aguardando resposta
 let inviteGenerating = false, lastInviteMode = null;
 let clientPeer = null;
-let roomHost = null;               // NET.RoomHost (sala por código de 4 dígitos)
+let roomHost = null;               // NET.RoomHost (sala anunciada na lista)
 let roomClient = null;             // NET.RoomClient
+let roomBrowser = null;            // NET.RoomBrowser (lista de salas abertas)
 let clientRoomCode = null;         // código da sala em que o cliente está
 let clientReconnects = 0;
 let clientLeaving = false;         // saída voluntária: não mostrar "conexão perdida"
@@ -722,6 +723,7 @@ function renderHostLobby() {
   ul.querySelectorAll("[data-remove]").forEach(b => b.onclick = () => {
     host.removePlayer(b.dataset.remove); renderHostLobby();
   });
+  if (roomHost && roomHost.opened) roomHost.updateInfo();
   const can = host.canStart();
   $("btnStart").disabled = !can;
   $("startHint").textContent = can
@@ -846,6 +848,11 @@ const CODE_DETAILS = { offerCode: "offerDetails", answerCode: "answerDetails",
 function setCodeDetailsOpen(textareaId, open) {
   const details = $(CODE_DETAILS[textareaId]);
   if (details) details.open = !!open;
+  if (open) { // o campo mora dentro do convite manual recolhido
+    const manual = $(textareaId === "joinOffer" || textareaId === "joinAnswer"
+      ? "manualInviteClient" : "manualInvite");
+    if (manual) manual.open = true;
+  }
 }
 async function copyCodeValue(text, btn, textareaId, auto) {
   const value = String(text || "").trim();
@@ -911,10 +918,10 @@ async function pasteCode(targetId, statusId, okMsg, focusId) {
   if (el && el.focus) el.focus();
   return false;
 }
-/* Sala por código de 4 dígitos (0.8): anfitrião cria e mostra o
-   código gigante; no outro aparelho é só digitar os 4 dígitos.
-   Sinalização via broker MQTT público; jogo direto P2P. O convite
-   manual HMP2 continua embaixo, como reserva. */
+/* Sala anunciada na lista Salas abertas: anfitrião cria, o outro
+   aparelho toca na sala e entra (sem digitar nada). Sinalização via
+   broker MQTT público; jogo direto P2P. O convite manual HMP2 fica
+   recolhido, como reserva discreta (1.0.6, print PC do Diego). */
 function wireHostPeer(peer, pp) {
   peer.onmessage = raw => {
     const msg = NET.parseMsg(raw);
@@ -936,7 +943,7 @@ function wireHostPeer(peer, pp) {
   peer.onstate = st => {
     if (["failed", "disconnected", "closed"].includes(st) && !pp.joined) {
       const msg = "Conexão: " + st + ". Se o jogador não entrar, peça " +
-        "para ele digitar o código da sala de novo" +
+        "para ele tocar na sua sala de novo na lista" +
         (renderNetMode() === "internet"
           ? " — NAT fechado/CGNAT pode impedir a ligação direta (sem TURN ainda)."
           : " — confirme que os dois estão no mesmo Wi-Fi (ou anfitrião em Internet).");
@@ -944,6 +951,67 @@ function wireHostPeer(peer, pp) {
       flowMsg(msg, st === "failed");
     }
   };
+}
+function roomInfo() {
+  const p = profile();
+  const map = MAPS.find(m => host && host.config.mapId === m.id);
+  return {
+    name: p.name, team: p.team,
+    gameMode: MODE_NAMES[$("cfgMode") ? $("cfgMode").value : "lastman"] || "",
+    map: map ? map.title : "",
+    players: host ? host.players.length : 1,
+    slots: host ? host.config.slots : 4,
+    started: !!(host && host.game),
+  };
+}
+/* Lobby de salas abertas (1.0.5): lista ao vivo via presença MQTT;
+   tocar numa sala preenche o código e entra. Texto via textContent
+   (nome/time vêm da rede = entrada não confiável). */
+function renderRoomList(rooms) {
+  const box = $("roomList"), st = $("roomListStatus");
+  if (!box) return;
+  box.textContent = "";
+  if (!rooms.length) {
+    if (st) st.textContent = "Nenhuma sala aberta agora. Peça ao anfitrião " +
+      "para clicar em Criar partida — a sala aparece aqui sozinha.";
+    return;
+  }
+  if (st) st.textContent = rooms.length + (rooms.length === 1
+    ? " sala aberta — toque para entrar." : " salas abertas — toque para entrar.");
+  for (const r of rooms) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "roomCard"; b.setAttribute("role", "listitem");
+    const top = document.createElement("span"); top.className = "roomCardTop";
+    const who = document.createElement("span"); who.className = "roomCardWho";
+    who.textContent = (r.team || "Torcida") + (r.name ? " (" + r.name + ")" : "");
+    top.append(who);
+    const meta = document.createElement("span"); meta.className = "roomCardMeta";
+    meta.textContent = [r.gameMode, r.map,
+      r.players + "/" + r.slots + " jogadores",
+      r.netMode === "internet" ? "Internet" : "LAN",
+      r.started ? "partida em andamento" : "aguardando"].filter(Boolean).join(" · ");
+    b.append(top, meta);
+    b.onclick = () => {
+      $("roomCodeInput").value = r.code;
+      joinRoom(false);
+    };
+    box.appendChild(b);
+  }
+}
+function startRoomBrowser() {
+  if (roomBrowser || !HAS_DATA) return;
+  const st = $("roomListStatus");
+  if (st) st.textContent = "Procurando salas abertas…";
+  roomBrowser = new NET.RoomBrowser({ onRooms: renderRoomList });
+  roomBrowser.start().catch(e => {
+    if (st) st.textContent = "Não consegui listar as salas (" + e.message +
+      "). Confira a internet e tente de novo, ou use o convite manual.";
+    if (roomBrowser) roomBrowser.close();
+    roomBrowser = null;
+  });
+}
+function stopRoomBrowser() {
+  if (roomBrowser) { roomBrowser.close(); roomBrowser = null; }
 }
 let roomOpening = false;
 async function openRoom(code) {
@@ -962,36 +1030,34 @@ async function openRoom(code) {
   if (roomHost) { roomHost.close(); roomHost = null; }
   roomHost = new NET.RoomHost({
     code: code || undefined, netMode,
+    info: () => roomInfo(),
     onPeer: (peer, clientId) => {
       const pp = { peer, clientId, joined: false, answered: true };
       pendingPeers.push(pp);
       wireHostPeer(peer, pp);
-      flowMsg("Um jogador digitou o código e está conectando…");
+      flowMsg("Um jogador tocou na sua sala e está conectando…");
     },
     onStatus: (st, info) => {
       if (st === "answered") $("roomStatus").textContent =
-        "Jogador conectando pelo código " + roomHost.code + "…";
+        "Jogador conectando pela lista de salas…";
       if (st === "peer-error" || st === "answer-error")
         $("roomStatus").textContent = "⚠ " + info;
     },
   });
-  $("roomCodeDisplay").textContent = roomHost.code;
-  $("roomStatus").textContent = "Abrindo a sala " + roomHost.code +
-    " (broker de sinalização)…";
-  flowMsg("Criando a sala… o código de 4 dígitos aparece aqui.");
+  $("roomStatus").textContent = "Abrindo a sala (broker de sinalização)…";
+  flowMsg("Criando a sala… ela aparece na lista Salas abertas do outro aparelho.");
   scrollToEl($("inviteBox"));
   try {
     await roomHost.open();
-    $("roomCodeDisplay").textContent = roomHost.code;
-    const msg = "Sala " + roomHost.code + " aberta (" +
+    const msg = "Sala aberta (" +
       (netMode === "internet" ? "Internet/STUN" : "LAN, mesmo Wi-Fi") +
-      "): no celular/computador, Entrar numa partida e digitar " +
-      roomHost.code + ".";
+      "): no celular/computador, Entrar numa partida e tocar na sua " +
+      "sala em Salas abertas.";
     $("roomStatus").textContent = msg;
     flowMsg(msg);
     scrollToEl($("inviteBox"));
   } catch (e) {
-    const msg = "Não consegui abrir a sala pelo código: " + e.message +
+    const msg = "Não consegui abrir a sala: " + e.message +
       " Confira a internet dos dois aparelhos ou use o convite manual " +
       "de reserva abaixo.";
     $("roomStatus").textContent = "⚠ " + msg;
@@ -1063,12 +1129,15 @@ async function generateInvite() {
 $("btnInvite").onclick = () => generateInvite();
 $("btnInviteClose").onclick = () => {
   $("inviteBox").hidden = true;
-  flowMsg("Sala pronta abaixo: jogadores, pronto e Começar partida. " +
-    "O botão Convite reabre Copiar convite/Colar resposta quando precisar.");
+  flowMsg("Sala pronta: jogadores e Começar partida aqui do lado. " +
+    "O botão Convite reabre a sala/convite manual quando precisar.");
   sfx.uiClick();
 };
 $("btnShowInvite").onclick = () => {
   $("inviteBox").hidden = false;
+  const manual = $("manualInvite");
+  if (manual) manual.open = true;
+  scrollToEl($("inviteBox"));
   sfx.uiClick();
 };
 $("btnConnect").onclick = async () => {
@@ -1113,8 +1182,7 @@ function makeClientSession() {
       if (msg.t === "welcome") {
         myId = msg.yourId;
         clientReconnects = 0;
-        $("joinStatus").textContent = "Conectado! Você entrou na sala" +
-          (clientRoomCode ? " " + clientRoomCode : "") + ".";
+        $("joinStatus").textContent = "Conectado! Você entrou na sala.";
         flowMsg("Conectado! Marque Estou pronto e aguarde o anfitrião começar.");
         renderClientLobby();
       } else if (msg.t === "lobby") renderClientLobby();
@@ -1145,8 +1213,8 @@ function wireClientPeer(peer) {
     if (clientRoomCode && clientReconnects < 5) {
       clientReconnects++;
       const wait = 1500 * clientReconnects;
-      const msg = "Conexão caiu — tentando reconectar na sala " +
-        clientRoomCode + " (" + clientReconnects + "/5)…";
+      const msg = "Conexão caiu — tentando reconectar na sala (" +
+        clientReconnects + "/5)…";
       if (game.on) feed(msg); else $("joinStatus").textContent = msg;
       flowMsg(msg);
       setTimeout(() => { if (!clientLeaving && clientRoomCode) joinRoom(true); }, wait);
@@ -1154,7 +1222,7 @@ function wireClientPeer(peer) {
     }
     if (game.on) showOverlay("Conexão perdida",
       "A ligação ao anfitrião caiu e a reconexão não deu certo. " +
-      "Digite o código da sala de novo para retomar seu time.");
+      "Toque na sala de novo na lista para retomar seu time.");
     else $("joinStatus").textContent = "Conexão fechada.";
   };
   peer.onstate = s => {
@@ -1173,9 +1241,8 @@ async function joinRoom(isReconnect) {
   const code = NET.normalizeRoomCode(
     isReconnect ? clientRoomCode : $("roomCodeInput").value);
   if (!code) {
-    const msg = "Digite o código da sala com 4 dígitos (ex.: 1234).";
+    const msg = "Toque numa sala da lista Salas abertas para entrar.";
     $("joinStatus").textContent = msg; flowMsg(msg, true);
-    if ($("roomCodeInput").focus) $("roomCodeInput").focus();
     return;
   }
   const problem = webRtcProblem();
@@ -1187,8 +1254,8 @@ async function joinRoom(isReconnect) {
   clientRoomCode = code;
   if (!isReconnect) clientReconnects = 0;
   $("joinStatus").textContent = (isReconnect ? "Reconectando" : "Procurando") +
-    " a sala " + code + "…";
-  flowMsg("Procurando a sala " + code + "…");
+    " a sala…";
+  flowMsg("Procurando a sala…");
   try {
     clientLeaving = true;
     if (clientPeer) clientPeer.close();
@@ -1200,24 +1267,24 @@ async function joinRoom(isReconnect) {
       onPeer: peer => { clientPeer = peer; wireClientPeer(peer); },
       onStatus: st => {
         if (st === "found") $("joinStatus").textContent =
-          "Sala " + code + " achada, conectando…";
+          "Sala achada, conectando…";
       },
     });
     const result = await roomClient.join();
     // o modo de rede é o do anfitrião (LAN mesmo Wi-Fi ou Internet)
     menuOptions.netMode = NET.normalizeNetMode(result.netMode);
     saveMenuOptions(); renderNetMode();
-    $("joinStatus").textContent = "Ligando à sala " + code +
+    $("joinStatus").textContent = "Ligando à sala" +
       " (" + (result.netMode === "internet" ? "Internet/STUN" : "LAN") + ")…";
     scrollToEl($("clientPanel"));
   } catch (e) {
-    const msg = "Não consegui entrar na sala " + code + ": " + e.message;
+    const msg = "Não consegui entrar na sala: " + e.message;
     $("joinStatus").textContent = "⚠ " + msg;
     flowMsg(msg, true);
     if (!isReconnect) clientRoomCode = null;
   } finally { roomJoining = false; }
 }
-if ($("btnJoinRoom")) $("btnJoinRoom").onclick = () => joinRoom(false);
+
 if ($("roomCodeInput")) {
   $("roomCodeInput").addEventListener("input", e => {
     e.target.value = String(e.target.value || "").replace(/\D/g, "").slice(0, 4);
@@ -1312,11 +1379,11 @@ function setMode(m, fromClick) {
   /* clique no modo já anda o fluxo: nada de ação escondida abaixo da dobra */
   if (m === "host") {
     if (roomHost && roomHost.opened) {
-      flowMsg("Sala " + roomHost.code + " aberta: no outro aparelho, " +
-        "Entrar numa partida e digitar " + roomHost.code + ".");
+      flowMsg("Sala aberta: no outro aparelho, Entrar numa partida e " +
+        "tocar na sua sala em Salas abertas.");
       scrollToEl($("inviteBox"));
     } else {
-      openRoom(); // cria a sala e mostra o código de 4 dígitos
+      openRoom(); // cria a sala e anuncia na lista de salas abertas
     }
   } else if (m === "solo") {
     closeRoom();
@@ -1326,12 +1393,12 @@ function setMode(m, fromClick) {
     $("btnStart").focus && $("btnStart").focus();
   } else if (m === "client") {
     closeRoom();
-    flowMsg("Para entrar: digite o código de 4 dígitos da sala e " +
-      "clique em Entrar na sala. Depois marque Estou pronto.");
+    startRoomBrowser();
+    flowMsg("Salas abertas aparecem na lista: toque numa para entrar. " +
+      "Depois marque Estou pronto.");
     scrollToEl($("clientPanel"));
-    if ($("roomCodeInput") && $("roomCodeInput").focus)
-      $("roomCodeInput").focus();
   }
+  if (m !== "client") stopRoomBrowser();
 }
 
 /* ================= JOGO ================= */
@@ -1348,7 +1415,7 @@ const game = {
   debugLines: [], debugWalk: null, debugDraft: null, debugUndo: [],
   feed: [], markers: [], acc: 0, lastTs: 0, overShown: false,
   hudCollapsed: false, leadersCollapsed: false,
-  radial: null, pendingRight: null, touchHold: null,
+  radial: null, pendingRight: null, touchHold: null, touchRun: false,
   hudSig: "", leaderSig: "",
 };
 /* Recalcula a vista a partir do espaço real do palco (janela menos
@@ -1519,8 +1586,8 @@ function returnToLobby() {
     $("joinOffer").value = "";
     $("joinAnswer").value = "";
     $("clientLobby").hidden = true;
-    $("joinStatus").textContent = "Você saiu da partida. Digite o código de outra sala para entrar.";
-    showLobbyAfterReturn("Você voltou ao lobby. Digite o código de 4 dígitos para entrar noutra partida.");
+    $("joinStatus").textContent = "Você saiu da partida. Toque numa sala da lista para entrar.";
+    showLobbyAfterReturn("Você voltou ao lobby. Toque numa sala da lista para entrar noutra partida.");
     return;
   }
   ensureHost();
@@ -1591,9 +1658,12 @@ function setDebugTool(tool) {
 }
 function renderDebuggerButton() {
   const b = $("btnDebugger");
-  if (!b) return;
-  b.setAttribute("aria-pressed", game.debugOpen ? "true" : "false");
-  b.textContent = game.debugOpen ? "🛠 Depurador aberto" : "🛠 Depurador";
+  if (b) {
+    b.setAttribute("aria-pressed", game.debugOpen ? "true" : "false");
+    b.textContent = game.debugOpen ? "🛠 Depurador aberto" : "🛠 Depurador";
+  }
+  const tb = $("btnTouchDebug");
+  if (tb) tb.setAttribute("aria-pressed", game.debugOpen ? "true" : "false");
 }
 function updateDebugPanel() {
   const panel = $("debugPanel");
@@ -3712,154 +3782,169 @@ cv.addEventListener("mousedown", e => {
   const p = canvasPos(e);
   const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
   if (debugCanvasMouse(e.button, wx, wy)) return;
-  const units = viewUnits();
   if (e.button === 0) {
     game.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y, moved: false, shift: e.shiftKey };
   } else if (e.button === 2) {
-    const sel = [...game.sel];
-    const run = e.ctrlKey;
-    // pilha de tijolos (gráfico ou área): só o botão do tijolo;
-    // sem seleção ele aparece desabilitado/esmaecido
-    const brick = brickAt(wx, wy);
-    if (brick !== null) {
-      openBrickRadial(brick, sel, run, p.x, p.y);
-      return;
-    }
-    // carro/container (Diego): direito no carro entra; com carro
-    // selecionado, direito no chão dirige; bulch + container empurra
-    const dynAt = type => {
-      const list = type === "car" ? (game.snap && game.snap.cars)
-        : (game.snap && game.snap.pushes);
-      if (!list) return null;
-      let best = null, bd = 70;
-      list.forEach((d, i) => {
-        const dd = Math.hypot(d[0] - wx, (d[1] - wy) * 2);
-        if (dd < bd) { bd = dd; best = i; }
-      });
-      return best;
-    };
-    const carAt = dynAt("car"), pushAt = dynAt("push");
-    if (game.pushPending !== null && game.pushPending !== undefined) {
-      sendCommand({ t: "push", units: sel, push: game.pushPending, x: wx, y: wy });
-      game.pushPending = null;
-      feed("🟩 Bulch empurrando o container para lá.");
-      return;
-    }
-    if (pushAt !== null) {
-      game.pushPending = pushAt;
-      feed("🟩 Container verde: agora clique direito no destino para o bulch empurrar.");
-      return;
-    }
-    const vanList = game.snap && game.snap.vans ? game.snap.vans : [];
-    let vanAt = null, vanBd = 78;
-    vanList.forEach((v, i) => {
-      if (v[4]) return;
-      const dd = Math.hypot(v[0] - wx, (v[1] - wy) * 2);
-      if (dd < vanBd) { vanBd = dd; vanAt = i; }
-    });
-    if (vanAt !== null && sel.length) {
-      sendCommand({ t: "attackVan", units: sel, van: vanAt, run });
-      feed("🚐 Quebrando a van da polícia para libertar os presos!");
-      return;
-    }
-    if (carAt !== null && sel.length) {
-      sendCommand({ t: "enterCar", units: sel, car: carAt });
-      game.selCar = carAt;
-      feed("🚗 Entrando no carro (cabem 5). Esquerdo no carro seleciona; direito no chão dirige; E desembarca.");
-      return;
-    }
-    if (game.selCar !== null && game.selCar !== undefined && !sel.length) {
-      sendCommand({ t: "driveCar", car: game.selCar, x: wx, y: wy });
-      return;
-    }
-    if (!sel.length) { feed("Selecione unidades primeiro (botão esquerdo)."); return; }
-    const enemy = units.filter(u => !u.dead && u.owner !== myId && u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null && u.insidePub === null)
-      .sort((a, b) => Math.hypot(a.x - wx, (a.y - wy) * 2) - Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
-    if (enemy && Math.hypot(enemy.x - wx, (enemy.y - wy) * 2) < 26) {
-      const selUnits = units.filter(u => sel.includes(u.id));
-      if (selUnits.length && selUnits.every(u => u.kind === "chick"))
-        sendCommand({ t: "flirt", units: sel, target: enemy.id, run });
-      else sendCommand({ t: "attack", units: sel, target: enemy.id, run });
-      return;
-    }
-    const { pub, shop, weapon, pubAccess, shopAccess, weaponAccess } =
-      pubShopAt(wx, wy);
-    if (weapon !== null && !weaponAccess) {
-      feed("🔫 Loja de armas sem acesso (fachada sobreposta) — é só cenário.");
-      game.selPub = game.selShop = game.selWeapon = null; return;
-    }
-    if (pub !== null && !pubAccess) {
-      feed("Pub sem acesso (fachada sobreposta) — não dá para dominar.");
-      game.selPub = game.selShop = game.selWeapon = null; return;
-    }
-    if (shop !== null && !shopAccess) {
-      feed("Loja sem acesso (fachada sobreposta, sem piso plano à frente) — não dá para saquear.");
-      game.selPub = game.selShop = game.selWeapon = null; return;
-    }
-    if (weapon !== null) {
-      const ws = game.snap && game.snap.weaponShops
-        ? game.snap.weaponShops[weapon] : null;
-      game.selWeapon = weapon; game.selPub = game.selShop = null;
-      if (e.ctrlKey) {
-        // Ctrl+direito: assalta a loja de armas direto, sem radial
-        sendCommand({ t: "loot", units: sel, shop: weapon,
-                      run: true, weapon: true });
-      } else if (ws && (ws[4] === 1 || ws[10] === 1)) {
-        // quebrada/dono defendendo: radial de saque na hora
-        openShopRadial(weapon, sel, run, p.x, p.y, true);
-      } else {
-        // intacta: direito simples entra para comprar (nunca assalta
-        // sozinho); segurar o direito abre o radial com assaltar.
-        game.pendingRight = { weapon, units: sel, x: p.x, y: p.y,
-          opened: false,
-          timer: setTimeout(() => {
-            if (!game.pendingRight) return;
-            game.pendingRight.opened = true;
-            openShopRadial(weapon, sel, false, p.x, p.y, true);
-          }, 350) };
-      }
-      return;
-    }
-    if (pub !== null) {
-      const snapPub = game.snap && game.snap.pubs ? game.snap.pubs[pub] : null;
-      if (snapPub && snapPub[0] === myId)
-        sendCommand({ t: "enterPub", units: sel, pub, run });
-      else
-        sendCommand({ t: "capture", units: sel, pub, run });
-      game.selPub = pub; game.selShop = game.selWeapon = null; return;
-    }
-    if (shop !== null) {
-      game.selShop = shop; game.selPub = game.selWeapon = null;
-      const prop = propByIndex("shop", shop);
-      const snapShop = game.snap && game.snap.shops ? game.snap.shops[shop] : null;
-      if (prop && (prop.kind === "dope" || prop.kind === "sex") && !e.ctrlKey &&
-          snapShop && snapShop[1] !== 1 && snapShop[8] !== 1) {
-        game.pendingRight = { service: shop, units: sel, x: p.x, y: p.y, opened: false,
-          timer: setTimeout(() => { if (!game.pendingRight) return;
-            game.pendingRight.opened = true; openShopRadial(shop, sel, false, p.x, p.y, false); }, 350) };
-      } else if (e.ctrlKey) {
-        // Ctrl+direito: assaltar € automático, sem abrir o menu
-        sendCommand({ t: "loot", units: sel, shop, run: true });
-      } else {
-        // clique direito abre o radial na hora (sem segurar)
-        openShopRadial(shop, sel, run, p.x, p.y, false);
-      }
-      return;
-    }
-    if (run) { // Ctrl+direito: correr direto, sem radial
-      sendCommand({ t: "move", units: sel, x: wx, y: wy, run });
-      return;
-    }
-    // chão/unidade: direito simples anda; segurar abre o radial de canto
-    game.pendingRight = { ground: true, units: sel, x: wx, y: wy,
-      sx: p.x, sy: p.y, opened: false,
-      timer: setTimeout(() => {
-        if (!game.pendingRight) return;
-        game.pendingRight.opened = true;
-        openChantRadial(sel, p.x, p.y);
-      }, 350) };
+    orderAt(p, e.ctrlKey);
   }
 });
+/* Ordem no ponto (botão direito do mouse e toque no chão/alvo):
+   mover, atacar, dominar/entrar, radial da loja, carro, van etc.
+   run = Ctrl+direito no mouse ou botão Correr ligado no toque. */
+function orderAt(p, run, immediate) {
+  const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
+  const units = viewUnits();
+  const sel = [...game.sel];
+  // pilha de tijolos (gráfico ou área): só o botão do tijolo;
+  // sem seleção ele aparece desabilitado/esmaecido
+  const brick = brickAt(wx, wy);
+  if (brick !== null) {
+    openBrickRadial(brick, sel, run, p.x, p.y);
+    return;
+  }
+  // carro/container (Diego): direito no carro entra; com carro
+  // selecionado, direito no chão dirige; bulch + container empurra
+  const dynAt = type => {
+    const list = type === "car" ? (game.snap && game.snap.cars)
+      : (game.snap && game.snap.pushes);
+    if (!list) return null;
+    let best = null, bd = 70;
+    list.forEach((d, i) => {
+      const dd = Math.hypot(d[0] - wx, (d[1] - wy) * 2);
+      if (dd < bd) { bd = dd; best = i; }
+    });
+    return best;
+  };
+  const carAt = dynAt("car"), pushAt = dynAt("push");
+  if (game.pushPending !== null && game.pushPending !== undefined) {
+    sendCommand({ t: "push", units: sel, push: game.pushPending, x: wx, y: wy });
+    game.pushPending = null;
+    feed("🟩 Bulch empurrando o container para lá.");
+    return;
+  }
+  if (pushAt !== null) {
+    game.pushPending = pushAt;
+    feed("🟩 Container verde: agora clique direito no destino para o bulch empurrar.");
+    return;
+  }
+  const vanList = game.snap && game.snap.vans ? game.snap.vans : [];
+  let vanAt = null, vanBd = 78;
+  vanList.forEach((v, i) => {
+    if (v[4]) return;
+    const dd = Math.hypot(v[0] - wx, (v[1] - wy) * 2);
+    if (dd < vanBd) { vanBd = dd; vanAt = i; }
+  });
+  if (vanAt !== null && sel.length) {
+    sendCommand({ t: "attackVan", units: sel, van: vanAt, run });
+    feed("🚐 Quebrando a van da polícia para libertar os presos!");
+    return;
+  }
+  if (carAt !== null && sel.length) {
+    sendCommand({ t: "enterCar", units: sel, car: carAt });
+    game.selCar = carAt;
+    feed("🚗 Entrando no carro (cabem 5). Esquerdo no carro seleciona; direito no chão dirige; E desembarca.");
+    return;
+  }
+  if (game.selCar !== null && game.selCar !== undefined && !sel.length) {
+    sendCommand({ t: "driveCar", car: game.selCar, x: wx, y: wy });
+    return;
+  }
+  if (!sel.length) { feed("Selecione unidades primeiro (toque/clique esquerdo)."); return; }
+  const enemy = units.filter(u => !u.dead && u.owner !== myId && u.insideShop === null && u.insideWeapon === null && u.insideLootWeapon === null && u.insidePub === null)
+    .sort((a, b) => Math.hypot(a.x - wx, (a.y - wy) * 2) - Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
+  if (enemy && Math.hypot(enemy.x - wx, (enemy.y - wy) * 2) < 26) {
+    const selUnits = units.filter(u => sel.includes(u.id));
+    if (selUnits.length && selUnits.every(u => u.kind === "chick"))
+      sendCommand({ t: "flirt", units: sel, target: enemy.id, run });
+    else sendCommand({ t: "attack", units: sel, target: enemy.id, run });
+    return;
+  }
+  const { pub, shop, weapon, pubAccess, shopAccess, weaponAccess } =
+    pubShopAt(wx, wy);
+  if (weapon !== null && !weaponAccess) {
+    feed("🔫 Loja de armas sem acesso (fachada sobreposta) — é só cenário.");
+    game.selPub = game.selShop = game.selWeapon = null; return;
+  }
+  if (pub !== null && !pubAccess) {
+    feed("Pub sem acesso (fachada sobreposta) — não dá para dominar.");
+    game.selPub = game.selShop = game.selWeapon = null; return;
+  }
+  if (shop !== null && !shopAccess) {
+    feed("Loja sem acesso (fachada sobreposta, sem piso plano à frente) — não dá para saquear.");
+    game.selPub = game.selShop = game.selWeapon = null; return;
+  }
+  if (weapon !== null) {
+    const ws = game.snap && game.snap.weaponShops
+      ? game.snap.weaponShops[weapon] : null;
+    game.selWeapon = weapon; game.selPub = game.selShop = null;
+    if (run) {
+      // Ctrl+direito: assalta a loja de armas direto, sem radial
+      sendCommand({ t: "loot", units: sel, shop: weapon,
+                    run: true, weapon: true });
+    } else if (ws && (ws[4] === 1 || ws[10] === 1)) {
+      // quebrada/dono defendendo: radial de saque na hora
+      openShopRadial(weapon, sel, run, p.x, p.y, true);
+    } else if (immediate) {
+      sendCommand({ t: "enterWeapon", units: sel, shop: weapon, run });
+    } else {
+      // intacta: direito simples entra para comprar (nunca assalta
+      // sozinho); segurar o direito abre o radial com assaltar.
+      game.pendingRight = { weapon, units: sel, x: p.x, y: p.y,
+        opened: false,
+        timer: setTimeout(() => {
+          if (!game.pendingRight) return;
+          game.pendingRight.opened = true;
+          openShopRadial(weapon, sel, false, p.x, p.y, true);
+        }, 350) };
+    }
+    return;
+  }
+  if (pub !== null) {
+    const snapPub = game.snap && game.snap.pubs ? game.snap.pubs[pub] : null;
+    if (snapPub && snapPub[0] === myId)
+      sendCommand({ t: "enterPub", units: sel, pub, run });
+    else
+      sendCommand({ t: "capture", units: sel, pub, run });
+    game.selPub = pub; game.selShop = game.selWeapon = null; return;
+  }
+  if (shop !== null) {
+    game.selShop = shop; game.selPub = game.selWeapon = null;
+    const prop = propByIndex("shop", shop);
+    const snapShop = game.snap && game.snap.shops ? game.snap.shops[shop] : null;
+    if (prop && (prop.kind === "dope" || prop.kind === "sex") && !run &&
+        snapShop && snapShop[1] !== 1 && snapShop[8] !== 1 && immediate) {
+      sendCommand({ t: "enterService", units: sel, shop, run: false });
+    } else if (prop && (prop.kind === "dope" || prop.kind === "sex") && !run &&
+        snapShop && snapShop[1] !== 1 && snapShop[8] !== 1) {
+      game.pendingRight = { service: shop, units: sel, x: p.x, y: p.y, opened: false,
+        timer: setTimeout(() => { if (!game.pendingRight) return;
+          game.pendingRight.opened = true; openShopRadial(shop, sel, false, p.x, p.y, false); }, 350) };
+    } else if (run) {
+      // Ctrl+direito: assaltar € automático, sem abrir o menu
+      sendCommand({ t: "loot", units: sel, shop, run: true });
+    } else {
+      // clique direito abre o radial na hora (sem segurar)
+      openShopRadial(shop, sel, run, p.x, p.y, false);
+    }
+    return;
+  }
+  if (run) { // Ctrl+direito: correr direto, sem radial
+    sendCommand({ t: "move", units: sel, x: wx, y: wy, run });
+    return;
+  }
+  if (immediate) { // toque curto no chão: move na hora
+    sendCommand({ t: "move", units: sel, x: wx, y: wy, run });
+    return;
+  }
+  // chão/unidade: direito simples anda; segurar abre o radial de canto
+  game.pendingRight = { ground: true, units: sel, x: wx, y: wy,
+    sx: p.x, sy: p.y, opened: false,
+    timer: setTimeout(() => {
+      if (!game.pendingRight) return;
+      game.pendingRight.opened = true;
+      openChantRadial(sel, p.x, p.y);
+    }, 350) };
+}
 cv.addEventListener("mouseup", e => {
   if (e.button === 2) {
     // soltou rápido na loja de armas intacta: entra para comprar;
@@ -3955,26 +4040,116 @@ cv.addEventListener("dblclick", () => {
   updateSelInfo(viewUnits());
   selectVoice(mine);
 });
-/* toque: segurar o dedo numa loja abre o radial; toque curto seleciona */
+/* Controles touch (Diego, 1.0.6 — vertical/smartphone): toque
+   seleciona unidade/prédio, toque no chão move a seleção (toque em
+   inimigo ataca), toque longo abre o radial, arrastar move a
+   câmera. Botões na tela: Correr (liga/desliga), Parar, Cantar,
+   Depurador e Soltar seleção. Mouse continua como no original. */
+function touchTapAt(p) {
+  const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
+  if (debugCanvasMouse(0, wx, wy)) return "debug";
+  const mine = viewUnits().filter(u => u.owner === myId && !u.dead &&
+    u.insideShop === null && u.insideWeapon === null && u.insidePub === null)
+    .sort((a, b) => Math.hypot(a.x - wx, (a.y - wy) * 2) -
+                    Math.hypot(b.x - wx, (b.y - wy) * 2))[0];
+  const { pub, shop, weapon } = pubShopAt(wx, wy);
+  const onOwnUnit = mine && Math.hypot(mine.x - wx, (mine.y - wy) * 2) < 24;
+  // toque seleciona: unidade própria ou prédio (info/popup)
+  if (onOwnUnit || pub !== null || shop !== null || weapon !== null ||
+      !game.sel.size) {
+    game.drag = { x0: p.x, y0: p.y, x1: p.x, y1: p.y,
+                  moved: false, shift: false };
+    cv.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+    return "select";
+  }
+  // toque no chão/alvo com seleção: ordem (mover/atacar/van/carro),
+  // correndo se o botão Correr estiver ligado
+  orderAt(p, game.touchRun, true); // toque curto: ordem na hora
+  return "order";
+}
+function releaseSelection() { // como clique esquerdo no vazio
+  game.sel.clear();
+  game.selPub = game.selShop = game.selWeapon = null;
+  game.selCar = null;
+  if (game.pubPopup !== null) closePubPopup(false);
+  if (game.weaponPopup !== null) closeWeaponPopup(false);
+  updateSelInfo(viewUnits());
+  if (game.snap) renderRecruit(game.snap);
+}
+function setTouchRun(on) {
+  game.touchRun = !!on;
+  const b = $("btnTouchRun");
+  if (b) b.setAttribute("aria-pressed", game.touchRun ? "true" : "false");
+  return game.touchRun;
+}
+if ($("btnTouchRun")) $("btnTouchRun").onclick = () => {
+  setTouchRun(!game.touchRun);
+  feed(game.touchRun
+    ? "🏃 Correr ligado: toque no chão/alvo para ir correndo."
+    : "Correr desligado: toque no chão/alvo anda normal.");
+  sfx.uiClick();
+};
+if ($("btnTouchStop")) $("btnTouchStop").onclick = () => {
+  if (game.sel.size) sendCommand({ t: "stop", units: [...game.sel] });
+  sfx.uiClick();
+};
+if ($("btnTouchChant")) $("btnTouchChant").onclick = () => {
+  if (game.sel.size) sendCommand({ t: "chant", units: [...game.sel] });
+  else feed("Selecione unidades para cantar.");
+  sfx.uiClick();
+};
+if ($("btnTouchDebug")) $("btnTouchDebug").onclick = () => {
+  toggleDebugger(); sfx.uiClick();
+};
+if ($("btnTouchRelease")) $("btnTouchRelease").onclick = () => {
+  releaseSelection(); sfx.uiClick();
+};
 cv.addEventListener("touchstart", e => {
   if (!game.on || e.touches.length !== 1) return;
   const t = e.touches[0];
   const p = canvasPos(t);
+  if (game.radial) { // toque fora fecha o radial, sem ordenar
+    closeShopRadial();
+    game.touchHold = { x: p.x, y: p.y, consumed: true, timer: null };
+    return;
+  }
   const wx = p.x + game.cam.x, wy = p.y + game.cam.y;
   const { shop, shopAccess, weapon, weaponAccess } = pubShopAt(wx, wy);
   const brick = brickAt(wx, wy);
   const sel = [...game.sel];
-  game.touchHold = { x: p.x, y: p.y, shop, weapon, brick, timer: null, opened: false };
+  game.touchHold = { x: p.x, y: p.y, lastX: p.x, lastY: p.y,
+                     shop, weapon, brick, timer: null, opened: false,
+                     panned: false };
   if (brick !== null || sel.length) {
     game.touchHold.timer = setTimeout(() => {
-      if (!game.touchHold) return;
+      if (!game.touchHold || game.touchHold.panned) return;
       game.touchHold.opened = true;
-      if (brick !== null) openBrickRadial(brick, sel, false, p.x, p.y);
-      else if (weapon !== null && weaponAccess) openShopRadial(weapon, sel, false, p.x, p.y, true);
-      else if (shop !== null && shopAccess) openShopRadial(shop, sel, false, p.x, p.y, false);
+      if (brick !== null) openBrickRadial(brick, sel, game.touchRun, p.x, p.y);
+      else if (weapon !== null && weaponAccess)
+        openShopRadial(weapon, sel, game.touchRun, p.x, p.y, true);
+      else if (shop !== null && shopAccess)
+        openShopRadial(shop, sel, game.touchRun, p.x, p.y, false);
       else openChantRadial(sel, p.x, p.y);
     }, 500);
   }
+}, { passive: true });
+cv.addEventListener("touchmove", e => {
+  const hold = game.touchHold;
+  if (!hold || hold.consumed || hold.opened || e.touches.length !== 1) return;
+  const p = canvasPos(e.touches[0]);
+  if (!hold.panned && Math.hypot(p.x - hold.x, p.y - hold.y) > 14) {
+    hold.panned = true; // arrastar = câmera, cancela toque longo
+    if (hold.timer) { clearTimeout(hold.timer); hold.timer = null; }
+  }
+  if (hold.panned) {
+    game.cam.x -= p.x - hold.lastX;
+    game.cam.y -= p.y - hold.lastY;
+    if (game.map) {
+      game.cam.x = clamp(game.cam.x, 0, Math.max(0, game.map.map_px[0] - W));
+      game.cam.y = clamp(game.cam.y, 0, Math.max(0, game.map.map_px[1] - H));
+    }
+  }
+  hold.lastX = p.x; hold.lastY = p.y;
 }, { passive: true });
 cv.addEventListener("touchend", e => {
   if (!game.touchHold) return;
@@ -3982,11 +4157,8 @@ cv.addEventListener("touchend", e => {
   const hold = game.touchHold;
   game.touchHold = null;
   if (hold.timer) clearTimeout(hold.timer);
-  if (hold.opened) return; // radial fica aberto para tocar no botão
-  // toque curto: seleciona unidade/prédio como clique esquerdo
-  game.drag = { x0: hold.x, y0: hold.y, x1: hold.x, y1: hold.y,
-                moved: false, shift: false };
-  cv.dispatchEvent(new MouseEvent("mouseup", { button: 0 }));
+  if (hold.consumed || hold.opened || hold.panned) return;
+  touchTapAt({ x: hold.x, y: hold.y });
 }, { passive: false });
 cv.addEventListener("touchcancel", () => {
   if (game.touchHold && game.touchHold.timer)
@@ -4047,10 +4219,10 @@ function updateSelInfo(units) {
       (insideP ? " (" + insideP + " 🍺 dentro do pub)" : "") +
       (inTurret ? " (" + inTurret + " 🧱 em torre de tijolos)" : "") +
       (arrested ? " (" + arrested + " 🚔 preso(s) na van — quebre a van!)" : "") +
-      " — botão direito para mover/atacar/dominar/saquear/comprar arma 🔫/torre no entulho" +
+      " — direito (ou toque no chão/alvo) para mover/atacar/dominar/saquear/comprar arma 🔫/torre no entulho" +
       (inside || insideW || insideP ? "; mover/X faz quem está dentro sair" : "") +
       (inTurret ? "; direito fora da área ou X sai da torre" : "") + "."
-    : "Selecione suas unidades com o botão esquerdo.";
+    : "Selecione suas unidades com o botão esquerdo (ou toque).";
 }
 window.addEventListener("keydown", e => {
   // popup do pub aberto: Esc fecha e volta ao jogo; as outras teclas de

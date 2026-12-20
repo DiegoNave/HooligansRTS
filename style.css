@@ -916,7 +916,7 @@ body[data-layout="vertical"] #clientPanel .inviteSteps{display:block;font-size:1
 body[data-layout="vertical"] .codeDetails textarea{height:56px;font-size:13px}
 body[data-layout="vertical"] #inviteBox{bottom:8px}
 
-/* 0.8: sala por código de 4 dígitos */
+/* 0.8: sala anunciada (chave interna, nunca mostrada) */
 .roomCodeBig{font-size:64px;font-weight:900;letter-spacing:18px;text-align:center;
   line-height:1.05;padding:8px 0 8px 18px;color:#8f1218;background:#fff;
   border:3px solid #8f1218;border-radius:12px}
@@ -981,3 +981,93 @@ body[data-layout="vertical"] #panel-sobre .aboutNote{font-size:11.5px}
 body[data-layout="vertical"] .aboutFoot{gap:6px;padding-top:6px}
 body[data-layout="vertical"] #panel-sobre .aboutFoot p{font-size:12px}
 body[data-layout="vertical"] #panel-sobre .aboutCrew{text-align:left}
+
+/* 1.0.5 print Diego (celular): lobby de salas abertas + painel
+   cliente vertical sem corte (botão Entrar na sala cortado à
+   esquerda e texto vazando). Lista de salas em cartões tocáveis;
+   linha código+botão sempre dentro da largura do cartão. */
+.roomList{display:grid;gap:6px;max-height:186px;overflow-y:auto;
+  margin:4px 0;padding-right:2px}
+.roomCard{display:grid;gap:2px;width:100%;min-width:0;text-align:left;
+  padding:8px 10px;background:#fff;border:2px solid #55585f;
+  border-radius:6px;cursor:pointer}
+.roomCard:hover{border-color:#b5121b}
+.roomCardTop{display:flex;align-items:center;gap:10px;min-width:0}
+.roomCardCode{flex:none;font-size:22px;font-weight:900;letter-spacing:3px;
+  color:#8f1218}
+.roomCardWho{flex:1;min-width:0;font-weight:700;white-space:nowrap;
+  overflow:hidden;text-overflow:ellipsis}
+.roomCardMeta{font-size:12.5px;color:#55585f;overflow-wrap:anywhere}
+#clientPanel{width:100%;max-width:100%;overflow-x:hidden;box-sizing:border-box}
+#clientPanel .brigaCol{width:100%;min-width:0;box-sizing:border-box}
+.roomJoinRow{flex-wrap:nowrap;width:100%;box-sizing:border-box}
+.roomJoinRow .roomCodeInput{flex:1 1 0;min-width:0;width:auto}
+.roomJoinRow #btnJoinRoom{flex:0 1 auto;min-width:0;white-space:normal;
+  padding:8px 12px}
+#clientPanel .hint,#clientPanel .status{overflow-wrap:anywhere;max-width:100%}
+body[data-layout="vertical"] .roomList{max-height:196px}
+body[data-layout="vertical"] .roomCard{min-height:56px;padding:8px 10px}
+body[data-layout="vertical"] .roomCardCode{font-size:24px}
+body[data-layout="vertical"] .roomJoinRow{gap:8px}
+body[data-layout="vertical"] .roomCodeInput{font-size:32px;letter-spacing:6px;
+  padding:6px 0 6px 6px}
+body[data-layout="vertical"] #btnJoinRoom{font-size:16px}
+body[data-layout="vertical"] .brigaCard .tabs{width:100%;box-sizing:border-box}
+body[data-layout="vertical"] .brigaCard .tabs button{min-width:0}
+body[data-layout="vertical"] .panelScroll{padding:12px 10px 26px}
+
+/* 1.0.6 prints Diego (PC horizontal + celular vertical): sala
+   aguardando compacta no fluxo da coluna (não cobre mais o painel
+   inteiro), convite manual recolhido como reserva discreta e
+   painel cliente vertical enxuto — lista de salas visível, sem
+   steps/detalhes ocupando a tela, botões menores. */
+#inviteBox{position:static;inset:auto;z-index:auto;overflow:visible;
+  gap:4px;padding:8px 10px;background:rgba(255,255,255,.72);
+  border:2px solid rgba(20,20,22,.45);border-radius:4px}
+#inviteBox .inviteHead{display:flex;align-items:center;
+  justify-content:space-between;gap:8px}
+#inviteBox .inviteHead h3{margin:0;font-size:14px}
+#btnInviteClose{flex:none;width:32px;height:32px;min-height:32px;
+  padding:0;font-size:16px;line-height:1}
+#inviteBox .roomHint{text-align:left;font-size:12.5px}
+.manualInvite{margin:2px 0;color:#44464c}
+.manualInvite>summary{cursor:pointer;font-weight:700;font-size:13px;
+  padding:4px 0;color:#55585f}
+.manualInvite .inviteSteps{font-size:12.5px;line-height:1.3;margin:2px 0}
+.manualInvite .inviteActions .inviteBig{min-height:40px;padding:6px 10px;
+  font-size:14px}
+.manualInvite .row button{min-height:36px;padding:5px 10px;font-size:13px}
+.manualInvite .codeDetails summary{font-size:12.5px;padding:2px 0}
+.manualInvite .codeDetails textarea{height:40px}
+#clientPanel .manualInvite{margin-top:4px}
+body[data-layout="vertical"] #clientPanel{gap:4px}
+body[data-layout="vertical"] #clientPanel h3{margin:4px 0 2px;font-size:14px}
+body[data-layout="vertical"] #clientPanel .roomHint{font-size:12px;margin:0}
+body[data-layout="vertical"] #clientPanel .inviteSteps,
+body[data-layout="vertical"] #inviteBox .inviteSteps{display:none}
+body[data-layout="vertical"] #clientPanel .codeDetails:not([open]),
+body[data-layout="vertical"] #inviteBox .codeDetails:not([open]),
+body[data-layout="vertical"] .brigaCard .noteDetails{display:none}
+body[data-layout="vertical"] .roomList{flex:none;max-height:34dvh;
+  min-height:64px}
+body[data-layout="vertical"] .roomCard{min-height:48px;padding:6px 9px}
+body[data-layout="vertical"] #clientPanel .inviteActions .inviteBig,
+body[data-layout="vertical"] #inviteBox .inviteActions .inviteBig{
+  min-height:40px;padding:6px 8px;font-size:14px}
+body[data-layout="vertical"] .manualInvite>summary{font-size:12.5px;
+  padding:3px 0}
+body[data-layout="vertical"] #inviteBox{padding:7px 9px}
+body[data-layout="vertical"] .brigaCard .tabs button{min-height:38px;
+  padding:5px 3px;font-size:12px}
+
+/* 1.0.6 controles touch (Diego): barra de botões na tela só no
+   vertical/smartphone — Correr/Parar/Cantar/Depurador/Soltar seleção */
+#touchBar{display:none}
+body[data-layout="vertical"] #touchBar{position:absolute;right:6px;
+  bottom:6px;z-index:6;display:flex;flex-direction:column;gap:6px}
+body[data-layout="vertical"] #touchBar button{min-height:46px;
+  min-width:118px;padding:8px 10px;font-size:14px;font-weight:800;
+  text-align:left;background:rgba(248,245,238,.92);
+  border:2px solid #55585f;border-radius:8px;touch-action:manipulation}
+body[data-layout="vertical"] #touchBar button[aria-pressed="true"]{
+  background:#b5121b;color:#fff;border-color:#5f090f}

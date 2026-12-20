@@ -184,6 +184,7 @@ const code = ["data/maps.js", "data/story.js", "data/sprites.js", "data/shirts.j
   " get emblemImgs() { return emblemImgs; }," +
   " setMode, sendCommand, viewUnits, viewProjectiles, brickAt, pubShopAt, returnToLobby, enterGame, pushSnap, draw," +
   " toggleDebugger, setDebugTool, finishDebugDraft, undoDebugLines, debugCanvasMouse," +
+  " touchTapAt, releaseSelection, setTouchRun, orderAt," +
   " get debugStore() { return debugStore; }," +
   " get menuPanel() { return menuPanel; }, get menuOptions() { return menuOptions; }," +
   " get myShirt() { return myShirt; }, setMenuPanel, profile," +
@@ -369,11 +370,11 @@ ok(document.getElementById("hostPanel").hidden === false &&
    document.getElementById("inviteBox").hidden === false,
   "Briga MP: criar partida mostra a sala");
 await new Promise(r => setTimeout(r, 10));
-ok(/^\d{4}$/.test(document.getElementById("roomCodeDisplay").textContent) &&
+ok(/Salas abertas/.test(document.getElementById("modeFlow").textContent) &&
    document.getElementById("inviteBox").scrolled === true &&
-   indexHtml.includes('id="roomCodeInput"') &&
-   indexHtml.includes('id="btnJoinRoom"'),
-  "0.8: Criar partida mostra código de sala de 4 dígitos; entrar é digitar o código");
+   indexHtml.includes('id="roomList"') &&
+   !indexHtml.includes('id="btnJoinRoom"'),
+  "1.0.5: Criar partida anuncia na lista; entrar é tocar na sala (sem código na tela)");
 // convite manual continua como reserva
 document.getElementById("btnInvite").click();
 await new Promise(r => setTimeout(r, 10));
@@ -409,7 +410,7 @@ globalThis.RTCPeerConnection = savedRtc;
 tabButtons.find(b => b.dataset.mode === "client").click();
 ok(document.getElementById("clientPanel").hidden === false &&
    document.getElementById("hostPanel").hidden === true &&
-   /4 dígitos/.test(document.getElementById("modeFlow").textContent) &&
+   /Salas abertas/.test(document.getElementById("modeFlow").textContent) &&
    document.getElementById("clientPanel").scrolled === true &&
    indexHtml.includes('id="btnPasteInvite" class="primary inviteBig">📥 Colar convite') &&
    indexHtml.includes('id="btnCopyAnswer" class="primary inviteBig">📋 Copiar resposta'),
@@ -589,6 +590,41 @@ ok(Math.hypot(after.x - before.x, after.y - before.y) > 80,
   "unidade do jogador obedeceu ao comando a 0,5x");
 ok(app.viewUnits().every(u => u.insideShop === null || Number.isInteger(u.insideShop)),
   "viewUnits expõe insideShop para não renderizar quem está dentro");
+
+// 1.0.6 touch: toque no chão move, Correr liga, Soltar seleção limpa
+{
+  const u0 = app.host.game.units.find(u => u.id === before.id);
+  app.game.sel = new Set([u0.id]);
+  app.game.cam.x = u0.x - 200; app.game.cam.y = u0.y - 200;
+  let tapped = null, tappedPoint = null;
+  for (const dx of [300, 400, 500, -300, 200]) for (const dy of [0, 150, -150, 300]) {
+    const wx = u0.x + dx, wy = u0.y + dy;
+    const hit = app.pubShopAt(wx, wy);
+    if (hit.pub !== null || hit.shop !== null || hit.weapon !== null) continue;
+    if (app.viewUnits().some(u => Math.hypot(u.x - wx, (u.y - wy) * 2) < 40)) continue;
+    app.game.radial = null;
+    tapped = app.touchTapAt({ x: 200 + dx, y: 200 + dy });
+    if (tapped === "order" && !app.game.radial) {
+      tappedPoint = { x: 200 + dx, y: 200 + dy }; break;
+    }
+    tapped = null;
+  }
+  ok(tapped === "order" && u0.order && u0.order.t === "move" && !u0.order.run,
+    "1.0.6 touch: toque no chão move a seleção (andando)");
+  document.getElementById("btnTouchRun").click();
+  ok(app.game.touchRun === true &&
+     document.getElementById("btnTouchRun").getAttribute("aria-pressed") === "true",
+    "1.0.6 touch: botão Correr liga (aria-pressed)");
+  app.touchTapAt(tappedPoint);
+  ok(u0.order && u0.order.t === "move" && u0.order.run === true,
+    "1.0.6 touch: com Correr ligado, toque no chão vai correndo");
+  document.getElementById("btnTouchStop").click();
+  document.getElementById("btnTouchChant").click();
+  document.getElementById("btnTouchRelease").click();
+  ok(app.game.sel.size === 0 && app.game.selPub === null,
+    "1.0.6 touch: Soltar seleção limpa como clique no vazio");
+  app.setTouchRun(false);
+}
 
 // loja de armas na interface: direito entra, painel compra, botão sai
 {
@@ -1192,7 +1228,7 @@ document.getElementById("optDebugger").dispatch("change");
      styleCss.includes("#btnStart{min-height:48px") &&
      styleCss.includes("#inviteBox{bottom:64px}") &&
      styleCss.includes("justify-content:center;text-align:center") &&
-     indexHtml.includes("Como funciona a sala por código") &&
+     indexHtml.includes("Como funciona a lista de salas") &&
      !indexHtml.includes("P2P sem servidor: abra pelo arquivo local ou") &&
      styleCss.includes(".noteDetails p{position:absolute"),
     "painéis sem rolagem em 1920×1080/1366×768: grades, suspensas, convite simples e nota em detalhe");
@@ -1374,7 +1410,7 @@ document.getElementById("optDebugger").dispatch("change");
     "sem dados, Opções responde (volume dos SFX)");
   ok(indexHtml.includes('document.addEventListener("error"') &&
      indexHtml.indexOf('document.addEventListener("error"') <
-       indexHtml.indexOf('src="data/maps.js"'),
+       indexHtml.indexOf('src="data/maps.js?v=1.0.6"'),
     "fallback de imagem quebrada registrado antes dos scripts de dados");
 }
 
@@ -1414,16 +1450,14 @@ ok(read("index.html").includes('value="holdcup"') &&
    read("sim.js").includes("CUP_PICKUP_R") &&
    read("sim.js").includes("beerSpent"),
   "0.7: Hold The Cup/Drink It! selecionáveis, limites por modo e ícone da taça");
-ok(read("index.html").includes('id="roomCodeDisplay" class="roomCodeBig"') &&
-   read("index.html").includes('inputmode="numeric"') &&
-   read("index.html").includes("Entrar na sala") &&
+ok(read("index.html").includes('id="roomList"') &&
    read("app.js").includes("joinRoom") &&
    read("app.js").includes("tentando reconectar na sala") &&
    read("net.js").includes("broker.emqx.io") &&
-   read("style.css").includes(".roomCodeBig{font-size:64px"),
-  "0.8: sala por código de 4 dígitos na UI + reconexão básica");
-ok(read("index.html").includes("versão 1.0.4") &&
-   read("README.md").includes("**Versão 1.0.4**") &&
+   read("net.js").includes("RoomBrowser"),
+  "0.8/1.0.5: sala anunciada na lista + reconexão básica");
+ok(read("index.html").includes("versão 1.0.6") &&
+   read("README.md").includes("**Versão 1.0.6**") &&
    read("app.js").includes("feedBoxW") &&
    read("style.css").includes(".storyBriefing{") &&
    read("index.html").includes('value="lastman"') &&
@@ -1441,6 +1475,44 @@ ok(read("index.html").includes('class="card aboutCard"') &&
    read("style.css").includes(".aboutGrid{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr)") &&
    read("style.css").includes('body[data-layout="vertical"] .aboutGrid{grid-template-columns:minmax(0,1fr)'),
   "1.0.3: Sobre em grade legível, sem textão nem corte (print Diego)");
+ok(read("index.html").includes('id="roomList"') &&
+   read("index.html").includes("Salas abertas") &&
+   !read("index.html").includes("roomCodeDisplay") &&
+   !read("index.html").includes("Entrar na sala") &&
+   read("app.js").includes("RoomBrowser") &&
+   read("app.js").includes("renderRoomList") &&
+   read("net.js").includes("MultiBrokerSignaling") &&
+   read("net.js").includes("ROOM_PRESENCE_WILDCARD") &&
+   read("style.css").includes(".roomCard{") &&
+   read("style.css").includes(".roomJoinRow{flex-wrap:nowrap"),
+  "1.0.5: lobby de salas abertas, sem código na interface, vertical sem corte");
+ok((read("index.html").match(/\?v=1\.0\.6/g) || []).length >= 12 &&
+   read("index.html").includes('id="manualInvite" class="manualInvite"') &&
+   read("index.html").includes('id="manualInviteClient" class="manualInvite"') &&
+   !read("index.html").includes('id="manualInvite" class="manualInvite" open') &&
+   read("style.css").includes("#inviteBox{position:static;inset:auto") &&
+   read("style.css").includes(
+     'body[data-layout="vertical"] #clientPanel .inviteSteps,') &&
+   read("style.css").includes(
+     'body[data-layout="vertical"] .roomList{flex:none;max-height:34dvh') &&
+   !read("app.js").includes("4 dígitos") &&
+   !read("net.js").includes("Confira os 4 dígitos") &&
+   !read("index.html").includes("4 dígitos"),
+  "1.0.6: cache-busting, convite manual recolhido, sala compacta, vertical enxuto, sem texto de código");
+ok(read("index.html").includes('id="touchBar"') &&
+   read("index.html").includes('id="btnTouchRun"') &&
+   read("index.html").includes('id="btnTouchStop"') &&
+   read("index.html").includes('id="btnTouchChant"') &&
+   read("index.html").includes('id="btnTouchDebug"') &&
+   read("index.html").includes('id="btnTouchRelease"') &&
+   read("index.html").includes("Soltar seleção") &&
+   read("style.css").includes(
+     'body[data-layout="vertical"] #touchBar{position:absolute') &&
+   read("app.js").includes("function touchTapAt") &&
+   read("app.js").includes("function orderAt") &&
+   read("app.js").includes("function releaseSelection") &&
+   read("app.js").includes('addEventListener("touchmove"'),
+  "1.0.6 touch: toque seleciona/chão move/longo radial + botões correr/parar/cantar/depurador/soltar");
 console.log("\n" + pass + " passaram, " + fail + " falharam");
 process.exit(fail ? 1 : 0);
 
