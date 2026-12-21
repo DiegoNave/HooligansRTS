@@ -1509,7 +1509,7 @@ document.getElementById("optDebugger").dispatch("change");
     "sem dados, Opções responde (volume dos SFX)");
   ok(indexHtml.includes('document.addEventListener("error"') &&
      indexHtml.indexOf('document.addEventListener("error"') <
-       indexHtml.indexOf('src="data/maps.js?v=0.7.3"'),
+       indexHtml.indexOf('src="data/maps.js?v=0.7.6"'),
     "fallback de imagem quebrada registrado antes dos scripts de dados");
 }
 
@@ -1556,7 +1556,7 @@ ok(read("index.html").includes('id="roomList"') &&
    read("net.js").includes("RoomBrowser"),
   "0.8/1.0.5: sala anunciada na lista + reconexão básica");
 ok(read("index.html").includes("versão 0.7") &&
-   read("README.md").includes("**Versão 0.7.3**") &&
+   read("README.md").includes("**Versão 0.7.6**") &&
    read("app.js").includes("feedBoxW") &&
    read("style.css").includes(".storyBriefing{") &&
    read("index.html").includes('value="lastman"') &&
@@ -1614,8 +1614,8 @@ ok(read("index.html").includes('id="touchBar"') &&
    read("app.js").includes('addEventListener("touchmove"'),
   "1.0.8 touch: toque seleciona/chão move/longo radial + botões pequenos correr/parar/cantar/selecionar todas/soltar");
 ok(read("index.html").includes('class="titleVersion"') &&
-   read("index.html").includes(">v0.7.3<") &&
-   read("index.html").includes('class="aboutVersion">versão 0.7.3') &&
+   read("index.html").includes(">v0.7.6<") &&
+   read("index.html").includes('class="aboutVersion">versão 0.7.6') &&
    read("index.html").includes('id="netModeSelect"') &&
    read("index.html").includes('<option value="internet">Web</option>') &&
    read("style.css").includes(".titleVersion{position:absolute"),

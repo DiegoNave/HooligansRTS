@@ -5,7 +5,7 @@
    num tópico por sala; o jogo em si continua direto P2P, sem
    servidor próprio nem conta. Código manual HMP2 fica de reserva.
    LAN (mesmo Wi-Fi) e Web (redes diferentes) usam STUN público +
-   TURN público de reserva (OpenRelay): o ICE prefere o par direto
+   TURN público de reserva (OpenRelay static auth, 0.7.6): o ICE prefere o par direto
    (host/srflx) e só cai para o relay se a ligação direta não abrir
    — candidato host do Chrome é nome mDNS (.local), que muito
    roteador/Android não resolve, e era a causa do "sala responde,
@@ -37,31 +37,108 @@
              "stun:stun1.l.google.com:19302"] },
     { urls: "stun:stun.cloudflare.com:3478" },
   ];
-  /* TURN público de reserva (OpenRelay, credencial pública do
-     projeto): só entra se nenhum par direto conectar — prioridade
-     ICE do relay é a menor. Portas 80/443 e TLS p/ redes que
-     bloqueiam UDP/portas altas. */
-  const TURN_SERVERS = [
-    { urls: ["turn:openrelay.metered.ca:80?transport=udp",
-             "turn:openrelay.metered.ca:443?transport=udp",
-             "turn:openrelay.metered.ca:80?transport=tcp",
-             "turn:openrelay.metered.ca:443?transport=tcp",
-             "turns:openrelay.metered.ca:443?transport=tcp"],
-      username: "openrelayproject", credential: "openrelayproject" },
+  /* TURN público de reserva (OpenRelay static auth, 0.7.6): só
+     entra se nenhum par direto conectar — prioridade ICE do relay
+     é a menor. Portas 80/443 e TLS p/ redes que bloqueiam
+     UDP/portas altas. O host antigo openrelay.metered.ca (usuário/
+     senha fixos openrelayproject) saiu do ar / virou blackhole e
+     só atrasava o ICE: removido. A rota documentada hoje é
+     staticauth.openrelay.metered.ca com auth-secret: username =
+     timestamp Unix de expiração, credential =
+     base64(HMAC-SHA1(segredo público, username)). O segredo é
+     público na página oficial do Open Relay — não é chave nossa. */
+  const TURN_HOST = "staticauth.openrelay.metered.ca";
+  const TURN_SECRET = "openrelayprojectsecret";
+  const TURN_URLS = [
+    "turn:" + TURN_HOST + ":80?transport=udp",
+    "turn:" + TURN_HOST + ":443?transport=udp",
+    "turn:" + TURN_HOST + ":80?transport=tcp",
+    "turn:" + TURN_HOST + ":443?transport=tcp",
+    "turns:" + TURN_HOST + ":443?transport=tcp",
   ];
+  const TURN_SERVERS = [{ urls: [...TURN_URLS] }];
+  /* HMAC-SHA1 síncrono em JS puro: a criação do peer é síncrona e
+     crypto.subtle (WebCrypto) é assíncrono e nem sempre existe
+     (contexto não-seguro/file:// em alguns navegadores). Gerar
+     aqui garante credencial fresca a cada peer novo sem quebrar
+     sem crypto.subtle. Conferido contra vetor independente
+     (Python hmac + openssl) no teste. */
+  function sha1Bytes(bytes) {
+    const ml = bytes.length;
+    const withPad = (((ml + 9 + 63) >> 6) << 6);
+    const msg = new Uint8Array(withPad);
+    msg.set(bytes); msg[ml] = 0x80;
+    const dv = new DataView(msg.buffer);
+    dv.setUint32(withPad - 4, (ml * 8) >>> 0);
+    dv.setUint32(withPad - 8, Math.floor(ml / 0x20000000));
+    let h0 = 0x67452301, h1 = 0xefcdab89, h2 = 0x98badcfe,
+        h3 = 0x10325476, h4 = 0xc3d2e1f0;
+    const w = new Uint32Array(80);
+    const rotl = (x, n) => ((x << n) | (x >>> (32 - n))) >>> 0;
+    for (let off = 0; off < withPad; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+      for (let i = 16; i < 80; i++)
+        w[i] = rotl(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 1);
+      let a = h0, b = h1, c = h2, d = h3, e = h4;
+      for (let i = 0; i < 80; i++) {
+        let f, k;
+        if (i < 20) { f = (b & c) | (~b & d); k = 0x5a827999; }
+        else if (i < 40) { f = b ^ c ^ d; k = 0x6ed9eba1; }
+        else if (i < 60) { f = (b & c) | (b & d) | (c & d); k = 0x8f1bbcdc; }
+        else { f = b ^ c ^ d; k = 0xca62c1d6; }
+        const tmp = (rotl(a, 5) + f + e + k + w[i]) >>> 0;
+        e = d; d = c; c = rotl(b, 30); b = a; a = tmp;
+      }
+      h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0;
+      h3 = (h3 + d) >>> 0; h4 = (h4 + e) >>> 0;
+    }
+    const out = new Uint8Array(20), odv = new DataView(out.buffer);
+    [h0, h1, h2, h3, h4].forEach((h, i) => odv.setUint32(i * 4, h));
+    return out;
+  }
+  function hmacSha1Base64(secret, message) {
+    const enc = new TextEncoder();
+    let key = enc.encode(String(secret));
+    if (key.length > 64) key = sha1Bytes(key);
+    const ipad = new Uint8Array(64), opad = new Uint8Array(64);
+    for (let i = 0; i < 64; i++) {
+      const kb = i < key.length ? key[i] : 0;
+      ipad[i] = kb ^ 0x36; opad[i] = kb ^ 0x5c;
+    }
+    const msg = enc.encode(String(message));
+    const inner = new Uint8Array(64 + msg.length);
+    inner.set(ipad); inner.set(msg, 64);
+    const innerHash = sha1Bytes(inner);
+    const outer = new Uint8Array(64 + innerHash.length);
+    outer.set(opad); outer.set(innerHash, 64);
+    const digest = sha1Bytes(outer);
+    let bin = "";
+    digest.forEach(b => { bin += String.fromCharCode(b); });
+    return btoa(bin);
+  }
+  /* Credencial fresca: expira ~1 h depois da geração. nowMs é
+     injetável para teste; em produção é chamado a cada peer novo
+     via iceServersForMode, então nunca é constante velha. */
+  function turnCredential(nowMs) {
+    const now = typeof nowMs === "number" ? nowMs : Date.now();
+    const username = String(Math.floor(now / 1000) + 3600);
+    return { username, credential: hmacSha1Base64(TURN_SECRET, username) };
+  }
   const normalizeNetMode = mode => mode === "internet" ? "internet" : "lan";
-  function iceServersForMode(mode) {
+  function iceServersForMode(mode, nowMs) {
     /* LAN também leva STUN+TURN (0.7.1): só candidato host (.local
        mDNS) não abria entre PC e celular no mesmo Wi-Fi. O modo
        continua valendo como escolha do anfitrião (sala anunciada
        LAN/Web, quem entra usa o mesmo); o ICE tenta direto antes
-       do relay nos dois. */
+       do relay nos dois. Credencial TURN gerada na hora (0.7.6). */
     void mode;
-    return [...STUN_SERVERS, ...TURN_SERVERS].map(s => {
-      const out = { urls: Array.isArray(s.urls) ? [...s.urls] : s.urls };
-      if (s.username) { out.username = s.username; out.credential = s.credential; }
-      return out;
-    });
+    const cred = turnCredential(nowMs);
+    return [
+      ...STUN_SERVERS.map(s => ({
+        urls: Array.isArray(s.urls) ? [...s.urls] : s.urls })),
+      { urls: [...TURN_URLS], username: cred.username,
+        credential: cred.credential },
+    ];
   }
   function candidateTypes(sdp) {
     const types = new Set();
@@ -703,6 +780,8 @@
         const d = this.diag;
         return "candidatos locais " + (d.localTypes.join("/") || "nenhum") +
           " · remotos " + (d.remoteTypes.join("/") || "nenhum") +
+          " · relay local " +
+          (d.localTypes.includes("relay") ? "sim" : "não") +
           " (" + d.remoteAdded + " aplicados" +
           (d.remoteErrors ? ", " + d.remoteErrors + " recusados" : "") + ")" +
           " · ICE " + d.iceState + " · conexão " + d.connState +
@@ -1707,7 +1786,8 @@
     mqttConnectPacket, mqttSubscribePacket, mqttPublishPacket, mqttDecode,
     MqttSignaling, MultiBrokerSignaling, RoomHost, RoomClient, RoomBrowser,
     ROOM_PRESENCE_WILDCARD, freshPresence, sanitizeRoomInfo,
-    STUN_SERVERS, TURN_SERVERS, normalizeNetMode, iceServersForMode, candidateTypes, hasSrflx,
+    STUN_SERVERS, TURN_SERVERS, TURN_URLS, TURN_HOST, hmacSha1Base64, turnCredential,
+    normalizeNetMode, iceServersForMode, candidateTypes, hasSrflx,
     HostSession, ClientSession, createHostPeer, createClientPeer,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

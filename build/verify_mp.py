@@ -99,10 +99,14 @@ for m in maps:
     walk = [''.join('0' if (x, y) in foot else km_walk[y][x]
                     for x in range(gw)) for y in range(gh)]
     walk_n = sum(r.count('1') for r in walk)
-    check([gw, gh] == [m['grid']['w'], m['grid']['h']] and walk == m['walk'],
-          f"{m['id']} máscara KM menos pegada dos edifícios idêntica à gerada "
-          f"({walk_n} células, {walk_n / (gw * gh):.0%} do mapa; "
-          f"pegada {len(foot)} células)")
+    check([gw, gh] == [m['grid']['w'], m['grid']['h']] and km_walk == m['walk'],
+          f"{m['id']} máscara KM pura idêntica à gerada (0.7.5: pegada vai "
+          f"como polígono diagonal em coll; nav {walk_n} células, "
+          f"{walk_n / (gw * gh):.0%} do mapa; pegada {len(foot)} células)")
+    check(len(m.get('coll') or []) >= 20 and
+          all(len(poly) >= 4 for poly in m['coll']),
+          f"{m['id']} polígonos diagonais de colisão exportados "
+          f"({len(m.get('coll') or [])} polígonos)")
     check(all(walk[y][x] == '0' for x, y in foot),
           f"{m['id']} nenhuma célula andável dentro de pegada de edifício")
     check(terrain['base_walkable'] == 0 and terrain['water_walkable'] == 0,
@@ -249,6 +253,10 @@ check(len(manifest.get('story', [])) == 11 and all(
           m.get('terrain', {}).get('water_walkable') == 0
           for m in manifest['story']),
       'manifest: pegada/base cinza/rio sem célula andável nas 11 fases da História')
+_story = load_const('data/story.js', 'MP_STORY')
+check(len(_story) == 11 and all(len(m.get('coll') or []) >= 5
+      for m in _story),
+      'colisão diagonal 0.7.5: polígonos coll nas 11 fases da História')
 check(all(k in open('build/build_mp.py').read() for k in
           ('stationlvl', 'stationloods', 'treinloods', 'havenloods',
            'busstation', 'gasstationsides', 'minigarage')),
@@ -321,7 +329,7 @@ check('id="dataMissingNotice"' in index_html and
       'python build/build_mp.py' in index_html and
       'document.addEventListener("error"' in index_html and
       index_html.index('document.addEventListener("error"') <
-        index_html.index('src="data/maps.js?v=0.7.3"') and
+        index_html.index('src="data/maps.js?v=0.7.6"') and
       'typeof MP_MAPS !== "undefined"' in app_js_early and
       'applyDataState' in app_js_early,
       'sem data/ gerado: fallback de imagem cedo, aviso com passo a passo '
@@ -495,14 +503,22 @@ check('Promise.allSettled' not in net_js
       and '_onFirstConnected' in net_js
       and 'onBrokerConnected' in net_js
       and 'setInterval(() => this._publishPresence(), 5000)' in net_js
-      and index_html.count('?v=0.7.3') >= 12
-      and 'versão 0.7.3' in index_html
+      and index_html.count('?v=0.7.6') >= 12
+      and 'versão 0.7.6' in index_html
       and 'id="manualInvite"' in index_html
       and 'id="manualInviteClient"' in index_html
       and '#inviteBox{position:static;inset:auto' in style_css
       and '4 dígitos' not in index_html
       and 'Confira os 4 dígitos' not in net_js,
       '1.0.6: primeiro broker resolve, presença 5s/republicada, cache-busting, convite manual recolhido')
+# 0.7.6: TURN static auth, host morto fora da lista ICE
+check('staticauth.openrelay.metered.ca' in net_js
+      and 'turn:openrelay.metered.ca' not in net_js
+      and 'turns:openrelay.metered.ca' not in net_js
+      and 'turnCredential' in net_js
+      and 'hmacSha1Base64' in net_js
+      and 'relay local' in net_js,
+      '0.7.6: TURN staticauth com credencial HMAC fresca, sem host morto')
 check(all(f'id="btnTouch{b}"' in index_html
           for b in ('Run', 'Stop', 'Chant', 'SelectAll', 'Release'))
       and 'Soltar seleção' in index_html

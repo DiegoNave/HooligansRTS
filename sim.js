@@ -294,13 +294,135 @@
     }
     return walk;
   }
-  function debugWalkRows(map, lines) {
+
+  /* -------- colisão diagonal isométrica (0.7.5, Diego) --------
+     "as colisões devem ser diagonais, pois o jogo é isométrico.
+     Alguns mapas tem colisões fantasma"
+     Causas dos fantasmas: (1) retângulos extras da simulação em volta
+     da âncora de prédio (3×4 células) e da grade (3 células) — a
+     âncora muitas vezes fica na calçada, então bloqueava chão livre;
+     (2) pegada do prédio rasterizada em células 20×10 — a faixa da
+     fachada diagonal virava escada e a célula inteira bloqueava;
+     (3) células isoladas/xadrez do KM (lampião, árvore, objeto
+     pequeno) bloqueando o retângulo todo em rua/praça.
+     Correção: map.walk volta a ser a máscara KM pura e a pegada vem
+     como polígono diagonal em map.coll (paralelogramo isométrico da
+     fachada, estruturas e estação de tile). O teste de ponto
+     (walkableAt) interpola a máscara entre centros de célula
+     (campo bilinear, limiar 0,5): a fronteira vira diagonal — o
+     canto livre da célula bloqueada abre, o canto da célula livre
+     encostado no prédio fecha (não corta a quina), e célula isolada
+     vira um losango pequeno em volta do objeto. Grade/muro/mureta
+     viram segmento fino diagonal (âncora até a outra ponta da base
+     do sprite), não retângulo. A* continua na grade de centros
+     (cellOK = KM sem centro dentro de polígono), determinístico. */
+  function collPolys(map) {
+    if (Array.isArray(map.coll) && map.coll.length) return map.coll;
+    // mapas sintéticos/antigos sem coll: deriva da base+dir dos prédios
+    const out = [];
+    for (const prop of map.props || []) {
+      if (!["shop", "pub", "weapon", "service", "building"].includes(prop.t) || !prop.base)
+        continue;
+      const [x0, , x1, y1] = prop.base;
+      let p0, p1, vec;
+      if (prop.dir === 1) { p0 = [x0, y1 - 40]; p1 = [x1, y1]; vec = [40, -20]; }
+      else if (prop.dir === 7) { p0 = [x0, y1]; p1 = [x1, y1 - 40]; vec = [-40, -20]; }
+      else { p0 = [x0, y1]; p1 = [x1, y1]; vec = [0, -40]; }
+      out.push([p0, p1, [p1[0] + vec[0], p1[1] + vec[1]], [p0[0] + vec[0], p0[1] + vec[1]]]);
+    }
+    return out;
+  }
+  function pointInPoly(x, y, poly) {
+    let inside = false;
+    for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      const [xi, yi] = poly[i], [xj, yj] = poly[j];
+      if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi)
+        inside = !inside;
+    }
+    return inside;
+  }
+  // índice espacial simples (baldes de 100 px) p/ polígonos e segmentos
+  const EMPTY = [];
+  function bucketIndex(items, bboxOf) {
+    const B = 100, buckets = new Map();
+    items.forEach((it, idx) => {
+      const [x0, y0, x1, y1] = bboxOf(it);
+      it._bb = [x0, y0, x1, y1];
+      for (let by = Math.floor(y0 / B); by <= Math.floor(y1 / B); by++)
+        for (let bx = Math.floor(x0 / B); bx <= Math.floor(x1 / B); bx++) {
+          const k = (bx + 64) * 4096 + (by + 64);
+          if (!buckets.has(k)) buckets.set(k, []);
+          buckets.get(k).push(it);
+        }
+    });
+    return (x, y) => buckets.get((Math.floor(x / B) + 64) * 4096 +
+      (Math.floor(y / B) + 64)) || EMPTY;
+  }
+  function fenceSegs(map) {
+    // grade/muro/mureta: segmento diagonal da âncora até a outra ponta
+    // da base do sprite (inclinação isométrica ±1/2), espessura fina.
+    const segs = [];
+    for (const prop of map.props || []) {
+      if (!/hek|muur|fence|barbwire|ruinwall|germanbridge/i.test(prop.res || ""))
+        continue;
+      const bb = prop.bb || [prop.ax - 20, prop.ay - 40, prop.ax + 20, prop.ay];
+      const ex = (prop.ax - bb[0] > bb[2] - prop.ax) ? bb[0] : bb[2];
+      segs.push([prop.ax, prop.ay, ex, prop.ay - Math.abs(ex - prop.ax) / 2]);
+    }
+    return segs;
+  }
+  function segDist(x, y, seg) {
+    const dx = seg[2] - seg[0], dy = seg[3] - seg[1];
+    const len2 = dx * dx + dy * dy || 1;
+    const t = clamp(((x - seg[0]) * dx + (y - seg[1]) * dy) / len2, 0, 1);
+    return Math.hypot(x - (seg[0] + dx * t), y - (seg[1] + dy * t));
+  }
+  function navBaseWalk(map, opts) {
     const gw = map.grid.w, gh = map.grid.h;
     const base = new Uint8Array(gw * gh);
     map.walk.forEach((row, y) => {
       for (let x = 0; x < gw; x++) base[y * gw + x] = row[x] === "1" ? 1 : 0;
     });
-    const walk = applyDebugLines(base, validateDebugLines(lines, map), gw, gh);
+    const polys = collPolys(map);
+    if (polys.length) {
+      const near = bucketIndex(polys, poly => [
+        Math.min(...poly.map(pt => pt[0])), Math.min(...poly.map(pt => pt[1])),
+        Math.max(...poly.map(pt => pt[0])), Math.max(...poly.map(pt => pt[1]))]);
+      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+        if (!base[gy * gw + gx]) continue;
+        const cx = gx * CW + CW / 2, cy = gy * CH + CH / 2;
+        if (near(cx, cy).some(poly => cx >= poly._bb[0] && cx <= poly._bb[2] && cy >= poly._bb[1] && cy <= poly._bb[3] && pointInPoly(cx, cy, poly)))
+          base[gy * gw + gx] = 0;
+      }
+    }
+    // grade/muro fino: célula tocada pelo segmento sai do A*, senão a
+    // aresta entre dois centros livres cruza a grade na diagonal
+    const segs = (opts && opts.noFence) ? [] : fenceSegs(map);
+    if (segs.length) {
+      const nearSeg = bucketIndex(segs, seg => [
+        Math.min(seg[0], seg[2]) - 12, Math.min(seg[1], seg[3]) - 12,
+        Math.max(seg[0], seg[2]) + 12, Math.max(seg[1], seg[3]) + 12]);
+      for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
+        if (!base[gy * gw + gx]) continue;
+        const cx = gx * CW + CW / 2, cy = gy * CH + CH / 2;
+        if (nearSeg(cx, cy).some(seg => segDist(cx, cy, seg) <= 10))
+          base[gy * gw + gx] = 0;
+      }
+    }
+    // portas/spawns nunca nascem dentro do bloqueio
+    for (const prop of map.props || []) if (prop.door) {
+      const gx = Math.floor(prop.door[0] / CW), gy = Math.floor(prop.door[1] / CH);
+      if (gx >= 0 && gy >= 0 && gx < gw && gy < gh) base[gy * gw + gx] = 1;
+    }
+    for (const sp of map.spawns || []) {
+      const gx = Math.floor(sp.x / CW), gy = Math.floor(sp.y / CH);
+      if (gx >= 0 && gy >= 0 && gx < gw && gy < gh) base[gy * gw + gx] = 1;
+    }
+    return base;
+  }
+  function debugWalkRows(map, lines) {
+    const gw = map.grid.w, gh = map.grid.h;
+    const walk = applyDebugLines(navBaseWalk(map), validateDebugLines(lines, map), gw, gh);
     const rows = [];
     for (let y = 0; y < gh; y++) {
       let row = "";
@@ -346,48 +468,28 @@
     return { ok: disconnected.length === 0, disconnected };
   }
 
-  /* ---------------- navegação (colisão KM + A*) ----------------
-     map.walk já vem do build com a colisão completa do HLKnowledgeMap:
-     terreno andável E setor (b3 != 255) E sem ocupante/pegada. Prédios,
-     muros, grades, containers e rio bloqueiam; o boneco dá a volta.
-     As linhas do depurador F2 entram por cima dessa máscara. */
+  /* ---------------- navegação (colisão diagonal + A*) ----------------
+     map.walk = máscara KM pura (terreno andável E setor E sem
+     ocupante); map.coll = polígonos diagonais da pegada. cellOK é o
+     centro da célula (A*); walkableAt é o ponto exato com fronteira
+     diagonal (ver bloco da colisão diagonal acima). As linhas do
+     depurador F2 entram por cima da máscara de centros. */
   function makeNav(map, debugLines) {
     const gw = map.grid.w, gh = map.grid.h;
-    const baseWalk = new Uint8Array(gw * gh);
-    map.walk.forEach((row, y) => { for (let x = 0; x < gw; x++) baseWalk[y * gw + x] = row[x] === "1" ? 1 : 0; });
-    // Diego: mureta da ponte e grade/muro são área que não pode
-    // ultrapassar, em todos os mapas — bloqueia as células da base
-    // desses sprites (o tabuleiro da ponte continua andável).
-    const sightWalk = Uint8Array.from(baseWalk); // grade não cega tijolo/aggro
-    for (const prop of map.props || []) {
-      if (!/hek|muur|fence|barbwire|ruinwall|germanbridge/i.test(prop.res || ""))
-        continue;
-      const gx = Math.floor(prop.ax / CW), gy = Math.floor(prop.ay / CH);
-      for (let dy = 0; dy <= 0; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const x = gx + dx, y = gy + dy;
-        if (x >= 0 && y >= 0 && x < gw && y < gh) baseWalk[y * gw + x] = 0;
-      }
-    }
-    // auditoria 0.5: âncora de prédio/loja/pub também bloqueia
-    // (pegada na base, 3 células de largura × 40 px de profundidade)
-    for (const prop of map.props || []) {
-      if (!["shop", "pub", "weapon", "service", "building"].includes(prop.t))
-        continue;
-      const gx = Math.floor(prop.ax / CW), gy = Math.floor(prop.ay / CH);
-      for (let dy = -3; dy <= 0; dy++) for (let dx = -1; dx <= 1; dx++) {
-        const x = gx + dx, y = gy + dy;
-        if (x >= 0 && y >= 0 && x < gw && y < gh) baseWalk[y * gw + x] = 0;
-      }
-    }
-    // portas/spawns nunca nascem dentro do bloqueio da grade
-    for (const prop of map.props || []) if (prop.door) {
-      const gx = Math.floor(prop.door[0] / CW), gy = Math.floor(prop.door[1] / CH);
-      if (gx >= 0 && gy >= 0 && gx < gw && gy < gh) baseWalk[gy * gw + gx] = 1;
-    }
-    for (const sp of map.spawns || []) {
-      const gx = Math.floor(sp.x / CW), gy = Math.floor(sp.y / CH);
-      if (gx >= 0 && gy >= 0 && gx < gw && gy < gh) baseWalk[gy * gw + gx] = 1;
-    }
+    const baseWalk = navBaseWalk(map);
+    const sightWalk = navBaseWalk(map, { noFence: true }); // grade não cega tijolo/aggro
+    const polys = collPolys(map);
+    const nearPoly = bucketIndex(polys, poly => [
+      Math.min(...poly.map(pt => pt[0])), Math.min(...poly.map(pt => pt[1])),
+      Math.max(...poly.map(pt => pt[0])), Math.max(...poly.map(pt => pt[1]))]);
+    const segs = fenceSegs(map);
+    const exempt = [];
+    for (const prop of map.props || []) if (prop.door) exempt.push(prop.door);
+    for (const sp of map.spawns || []) exempt.push([sp.x, sp.y]);
+    const nearExempt = bucketIndex(exempt, pt => [pt[0] - 14, pt[1] - 14, pt[0] + 14, pt[1] + 14]);
+    const nearSeg = bucketIndex(segs, sg => [
+      Math.min(sg[0], sg[2]) - 8, Math.min(sg[1], sg[3]) - 8,
+      Math.max(sg[0], sg[2]) + 8, Math.max(sg[1], sg[3]) + 8]);
     let lines = validateDebugLines(debugLines, map);
     let walk = applyDebugLines(baseWalk, lines, gw, gh);
     function setDebugLines(next) {
@@ -396,7 +498,31 @@
       return lines;
     }
     const cellOK = (gx, gy) => gx >= 0 && gy >= 0 && gx < gw && gy < gh && walk[gy * gw + gx] === 1;
-    const walkableAt = (x, y) => cellOK(Math.floor(x / CW), Math.floor(y / CH));
+    const walkableAt = (x, y) => {
+      if (!(x >= 0 && y >= 0 && x < gw * CW && y < gh * CH)) return false;
+      const gx = Math.floor(x / CW), gy = Math.floor(y / CH);
+      // linha free do depurador libera o ponto mesmo dentro de polígono
+      if (walk[gy * gw + gx] === 1 && baseWalk[gy * gw + gx] === 0) return true;
+      // porta/spawn encostados na fachada diagonal continuam acessíveis
+      if (nearExempt(x, y).some(pt => Math.hypot(x - pt[0], y - pt[1]) <= 14))
+        return true;
+      if (nearPoly(x, y).some(poly => x >= poly._bb[0] && x <= poly._bb[2] && y >= poly._bb[1] && y <= poly._bb[3] && pointInPoly(x, y, poly))) return false;
+      for (const [ax, ay, bx, by] of nearSeg(x, y)) {
+        const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy || 1;
+        const t = clamp(((x - ax) * dx + (y - ay) * dy) / len2, 0, 1);
+        if (Math.hypot(x - (ax + dx * t), y - (ay + dy * t)) <= 7) return false;
+      }
+      // campo diagonal: interpola a máscara entre centros de célula;
+      // fronteira reta entre centros vira diagonal isométrica e célula
+      // isolada bloqueada vira losango pequeno (sem fantasma retangular)
+      const fx = x / CW - 0.5, fy = y / CH - 0.5;
+      const x0 = Math.floor(fx), y0 = Math.floor(fy);
+      const tx = fx - x0, ty = fy - y0;
+      const at = (cx, cy) => walk[clamp(cy, 0, gh - 1) * gw + clamp(cx, 0, gw - 1)];
+      const v = at(x0, y0) * (1 - tx) * (1 - ty) + at(x0 + 1, y0) * tx * (1 - ty) +
+                at(x0, y0 + 1) * (1 - tx) * ty + at(x0 + 1, y0 + 1) * tx * ty;
+      return v > 0.5;
+    };
     function snap(x, y) {
       const gx = clamp(Math.floor(x / CW), 0, gw - 1), gy = clamp(Math.floor(y / CH), 0, gh - 1);
       if (cellOK(gx, gy)) return [gx, gy];
@@ -411,9 +537,10 @@
         }
       return best || [gx, gy];
     }
-    function los(ax, ay, bx, by) {
-      // amostragem fina: não cortar o canto da pegada/base do prédio
-      const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d);
+    function los(ax, ay, bx, by, stepPx) {
+      // amostragem a cada ~3 px: não cortar o canto diagonal da
+      // pegada nem a grade fina (14 px de espessura) sem custar 1px
+      const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / (stepPx || 3));
       for (let i = 1; i < n; i++) if (!walkableAt(ax + (bx - ax) * i / n, ay + (by - ay) * i / n)) return false;
       return true;
     }
@@ -473,7 +600,7 @@
       let cur = [sx, sy], i = 0; const out = [];
       while (i < chain.length) {
         let j = chain.length - 1;
-        while (j > i && !los(cur[0], cur[1], chain[j][0], chain[j][1])) j--;
+        while (j > i && !los(cur[0], cur[1], chain[j][0], chain[j][1], 1.5)) j--;
         out.push(chain[j]); cur = chain[j]; i = j + 1;
       }
       return out;
@@ -1852,6 +1979,19 @@
 
     if (!u.path.length && (!u.order || u.order.t === "chant"))
       u.stam = clamp((u.stam ?? 100) + STAM_REGEN * (t.stam || 1) * dt, 0, 100);
+    // preso em canto diagonal bloqueado (formação/destino exato encostado
+    // na fachada): sai para o centro andável mais próximo, sem teleporte
+    if (!isInside(u) && u.turret === null && !st.nav.walkableAt(u.x, u.y)) {
+      const c = st.nav.snap(u.x, u.y);
+      const tx = c[0] * CW + CW / 2, ty = c[1] * CH + CH / 2;
+      const dx = tx - u.x, dy = ty - u.y, d = Math.hypot(dx, dy);
+      if (d > 0.5) {
+        const sp = Math.min(speed * dt, d);
+        u.x += dx / d * sp; u.y += dy / d * sp;
+        u.state = "walk"; u.dir = dirOf(dx, dy); u.path = [];
+        return;
+      }
+    }
     function followPath() {
       if (!u.path.length) return true;
       const [tx, ty] = u.path[0];
@@ -1864,13 +2004,36 @@
         : STAM_REGEN * (t.stam || 1) / 2 * dt), 0, 100);
       u.dir = dirOf(dx, dy);
       u.fr += sp / (u.run ? 7 : 5);
-      if (d <= Math.max(sp, 2)) { u.x = tx; u.y = ty; u.path.shift(); return u.path.length === 0; }
-      u.x += dx / d * sp; u.y += dy / d * sp;
+      if (d <= Math.max(sp, 2) && st.nav.walkableAt(tx, ty)) {
+        u.x = tx; u.y = ty; u.path.shift(); return u.path.length === 0;
+      }
+      // colisão diagonal: desliza ao longo da face em vez de entrar
+      // no polígono/canto cortado (destino final pode ser ponto exato
+      // de inimigo/porta encostado na fachada). Perpendicular incluído:
+      // encostado na quina, o deslize em X/Y pode não sair do bolso.
+      const nx = u.x + dx / d * sp, ny = u.y + dy / d * sp;
+      const px = -dy / d * sp, py = dx / d * sp;
+      if (st.nav.walkableAt(nx, ny)) { u.x = nx; u.y = ny; }
+      else if (Math.abs(nx - u.x) > 0.01 && st.nav.walkableAt(nx, u.y)) u.x = nx;
+      else if (Math.abs(ny - u.y) > 0.01 && st.nav.walkableAt(u.x, ny)) u.y = ny;
+      else if (st.nav.walkableAt(u.x + px, u.y + py)) { u.x += px; u.y += py; }
+      else if (st.nav.walkableAt(u.x - px, u.y - py)) { u.x -= px; u.y -= py; }
+      else if (d < 26 && u.path.length === 1) { u.path.shift(); }
+      else { u.path = []; u.repath = 0.7; }
       return false;
     }
     function goTo(x, y, run) {
       u.run = !!run;
       u.repath -= dt;
+      // destino exato em canto diagonal bloqueado (inimigo/porta encostado
+      // na fachada): chegar no centro andável mais próximo já é chegar —
+      // sem isso a unidade replaneja para sempre a poucos px do alvo
+      if (!st.nav.walkableAt(x, y)) {
+        const c = st.nav.snap(x, y);
+        if (dist2(u.x, u.y, c[0] * CW + CW / 2, c[1] * CH + CH / 2) <= 16) {
+          u.path = []; u.state = "idle"; return true;
+        }
+      }
       if (!u.path.length && dist2(u.x, u.y, x, y) > 14) {
         if (u.repath <= 0) {
           u.path = st.nav.findPath(u.x, u.y, x, y);
@@ -1983,7 +2146,10 @@
         }
         return;
       }
-      if (d <= ATK_RANGE) { u.path = []; hit(target); }
+      // alvo encostado em canto diagonal bloqueado: alcance ganha a
+      // folga do canto, senão o atacante para a poucos px sem bater
+      if (d <= ATK_RANGE || (d <= ATK_RANGE + 16 &&
+          !st.nav.walkableAt(target.x, target.y))) { u.path = []; hit(target); }
       else goTo(target.x, target.y, run);
     }
 
@@ -2051,7 +2217,12 @@
     if (u.order && u.order.t === "attackVan") {
       const van = st.vans[u.order.van];
       if (!van || van.broken) { u.order = null; u.state = "idle"; return; }
-      if (dist2(u.x, u.y, van.x, van.y) > 52) { goTo(van.x, van.y + 14, u.order.run); return; }
+      if (dist2(u.x, u.y, van.x, van.y) > 52) {
+        const arrived = goTo(van.x, van.y + 14, u.order.run);
+        // van encostada em grade/canto diagonal: chegou no centro
+        // andável mais próximo e está perto — bate daí mesmo
+        if (!arrived || dist2(u.x, u.y, van.x, van.y) > 140) return;
+      }
       u.path = []; u.run = false; u.state = "fight";
       u.dir = dirOf(van.x - u.x, van.y - u.y); u.fr += dt * 9;
       if (u.cool <= 0) {
@@ -3069,6 +3240,7 @@
     GAS_CLOUD_S, GAS_COOL, GAS_CONS_DRAIN, GAS_STAM_DRAIN,
     makeNav, createGame, applyCommand, step, snapshot, aliveHardcore, dirOf, dist2, storyProgress,
     validateDebugLines, rasterizeDebugLine, applyDebugLines, debugWalkRows,
+    collPolys, fenceSegs, pointInPoly, navBaseWalk,
     debugConnectivity, setDebugLines, DEBUG_MAX_LINES, DEBUG_MAX_POINTS,
   };
   if (typeof module !== "undefined" && module.exports) module.exports = api;

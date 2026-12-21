@@ -3191,17 +3191,39 @@ function draw() {
       ctx.fillStyle = "#8dffb0"; ctx.fillText("★ ÁREA-OBJETIVO", cx, cy - 17);
     }
   }
-  // overlay de conferência (tecla C ou depurador F2 aberto): quadrados
-  // vermelhos = células bloqueadas da máscara final (original ± linhas)
-  const walkRows = game.debugWalk || map.walk;
-  if ((game.showCollision || game.debugOpen) && walkRows) {
+  // overlay de conferência (tecla C ou depurador F2 aberto): vermelho =
+  // ponto bloqueado no teste diagonal atual (0.7.5, amostrado a cada
+  // 5 px — a fronteira aparece diagonal, não em escada de células);
+  // ciano = polígonos da pegada; amarelo = grade/muro/mureta.
+  if (game.showCollision || game.debugOpen) {
+    // anfitrião usa o nav da simulação; convidado monta um local (cache)
+    let nav = host && host.game && host.game.nav;
+    if (!nav) {
+      const key = map.id + ":" + game.debugLines.length;
+      if (!game._navCache || game._navCache.key !== key)
+        game._navCache = { key, nav: SIM.makeNav(map, game.debugLines) };
+      nav = game._navCache.nav;
+    }
     ctx.fillStyle = "rgba(255,40,40,.34)";
-    const gx0 = Math.max(0, Math.floor(cam.x / 20)), gx1 = Math.min(map.grid.w - 1, Math.floor((cam.x + W) / 20));
-    const gy0 = Math.max(0, Math.floor(cam.y / 10)), gy1 = Math.min(map.grid.h - 1, Math.floor((cam.y + H) / 10));
-    for (let gy = gy0; gy <= gy1; gy++)
-      for (let gx = gx0; gx <= gx1; gx++)
-        if (walkRows[gy][gx] === "0")
-          ctx.fillRect(gx * 20 - cam.x, gy * 10 - cam.y, 20, 10);
+    for (let y = Math.floor(cam.y / 5) * 5; y < cam.y + H; y += 5)
+      for (let x = Math.floor(cam.x / 5) * 5; x < cam.x + W; x += 5)
+        if (!nav.walkableAt(x + 2, y + 2))
+          ctx.fillRect(x - cam.x, y - cam.y, 5, 5);
+    ctx.strokeStyle = "rgba(0,255,255,.85)"; ctx.lineWidth = 1.5;
+    for (const poly of SIM.collPolys(map)) {
+      ctx.beginPath();
+      poly.forEach(([px, py], i) => i
+        ? ctx.lineTo(px - cam.x, py - cam.y)
+        : ctx.moveTo(px - cam.x, py - cam.y));
+      ctx.closePath(); ctx.stroke();
+    }
+    ctx.strokeStyle = "rgba(255,220,0,.9)"; ctx.lineWidth = 2;
+    for (const [ax, ay, bx, by] of SIM.fenceSegs(map)) {
+      ctx.beginPath();
+      ctx.moveTo(ax - cam.x, ay - cam.y);
+      ctx.lineTo(bx - cam.x, by - cam.y);
+      ctx.stroke();
+    }
   }
   // linhas do depurador + prévia da linha sendo desenhada
   if (game.debugOpen) {

@@ -1,6 +1,61 @@
 # Hooligans — variante multiplayer P2P LAN/Internet (engine_mp)
 
-**Versão 0.7.4** — regras de interação de Diego (20 dez 2026):
+**Versão 0.7.6** — relay de reserva (TURN) de verdade: o host antigo
+`openrelay.metered.ca` (usuário/senha fixos `openrelayproject`), usado
+desde a 0.7.1, saiu do ar / virou blackhole — a reserva provavelmente
+nunca existiu e o ICE ainda gastava tempo tentando o host morto, o que
+combina com "answer recebido, ligação direta não abre" nos aparelhos de
+Diego. Correção: TURN em `staticauth.openrelay.metered.ca`
+(80/443 UDP+TCP e `turns:` 443 TCP), rota documentada hoje pelo Open
+Relay, com credencial gerada no navegador a cada peer novo
+(username = timestamp de expiração ~1 h, credential =
+base64(HMAC-SHA1(segredo público documentado, username)); gerador
+síncrono em JS puro, sem depender de `crypto.subtle`, conferido contra
+vetor independente Python/openssl). Host morto removido de toda a
+lista ICE; STUN Google/Cloudflare mantidos e o ICE continua preferindo
+o par direto — relay é reserva nos dois modos LAN/Web. Diagnóstico
+copiável agora diz explicitamente `relay local sim/não` além dos tipos
+de candidato. Inclui também a 0.7.5 (colisão diagonal), que não tinha
+subido ao GitHub. Testes: test_mp 612/612, test_app 261/261, verify
+"Tudo confere", smoke SP v3 96/96. **Ressalva honesta:** alocação TURN
+real não foi provada daqui (UDP de saída bloqueado na VM de
+desenvolvimento); a prova é o diagnóstico com `relay local sim` /
+candidato `relay` nos aparelhos de Diego ao entrar na sala.
+Antes: **0.7.5** — colisão diagonal isométrica + fim das colisões
+fantasma (pedido de Diego, 20 dez 2026: "as colisões devem ser
+diagonais, pois o jogo é isométrico. Alguns mapas tem colisões
+fantasma"). Causa dos fantasmas: além da máscara KM do original, a
+simulação somava retângulos em volta da âncora de cada prédio
+(3×4 células) e de cada grade/muro (3 células em linha) — e a
+âncora de prédio cai na calçada na maioria dos casos, então o
+retângulo bloqueava calçada/rua livre na frente das fachadas, em
+escada retangular contra a face diagonal do desenho. Auditoria nos
+18 mapas (7 MP + 11 História): células fantasma removidas por mapa
+de 81 (st11) a 720 (st7); MP de 120 (mp2) a 455 (mp6) — tabela e
+imagens com overlay em `collision_audit/` (`AUDIT.md` +
+`<mapa>_colisao.jpg`). Implementação: o build exporta `map.coll`,
+polígonos diagonais da pegada de cada edifício/estrutura (inclusive
+só-de-tile, como a estação STATION NOORD) e `map.walk` volta a ser
+a máscara KM pura; o teste de ponto da simulação bloqueia dentro do
+polígono, trata grade/muro/mureta como segmento fino diagonal
+(inclinação isométrica ±1/2, 7 px) e interpola a máscara entre
+centros de célula (campo bilinear), então a fronteira reta vira
+diagonal, o canto livre abre, o canto junto ao prédio fecha sem
+atravessar a quina e célula isolada bloqueada (lampião/árvore) vira
+losango pequeno. A* continua na grade de centros (determinístico),
+com células tocadas por segmento de grade fora da rota; movimento
+desliza ao longo da face (inclusive perpendicular na quina) e
+unidade presa em canto diagonal sai para o centro andável mais
+próximo. Portas/spawns encostados na fachada continuam acessíveis.
+Overlay de colisão (tecla C/F2) agora mostra o teste diagonal real
+(amostra a cada 5 px) + polígonos em ciano + grades em amarelo.
+Testes: test_mp 589/589, test_app 261/261, verify "Tudo confere",
+smoke SP 96/96; CPU×CPU termina nos 7 mapas MP (2 e 4 jogadores)
+sem unidade dentro de bloqueio. Limite honesto: a prova automática
+não substitui a conferência visual de Diego no aparelho — calçadas
+em frente a lojas/pubs, quinas, grades/muretas, rio/ponte e estação
+da fase 1 são o que ele deve olhar (overlay C/F2 ajuda).
+Antes: **0.7.4** — regras de interação de Diego (20 dez 2026):
 lojas comuns e residências quebram e invadem com clique direito/
 toque simples; clicar e segurar (limiar único de 400 ms, com anel
 visual) abre o menu radial (saquear/quebrar/tijolo). Pub, loja de

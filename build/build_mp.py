@@ -436,6 +436,22 @@ def tile_structure_cells(map_id, gw, gh):
     return cells
 
 
+def footprint_polygon(base, direction, depth=FOOTPRINT_DEPTH):
+    """Paralelogramo isométrico da pegada (px): aresta inferior diagonal
+    da fachada + profundidade para trás. É a colisão diagonal exportada
+    em map.coll (0.7.5, Diego): a unidade encosta na face diagonal sem
+    bater no canto invisível do retângulo da grade."""
+    x0, y0, x1, y1 = base
+    if direction == 1:
+        p0, p1, vec = (x0, y1 - 40), (x1, y1), (depth, -depth // 2)
+    elif direction == 7:
+        p0, p1, vec = (x0, y1), (x1, y1 - 40), (-depth, -depth // 2)
+    else:
+        p0, p1, vec = (x0, y1), (x1, y1), (0, -depth)
+    return [p0, p1, (p1[0] + vec[0], p1[1] + vec[1]),
+            (p0[0] + vec[0], p0[1] + vec[1])]
+
+
 def footprint_cells(base, direction, gw, gh, depth=FOOTPRINT_DEPTH):
     """Células (gx, gy) da pegada do edifício a partir da base."""
     x0, y0, x1, y1 = base
@@ -1104,6 +1120,7 @@ def main():
         # para a face de saque ser medida com piso livre de verdade
         # e a porta nascer fora da pegada, alcançável pela frente.
         footprint = set()
+        coll = []  # polígonos diagonais de colisão (0.7.5)
         for o in objs:
             if 'gfx' not in o or not o.get('_lay'):
                 continue
@@ -1120,15 +1137,19 @@ def main():
                 base = list(o['_bb'])
                 footprint |= footprint_cells(base, o.get('dir', 0), gw, gh,
                                              depth=180)
+                coll.append(footprint_polygon(base, o.get('dir', 0), depth=180))
                 continue
             im, lx, ly = o['_lay'][0]
             base = [o['_ax'] + lx, o['_ay'] + ly,
                     o['_ax'] + lx + im.size[0], o['_ay'] + ly + im.size[1]]
             footprint |= footprint_cells(base, o.get('dir', 0), gw, gh)
+            coll.append(footprint_polygon(base, o.get('dir', 0)))
         # estruturas só-de-tile (estação STATION NOORD da fase 1):
         # pegada visual completa fora da máscara andável
         tile_structure = tile_structure_cells(kind + str(num), gw, gh)
         footprint |= tile_structure
+        coll.extend(TILE_STRUCTURE_POLYGONS.get(kind + str(num), []))
+        km_walk = walk  # máscara KM pura; a pegada vai como polígono em coll
         walk_grid = [list(row) for row in walk]
         footprint_blocked = 0
         for gx, gy in footprint:
@@ -1279,7 +1300,8 @@ def main():
         entry = dict(
             id=f'{kind}{num}', num=num, file=os.path.basename(path),
             title=title or f'Fase {num}', tint=tint,
-            map_px=map_px, grid=dict(w=gw, h=gh), walk=walk,
+            map_px=map_px, grid=dict(w=gw, h=gh), walk=km_walk,
+            coll=[[list(pt) for pt in poly] for poly in coll],
             bg=bg_name, prev=f'maps/{kind}{num}_prev.jpg',
             spawns=spawns, police=police, neutral=spawn_of(0) if slots else None,
             props=props, bricks=bricks, table_size=len(table), tiles=ntiles)

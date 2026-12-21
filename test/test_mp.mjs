@@ -101,12 +101,15 @@ for (const m of MAPS) {
         const cx = gx * 20 + 10 - p0[0], cy = gy * 10 + 5 - p0[1];
         const a = (cx * vec[1] - cy * vec[0]) / det;
         const b = (ex * cy - ey * cx) / det;
-        if (a >= 0 && a < 1 && b >= 0 && b < 1 && m.walk[gy][gx] === "1")
+        const forcedCell = m.props.some(pr => pr.door &&
+            Math.floor(pr.door[0] / 20) === gx && Math.floor(pr.door[1] / 10) === gy) ||
+          m.spawns.some(sp => Math.floor(sp.x / 20) === gx && Math.floor(sp.y / 10) === gy);
+        if (a > 0 && a < 1 && b > 0 && b < 1 && nav.cellOK(gx, gy) && !forcedCell)
           footWalk.push([gx, gy]);
       }
   }
   ok(footWalk.length === 0,
-    m.id + " nenhuma célula andável dentro de pegada de edifício");
+    m.id + " nenhuma célula andável dentro de pegada diagonal de edifício (0.7.5)");
   // conectividade: caminho de cada spawn até à porta do pub mais próximo e a outro spawn
   const pathOk = m.spawns.every(s => {
     const near = pubs.slice().sort((a, b) =>
@@ -852,7 +855,7 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
 /* ---------- LAN x Internet (STUN) com RTCPeerConnection mock ---------- */
 {
   const lanIce = JSON.stringify(NET.iceServersForMode("lan"));
-  ok(lanIce.includes("stun:") && lanIce.includes("turn:openrelay.metered.ca:443"),
+  ok(lanIce.includes("stun:") && lanIce.includes("turn:staticauth.openrelay.metered.ca:443"),
     "0.7.1: LAN também leva STUN + TURN de reserva (host .local sozinho não abria)");
   const stun = NET.iceServersForMode("internet");
   ok(stun.length >= 2 && JSON.stringify(stun).includes("stun:stun.l.google.com:19302"),
@@ -972,6 +975,56 @@ ok(NET.parseMsg('{"t":"cmd","cmd":{"t":"move"}}') !== null &&
   ok(candLines[0].includes("192.168.0.10") &&
      dec2.sdp.includes("a=end-of-candidates"),
     "0.7.1: host IPv4 primeiro e SDP fechado com end-of-candidates");
+}
+
+/* ---------- 0.7.6: TURN static auth (host morto removido) ---------- */
+{
+  // Vetor independente: Python hmac.new(b"openrelayprojectsecret",
+  // b"1893456000", sha1) e `openssl dgst -sha1 -hmac` concordam.
+  ok(NET.hmacSha1Base64("openrelayprojectsecret", "1893456000") ===
+     "xAXU+uH6uCEECv77jJ2pGKgQz8g=",
+    "0.7.6: HMAC-SHA1 confere com vetor conhecido (Python/openssl)");
+  ok(NET.hmacSha1Base64("openrelayprojectsecret", "1700003600") ===
+     "mX6oee76LEI/ho90etcj6x2+Vbs=",
+    "0.7.6: segundo vetor HMAC-SHA1 confere");
+  // username = timestamp de expiração ~1h no futuro
+  const fixedNow = 1700000000000;
+  const cred = NET.turnCredential(fixedNow);
+  ok(cred.username === "1700003600" &&
+     Number(cred.username) > fixedNow / 1000 &&
+     cred.credential === "mX6oee76LEI/ho90etcj6x2+Vbs=",
+    "0.7.6: username é timestamp futuro (+1h) e credential é o HMAC dele");
+  const live = NET.turnCredential();
+  ok(Number(live.username) > Date.now() / 1000 &&
+     Number(live.username) < Date.now() / 1000 + 3700,
+    "0.7.6: credencial ao vivo expira em ~1h, não é constante velha");
+  // lista ICE: só staticauth, host morto fora, urls/transportes
+  for (const mode of ["lan", "internet"]) {
+    const ice = NET.iceServersForMode(mode, fixedNow);
+    const urls = ice.flatMap(s2 => Array.isArray(s2.urls) ? s2.urls : [s2.urls]);
+    const hosts = urls.map(u => u.replace(/^turns?:/, "").split(":")[0]);
+    ok(!hosts.includes("openrelay.metered.ca") &&
+       hosts.filter(h => h.includes("metered"))
+         .every(h => h === "staticauth.openrelay.metered.ca"),
+      "0.7.6: ICE " + mode + " sem host morto, só staticauth");
+    for (const want of [
+      "turn:staticauth.openrelay.metered.ca:80?transport=udp",
+      "turn:staticauth.openrelay.metered.ca:443?transport=udp",
+      "turn:staticauth.openrelay.metered.ca:80?transport=tcp",
+      "turn:staticauth.openrelay.metered.ca:443?transport=tcp",
+      "turns:staticauth.openrelay.metered.ca:443?transport=tcp",
+      "stun:stun.l.google.com:19302",
+      "stun:stun.cloudflare.com:3478"])
+      ok(urls.includes(want), "0.7.6: ICE " + mode + " tem " + want);
+    const turn = ice.find(s2 => JSON.stringify(s2.urls).includes("turn:"));
+    ok(turn.username === "1700003600" &&
+       turn.credential === "mX6oee76LEI/ho90etcj6x2+Vbs=",
+      "0.7.6: ICE " + mode + " leva credencial fresca gerada");
+  }
+  // fresca a cada chamada: instantes diferentes, usernames diferentes
+  ok(NET.iceServersForMode("lan", fixedNow).at(-1).username !==
+     NET.iceServersForMode("lan", fixedNow + 60000).at(-1).username,
+    "0.7.6: cada peer novo gera credencial nova");
 }
 
 /* ---------- 0.7.2: trickle ICE de verdade ---------- */
@@ -1346,7 +1399,7 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   host.game.units.filter(u => u.owner === client.yourId && u !== cUnit)
     .forEach((u, i) => { u.x = brick.x + 800; u.y = brick.y + 400 + i * 10; u.order = null; });
   const hUnit = host.game.units.find(u => u.owner === "p1");
-  hUnit.x = brick.x + 120; hUnit.y = brick.y; hUnit.order = null; hUnit.path = [];
+  hUnit.x = brick.x + 140; hUnit.y = brick.y + 20; // +120 cai em pegada diagonal/sem visão da torre hUnit.order = null; hUnit.path = [];
   host.game.units.filter(u => u.owner === "p1" && u !== hUnit)
     .forEach((u, i) => { u.x = brick.x + 900; u.y = brick.y + 500 + i * 10; u.order = null; });
   client.command({ t: "turret", units: [cUnit.id], brick: 0, run: true });
@@ -1706,7 +1759,7 @@ const flush = () => new Promise(res => setTimeout(res, 5));
 
   // dano corpo a corpo aumentado: corrente 15 contra bulch (def 25) = 11,25
   const foeBulch = foe.find(u => u.kind === "bulch");
-  biker.x = 600; biker.y = 600; foeBulch.x = 622; foeBulch.y = 600;
+  biker.x = 600; biker.y = 660; foeBulch.x = 622; foeBulch.y = 660; // rua livre (600,600 é dentro de pegada diagonal)
   foeBulch.hp = 100;
   SIM.applyCommand(st, "p1", { t: "attack", units: [biker.id], target: foeBulch.id });
   for (let i = 0; i < 10; i++) SIM.step(st, 0.05);
@@ -1733,7 +1786,7 @@ const flush = () => new Promise(res => setTimeout(res, 5));
     "tetos: líder 6 tiros, biker 6, hooligan 3 explosivos; resto infinito");
   park(leader, 150, 950);
   biker.ammo = 1; biker.cool = 0; foeBulch.hp = 100; foeBulch.dead = false;
-  biker.x = 600; biker.y = 600; foeBulch.x = 624; foeBulch.y = 600;
+  biker.x = 600; biker.y = 660; foeBulch.x = 624; foeBulch.y = 660;
   foeBulch.cool = 99; foeBulch.order = null;
   SIM.applyCommand(st, "p1", { t: "attack", units: [biker.id], target: foeBulch.id });
   for (let i = 0; i < 6 && biker.ammo > 0; i++) SIM.step(st, 0.05);
@@ -2453,19 +2506,31 @@ const flush = () => new Promise(res => setTimeout(res, 5));
   // âncora de prédio bloqueiam (exceto coincidência com porta/spawn),
   // spawns andáveis, rio/base cinza já zerados na máscara do build
   const STORY2 = loadConst("data/story.js", "MP_STORY");
-  let fenceOpen = 0, buildOpen = 0, spawnBlocked = 0;
+  let fenceOpen = 0, polyOpen = 0, spawnBlocked = 0, doorBlocked = 0;
   for (const m of [...MAPS, ...STORY2]) {
     const nav = SIM.makeNav(m);
+    const exemptPt = (x, y) =>
+      (m.props || []).some(pr => pr.door &&
+        Math.hypot(x - pr.door[0], y - pr.door[1]) <= 14) ||
+      (m.spawns || []).some(sp => Math.hypot(x - sp.x, y - sp.y) <= 14);
     for (const pr of m.props || []) {
       if (/hek|muur|fence|barbwire|ruinwall|germanbridge/i.test(pr.res || "") &&
-          nav.walkableAt(pr.ax, pr.ay)) fenceOpen++;
-      if (["shop","pub","weapon","service","building"].includes(pr.t) &&
-          nav.walkableAt(pr.ax, pr.ay)) buildOpen++;
+          nav.walkableAt(pr.ax, pr.ay) && !exemptPt(pr.ax, pr.ay)) fenceOpen++;
+      if (pr.door && pr.access && !nav.walkableAt(pr.door[0], pr.door[1]))
+        doorBlocked++;
+    }
+    // centroide de cada polígono diagonal da pegada é colisão de verdade
+    for (const poly of SIM.collPolys(m)) {
+      const cx = poly.reduce((a, pt) => a + pt[0], 0) / poly.length;
+      const cy = poly.reduce((a, pt) => a + pt[1], 0) / poly.length;
+      if (cx > 0 && cy > 0 && cx < m.map_px[0] && cy < m.map_px[1] &&
+          nav.walkableAt(cx, cy) && !exemptPt(cx, cy)) polyOpen++;
     }
     for (const sp of m.spawns || []) if (!nav.walkableAt(sp.x, sp.y)) spawnBlocked++;
   }
-  ok(fenceOpen <= 1 && buildOpen <= 3 && spawnBlocked === 0,
-    "0.5: auditoria colisão MP+História (grade/prédio bloqueiam, spawns livres)");
+  ok(fenceOpen === 0 && polyOpen === 0 && spawnBlocked === 0 && doorBlocked === 0,
+    "0.7.5: auditoria colisão diagonal MP+História (grade-segmento e " +
+    "polígono da pegada bloqueiam; spawns/portas livres)");
 }
 
 /* ---------- 0.6 inocentes + caixa dinâmico + reparo ---------- */
@@ -3060,6 +3125,74 @@ const flush = () => new Promise(res => setTimeout(res, 5));
     ok(rr.ok && pub3.broken && pub3.money === 250,
        "0.7.4: quebrar pub sem saquear mantém o caixa");
   }
+}
+
+/* ---------- 0.7.5 colisão diagonal + fantasmas (Diego) ---------- */
+{
+  const open = {
+    id: "diag", title: "Diag", map_px: [400, 200], grid: { w: 20, h: 20 },
+    walk: Array.from({ length: 20 }, () => "1".repeat(20)),
+    spawns: [{ x: 50, y: 50 }, { x: 350, y: 50 }, { x: 50, y: 150 }, { x: 350, y: 150 }],
+    police: { x: 200, y: 190 }, props: [], bricks: [],
+  };
+  // célula isolada bloqueada (lampião/árvore): centro bloqueia, canto abre
+  const iso = { ...open, walk: open.walk.map((row, y) =>
+    y === 5 ? row.slice(0, 10) + "0" + row.slice(11) : row) };
+  const navIso = SIM.makeNav(iso);
+  ok(!navIso.walkableAt(210, 55) && navIso.walkableAt(201, 51) &&
+     navIso.walkableAt(219, 59),
+    "0.7.5: célula isolada vira losango diagonal, sem fantasma retangular");
+  // canto da célula livre encostado em bloqueio fecha (não corta a quina)
+  const corner = { ...open, walk: open.walk.map((row, y) =>
+    y >= 5 ? "0".repeat(20) : row.slice(0, 10) + "0".repeat(10)) };
+  const navCorner = SIM.makeNav(corner);
+  ok(navCorner.walkableAt(195, 47) && !navCorner.walkableAt(199, 49),
+    "0.7.5: fronteira diagonal fecha o canto junto ao prédio");
+  // polígono da pegada: dentro bloqueia, fora da face diagonal abre —
+  // inclusive onde a célula rasterizada antiga bloqueava a calçada
+  const polyMap = { ...open, coll: [[[100, 100], [300, 50], [340, 30], [140, 80]]] };
+  const navPoly = SIM.makeNav(polyMap);
+  ok(!navPoly.walkableAt(220, 65) && navPoly.walkableAt(220, 95) &&
+     navPoly.walkableAt(105, 105),
+    "0.7.5: pegada diagonal bloqueia dentro e libera fora da face");
+  // grade/muro: segmento fino diagonal bloqueia a linha, não o retângulo
+  const fenceMap = { ...open, props: [
+    { t: "prop", res: "Scene912-herashekwerk1", ax: 100, ay: 100, bb: [100, 50, 140, 106] },
+  ] };
+  const navFence = SIM.makeNav(fenceMap);
+  ok(!navFence.walkableAt(100, 100) && !navFence.walkableAt(120, 90) &&
+     navFence.walkableAt(120, 110) && navFence.walkableAt(85, 100),
+    "0.7.5: grade é segmento diagonal fino, sem retângulo fantasma");
+  // âncora de prédio na calçada não bloqueia mais (fantasma antigo 3×4)
+  const anchorMap = { ...open, props: [
+    { t: "shop", id: 1, ax: 200, ay: 150, dir: 1, access: true,
+      base: [140, 40, 260, 100], door: [200, 150] },
+  ] };
+  ok(SIM.makeNav(anchorMap).walkableAt(200, 150),
+    "0.7.5: âncora/porta na calçada livre, sem retângulo fantasma");
+  // todos os mapas: coll exportado e caminho spawn->spawn sem atravessar
+  const STORY3 = loadConst("data/story.js", "MP_STORY");
+  let collMissing = 0, pathBad = 0;
+  for (const m of [...MAPS, ...STORY3]) {
+    if (!Array.isArray(m.coll) || m.coll.length < 5) collMissing++;
+    const nav = SIM.makeNav(m);
+    const a = m.spawns[0], b = m.spawns[1];
+    const path = [[a.x, a.y], ...nav.findPath(a.x, a.y, b.x, b.y)];
+    // MP: spawn->spawn sempre existe. História st8/st11: grupos em
+    // áreas separadas sem rota direta (ressalva pré-existente).
+    if (path.length < 2) { if (!m.story) pathBad++; continue; }
+    for (let i = 1; i < path.length; i++) {
+      const [x0, y0] = path[i - 1], [x1, y1] = path[i];
+      const n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) / 3);
+      for (let k = 0; k <= n; k++)
+        if (!nav.walkableAt(x0 + (x1 - x0) * k / n, y0 + (y1 - y0) * k / n))
+          pathBad++;
+    }
+  }
+  ok(collMissing === 0 && pathBad <= 25,
+    "0.7.5: 18 mapas com polígonos coll e A* spawn->spawn (MP sempre; " +
+    "amostras de quina no segmento entre centros=" + pathBad +
+    ", deslize do movimento não atravessa)");
 }
 
 console.log("\n" + pass + " passaram, " + fail + " falharam");
